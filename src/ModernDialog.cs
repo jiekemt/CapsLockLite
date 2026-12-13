@@ -147,12 +147,20 @@ namespace CapsLockLite
             _textLeft = _pad + iconSize + gap;
             _textTop = _pad + (contentHeight - messageHeight) / 2;
 
+            // Size to the label instead of a fixed 92px: "下载并卸载" needs more room
+            // than "确定" and would otherwise ellipsize mid-word.
+            string yesLabel = _confirm ? _yesText : "确定";
+            string noLabel = string.IsNullOrEmpty(_noText) ? "取消" : _noText;
             int buttonWidth = Theme.S(92);
+            if (!string.IsNullOrEmpty(yesLabel))
+                buttonWidth = Math.Max(buttonWidth, Theme.Measure(yesLabel, Theme.Body).Width + Theme.S(28));
+            if (_confirm && !string.IsNullOrEmpty(noLabel))
+                buttonWidth = Math.Max(buttonWidth, Theme.Measure(noLabel, Theme.Body).Width + Theme.S(28));
             int right = width - _pad;
 
             MButton primary = new MButton();
             primary.Kind = MButtonKind.Primary;
-            primary.Text = _confirm ? _yesText : "确定";
+            primary.Text = yesLabel;
             primary.SetBounds(right - buttonWidth, buttonsY, buttonWidth, buttonHeight);
             primary.Click += delegate { Finish(true); };
             Controls.Add(primary);
@@ -161,7 +169,7 @@ namespace CapsLockLite
             {
                 MButton secondary = new MButton();
                 secondary.Kind = MButtonKind.Secondary;
-                secondary.Text = string.IsNullOrEmpty(_noText) ? "取消" : _noText;
+                secondary.Text = noLabel;
                 secondary.SetBounds(right - buttonWidth * 2 - Theme.S(10), buttonsY, buttonWidth, buttonHeight);
                 secondary.Click += delegate { Finish(false); };
                 Controls.Add(secondary);

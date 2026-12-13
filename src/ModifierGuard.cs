@@ -1,0 +1,315 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using Keys = System.Windows.Forms.Keys;
+
+namespace CapsLockLite
+{
+    /// <summary>
+    /// Keeps track of the modifier keys this app pressed and makes sure none of them
+    /// can stay down after we are done with it.
+    ///
+    /// The failure this exists for: a SendInput/driver key-up is lost (the sink refused
+    /// it, the queued release never ran, the claim expired), so the target keeps Shift
+    /// down. Nothing in this app used to notice -- restarting the app does not help
+    /// (the state lives in the system, not in our process), pressing other keys does not
+    /// help, and only a later injected key-up cleared it. A guard that compares "what we
+    /// believe" with the real key state and repairs the difference turns that into a
+    /// self-healing situation.
+    /// </summary>
+    internal static class ModifierGuard
+    {
+        private const int ReconcileIntervalMs = 1000;
+
+        /// <summary>
+        /// A stroke that SendStrokes has already returned from can still be in flight:
+        /// the driver queues it, the hook chain passes it, and only then does the
+        /// system key state change. Comparing the two inside that window turns ordinary
+        /// latency into a phantom repair -- which is exactly what filled the log with
+        /// 强制松开 lines at nearly every macro end. A real lost release is repaired a
+        /// few dozen milliseconds later instead, which nobody can feel.
+        /// </summary>
+        private const int SettleMsDefault = 60;
+
+        /// <summary>How long a stroke of ours needs to settle before it is believed.</summary>
+        internal static int SettleMs = SettleMsDefault;
+
+        private static readonly object _gate = new object();
+        // key -> true when this app sent a down for it and has not sent an up since
+        private static readonly Dictionary<Keys, bool> _tracked = new Dictionary<Keys, bool>();
+        // key -> TickCount of the last stroke of it this app sent
+        private static readonly Dictionary<Keys, int> _lastStrokeAt = new Dictionary<Keys, int>();
+        private static int _repairing;
+        private static Timer _timer;
+        // Short one-shot check for a key that looked wrong while still settling.
+        private static Timer _verifyTimer;
+        private static int _deferLogged;
+
+        /// <summary>Real key state; swappable so a self-test can fake it.</summary>
+        internal static Func<Keys, bool> KeyIsDown = delegate(Keys key)
+        {
+            return (Native.GetAsyncKeyState((int)key) & 0x8000) != 0;
+        };
+
+        /// <summary>How to send a repair; swappable for tests.</summary>
+        internal static Action<Keys> SendUp = delegate(Keys key)
+        {
+            InputPipeline.SendKeyState(key, true);
+        };
+
+        /// <summary>
+        /// Asks the hook layer whether the user is physically holding a modifier, so a
+        /// repair never fights a hand that is really pressing the key.
+        /// </summary>
+        private static Func<Keys, bool> _physicalHeld = delegate(Keys key) { return false; };
+
+        internal static void RegisterPhysicalHeldProvider(Func<Keys, bool> provider)
+        {
+            lock (_gate) _physicalHeld = provider;
+        }
+
+        /// <summary>Called for every keyboard stroke this app is about to send.</summary>
+        internal static void NoteStroke(Keys key, bool down)
+        {
+            if (!KeyText.IsModifier(key)) return;
+            lock (_gate)
+            {
+                _tracked[key] = down;
+                _lastStrokeAt[key] = Environment.TickCount;
+                if (down)
+                {
+                    EnsureTimer();
+                }
+                else if (CountDown() == 0)
+                {
+                    StopTimer();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Compares the tracked state with the real one and repairs the dangerous
+        /// difference: we released it, the system still sees it down, and the user is not
+        /// holding it. Returns how many keys were forced up.
+        /// </summary>
+        internal static int Reconcile(string reason)
+        {
+            List<Keys> captured;
+            Func<Keys, bool> physical;
+            lock (_gate)
+            {
+                captured = new List<Keys>(_tracked.Keys);
+                physical = _physicalHeld;
+            }
+
+            int repaired = 0;
+            foreach (Keys key in captured)
+            {
+                bool believed;
+                lock (_gate)
+                {
+                    if (!_tracked.TryGetValue(key, out believed)) continue;
+                }
+
+                bool real = false;
+                bool held = false;
+                try { real = KeyIsDown(key); } catch { real = false; }
+                try { held = physical(key); } catch { held = false; }
+
+                if (believed)
+                {
+                    // We think we still hold it (or its up was already delivered): if the
+                    // system disagrees, just forget the record. Sending another down or
+                    // up here could only confuse a key that is not ours any more.
+                    if (!real) lock (_gate) _tracked[key] = false;
+                    continue;
+                }
+                if (!real || held)
+                {
+                    // Either the release did land, or the user is holding the key right
+                    // now -- a repair would fight that hand.
+                    if (!real && !held) lock (_gate) _tracked[key] = false;
+                    continue;
+                }
+
+                int age = AgeOf(key);
+                if (age < SettleMs)
+                {
+                    // Our own stroke may simply not be through the input stack yet.
+                    // Look again once it has had time to settle.
+                    ScheduleVerify(SettleMs - age + 5);
+                    NoteDeferred(key, age);
+                    continue;
+                }
+
+                if (Interlocked.Exchange(ref _repairing, 1) == 1) continue;
+                try
+                {
+                    SendUp(key);
+                    ConfigStore.Log("修饰键对账：强制松开 " + KeyText.FormatKey(key)
+                        + "（" + reason + "）。");
+                    repaired++;
+                }
+                catch { }
+                finally
+                {
+                    Interlocked.Exchange(ref _repairing, 0);
+                }
+                lock (_gate) _tracked[key] = false;
+            }
+
+            if (repaired > 0 && CountDown() == 0) StopTimer();
+            return repaired;
+        }
+
+        /// <summary>
+        /// Releases every modifier this app pressed and that the user is not holding.
+        /// Called when the layer stops or the app exits, i.e. when no more bookkeeping
+        /// will happen afterwards.
+        /// </summary>
+        internal static int ReleaseAll(string reason)
+        {
+            List<Keys> captured;
+            Func<Keys, bool> physical;
+            lock (_gate)
+            {
+                captured = new List<Keys>(_tracked.Keys);
+                physical = _physicalHeld;
+            }
+
+            int released = 0;
+            foreach (Keys key in captured)
+            {
+                bool held = false;
+                try { held = physical(key); } catch { held = false; }
+                bool real = false;
+                try { real = KeyIsDown(key); } catch { real = false; }
+                if (!held && (real || BelievedDown(key)))
+                {
+                    try
+                    {
+                        SendUp(key);
+                        released++;
+                        ConfigStore.Log("修饰键对账：强制松开 " + KeyText.FormatKey(key)
+                            + "（" + reason + "）。");
+                    }
+                    catch { }
+                }
+                lock (_gate) _tracked[key] = false;
+            }
+            if (released > 0) StopTimer();
+            return released;
+        }
+
+        /// <summary>Milliseconds since this app last sent a stroke of this key.</summary>
+        private static int AgeOf(Keys key)
+        {
+            int at;
+            lock (_gate)
+            {
+                if (!_lastStrokeAt.TryGetValue(key, out at)) return int.MaxValue;
+            }
+            return unchecked(Environment.TickCount - at);
+        }
+
+        /// <summary>
+        /// Says once per run -- not once per occurrence -- that a key looked wrong
+        /// while its stroke was still settling. Expected behaviour is not a fault and
+        /// must not become the log noise this change removes.
+        /// </summary>
+        private static void NoteDeferred(Keys key, int age)
+        {
+            if (Interlocked.Exchange(ref _deferLogged, 1) != 0) return;
+            ConfigStore.Log("修饰键对账：" + KeyText.FormatKey(key) + " 在发送后 " + age
+                + "ms 仍显示按下，等 " + SettleMs + "ms 再复查。");
+        }
+
+        private static void ScheduleVerify(int delayMs)
+        {
+            if (delayMs < 1) delayMs = 1;
+            lock (_gate)
+            {
+                if (_verifyTimer != null) return;
+                _verifyTimer = new Timer(delegate
+                {
+                    ClearVerifyTimer();
+                    Reconcile("复查");
+                }, null, delayMs, Timeout.Infinite);
+            }
+        }
+
+        private static void ClearVerifyTimer()
+        {
+            Timer timer;
+            lock (_gate)
+            {
+                timer = _verifyTimer;
+                _verifyTimer = null;
+            }
+            if (timer != null)
+            {
+                try { timer.Dispose(); } catch { }
+            }
+        }
+
+        private static bool BelievedDown(Keys key)
+        {
+            lock (_gate)
+            {
+                bool down;
+                return _tracked.TryGetValue(key, out down) && down;
+            }
+        }
+
+        /// <summary>Caller must hold the gate.</summary>
+        private static int CountDown()
+        {
+            int count = 0;
+            foreach (KeyValuePair<Keys, bool> pair in _tracked)
+            {
+                if (pair.Value) count++;
+            }
+            return count;
+        }
+
+        private static void EnsureTimer()
+        {
+            if (_timer != null) return;
+            _timer = new Timer(delegate { Reconcile("定时核对"); }, null,
+                ReconcileIntervalMs, ReconcileIntervalMs);
+        }
+
+        private static void StopTimer()
+        {
+            Timer timer = _timer;
+            _timer = null;
+            if (timer != null)
+            {
+                try { timer.Dispose(); } catch { }
+            }
+        }
+
+        /// <summary>
+        /// Tests only: forget everything, then restore the real providers so the guard
+        /// behaves normally afterwards.
+        /// </summary>
+        internal static void ResetForTest()
+        {
+            lock (_gate)
+            {
+                _tracked.Clear();
+                _lastStrokeAt.Clear();
+                _deferLogged = 0;
+                SettleMs = SettleMsDefault;
+                StopTimer();
+                _physicalHeld = delegate(Keys key) { return false; };
+            }
+            ClearVerifyTimer();
+            KeyIsDown = delegate(Keys key)
+            {
+                return (Native.GetAsyncKeyState((int)key) & 0x8000) != 0;
+            };
+            SendUp = delegate(Keys key) { InputPipeline.SendKeyState(key, true); };
+        }
+    }
+}

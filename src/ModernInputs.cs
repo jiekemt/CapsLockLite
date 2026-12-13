@@ -95,10 +95,12 @@ namespace CapsLockLite
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw |
-                ControlStyles.Selectable, true);
+                ControlStyles.Selectable | ControlStyles.SupportsTransparentBackColor, true);
             TabStop = false;
             Font = Theme.Body;
-            BackColor = Theme.Background;
+            // Transparent: the field sits on cards (Theme.Surface), so a solid
+            // Background would paint a square behind the rounded shell.
+            BackColor = Color.Transparent;
 
             _inner = new TextBox();
             _inner.BorderStyle = BorderStyle.None;
@@ -162,7 +164,7 @@ namespace CapsLockLite
             _inner.Font = Theme.Body;
             _inner.BackColor = Theme.Surface;
             _inner.ForeColor = Theme.TextPrimary;
-            BackColor = Theme.Background;
+            BackColor = Color.Transparent;
             Height = Theme.S(Theme.CtrlHeight);
             LayoutInner();
             Invalidate();
@@ -227,10 +229,11 @@ namespace CapsLockLite
         public MTextArea()
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
-                ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+                ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw |
+                ControlStyles.SupportsTransparentBackColor, true);
             TabStop = false;
             Font = Theme.Body;
-            BackColor = Theme.Background;
+            BackColor = Color.Transparent;
 
             _inner = new TextBox();
             _inner.BorderStyle = BorderStyle.None;
@@ -282,7 +285,7 @@ namespace CapsLockLite
             _inner.Font = Font;
             _inner.BackColor = Theme.Surface;
             _inner.ForeColor = Theme.TextPrimary;
-            BackColor = Theme.Background;
+            BackColor = Color.Transparent;
             PositionInner();
             Invalidate();
         }
@@ -443,10 +446,10 @@ namespace CapsLockLite
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw |
-                ControlStyles.Selectable, true);
+                ControlStyles.Selectable | ControlStyles.SupportsTransparentBackColor, true);
             Font = Theme.Body;
             Height = Theme.S(28);
-            BackColor = Theme.Background;
+            BackColor = Color.Transparent;
             _repeat = new Timer();
             // Hold to repeat: a single click must step exactly once, so the first
             // repeat tick only arrives after a deliberate hold.

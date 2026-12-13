@@ -52,7 +52,8 @@
 
 规则：
 
-- **只分发用户态 DLL，不分发内核驱动**：`keyboard.sys` / `mouse.sys` 和 `install-interception.exe` 一律不进包，由用户自行安装（README「注入方式（可选驱动）」写了步骤）。把驱动打进一个普通应用包会触发杀软，也需要管理员安装，不是本程序的职责。
+- **只分发用户态 DLL，不分发内核驱动**：`keyboard.sys` / `mouse.sys` 和 `install-interception.exe` 一律不进包。把驱动打进一个普通应用包会触发杀软，也需要管理员安装，不是本程序的职责。
+- 驱动改由程序**按需下载安装**（1.26.3 起）：「设置 → 行为 → 注入驱动 → 安装驱动…」从 GitHub 下载固定版本 `Interception.zip`，用 `DriverInstaller.ReleaseSha256` 校验整包后提权运行安装器，装到系统临时目录并在结束后删除。发布包因此不含任何安装文件；`DriverInstaller.ReleaseUrl` / `ReleaseSha256` 升级时要成对修改，README 与 `DRIVER-SETUP.md` 描述了这条路径。
 - 该 DLL 来自 [oblitum/Interception](https://github.com/oblitum/Interception) v1.0.1 的 `library/x64/interception.dll`，**未做任何修改**；SHA-256 记录在 `third_party/interception/README.txt` 里，升级时同步更新该文件。
 - 许可：非商业用途 **LGPL 3.0**，商业用途需向上游作者单独授权。因此许可文本必须随包分发（`interception-LICENSE-LGPL-3.0.txt`），源码包里同时保留来源说明。
 - 缺这个 DLL 时 `package.ps1` 直接报错退出，不允许打出一个“驱动注入永远回退”的包——这正是 1.26.0 首版发布包出现的问题。

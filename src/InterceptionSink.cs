@@ -113,12 +113,38 @@ namespace CapsLockLite
             }
             if (sink._context == IntPtr.Zero)
             {
-                error = "Interception 驱动未安装或无权访问";
+                error = "Interception 驱动未安装或无权访问（可在「设置 → 行为 → 注入驱动」里安装）";
                 return false;
             }
             _instance = sink;
             error = "";
             return true;
+        }
+
+        /// <summary>
+        /// Forgets the cached context and probe result so the next Acquire probes
+        /// again. Needed after the driver is uninstalled: the loaded context keeps
+        /// answering until the reboot, which would hide the removal from the UI and
+        /// keep the old backend selected.
+        /// </summary>
+        public static void ResetProbe()
+        {
+            lock (_gate)
+            {
+                InterceptionSink old = _instance;
+                _instance = null;
+                _probed = false;
+                _probeError = "";
+                if (old != null) old.DestroyContext();
+            }
+        }
+
+        private void DestroyContext()
+        {
+            if (_context == IntPtr.Zero) return;
+            try { InterceptionNative.DestroyContext(_context); }
+            catch { }
+            _context = IntPtr.Zero;
         }
 
         public bool SendStrokes(IList<InputStroke> strokes)

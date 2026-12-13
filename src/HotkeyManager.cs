@@ -149,6 +149,9 @@ namespace CapsLockLite
         private string _lastIssueReport = "";
         private bool _mouseHookReported;
         private volatile bool _processInjected;
+        // Snapshot of _physicalModifiers for ModifierGuard: that class runs on another
+        // thread, and a HashSet must not be read while the hook thread writes it.
+        private volatile int _physicalModifierMask;
         private DispatcherThread _thread;
         private bool _disposed;
 
@@ -226,6 +229,53 @@ namespace CapsLockLite
             _owner = owner;
             _hook.KeyEvent += OnHookKey;
             _mouseHook.MouseEvent += OnHookMouse;
+            // The guard needs to know whether a modifier is physically held before it
+            // releases one, otherwise it would fight a hand that is really pressing it.
+            ModifierGuard.RegisterPhysicalHeldProvider(IsPhysicallyHeldForGuard);
+        }
+
+        private const int MaskLeftCtrl = 1;
+        private const int MaskRightCtrl = 2;
+        private const int MaskLeftShift = 4;
+        private const int MaskRightShift = 8;
+        private const int MaskLeftAlt = 16;
+        private const int MaskRightAlt = 32;
+        private const int MaskLeftWin = 64;
+        private const int MaskRightWin = 128;
+
+        /// <summary>Called from the hook thread whenever a modifier goes down or up.</summary>
+        private void UpdatePhysicalModifierMask()
+        {
+            int mask = 0;
+            if (_physicalModifiers.Contains(Keys.LControlKey)) mask |= MaskLeftCtrl;
+            if (_physicalModifiers.Contains(Keys.RControlKey)) mask |= MaskRightCtrl;
+            if (_physicalModifiers.Contains(Keys.LShiftKey)) mask |= MaskLeftShift;
+            if (_physicalModifiers.Contains(Keys.RShiftKey)) mask |= MaskRightShift;
+            if (_physicalModifiers.Contains(Keys.LMenu)) mask |= MaskLeftAlt;
+            if (_physicalModifiers.Contains(Keys.RMenu)) mask |= MaskRightAlt;
+            if (_physicalModifiers.Contains(Keys.LWin)) mask |= MaskLeftWin;
+            if (_physicalModifiers.Contains(Keys.RWin)) mask |= MaskRightWin;
+            _physicalModifierMask = mask;
+        }
+
+        private bool IsPhysicallyHeldForGuard(Keys key)
+        {
+            int mask = _physicalModifierMask;
+            switch (key)
+            {
+                case Keys.LControlKey: return (mask & MaskLeftCtrl) != 0;
+                case Keys.RControlKey: return (mask & MaskRightCtrl) != 0;
+                case Keys.ControlKey: return (mask & (MaskLeftCtrl | MaskRightCtrl)) != 0;
+                case Keys.LShiftKey: return (mask & MaskLeftShift) != 0;
+                case Keys.RShiftKey: return (mask & MaskRightShift) != 0;
+                case Keys.ShiftKey: return (mask & (MaskLeftShift | MaskRightShift)) != 0;
+                case Keys.LMenu: return (mask & MaskLeftAlt) != 0;
+                case Keys.RMenu: return (mask & MaskRightAlt) != 0;
+                case Keys.Menu: return (mask & (MaskLeftAlt | MaskRightAlt)) != 0;
+                case Keys.LWin: return (mask & MaskLeftWin) != 0;
+                case Keys.RWin: return (mask & MaskRightWin) != 0;
+                default: return false;
+            }
         }
 
         /// <summary>
@@ -339,12 +389,16 @@ namespace CapsLockLite
             if (!_running && !_hook.IsInstalled && !_mouseHook.IsInstalled)
             {
                 ResetState();
+                ModifierGuard.ReleaseAll("引擎停止");
                 return;
             }
             _hook.Uninstall();
             _mouseHook.Uninstall();
             _running = false;
             ResetState();
+            // No bookkeeping happens after this point, so this is the last chance to
+            // let go of a modifier this app pressed.
+            ModifierGuard.ReleaseAll("引擎停止");
         }
 
         public void PauseForDialog()
@@ -596,6 +650,7 @@ namespace CapsLockLite
             _capsDown = false;
             _capsChordUsed = false;
             _physicalModifiers.Clear();
+            _physicalModifierMask = 0;
             _swallowedModifiers.Clear();
             _downKeys.Clear();
             _swallowedKeys.Clear();
@@ -725,6 +780,9 @@ namespace CapsLockLite
                     // it is also how this app learns that its own click was delivered.
                     _heldBeforeCaps.Clear();
                     RestoreSuppressedModifiers();
+                    // Anything we pressed during the chord (or re-pressed on the
+                    // target's behalf) must not outlive it.
+                    ModifierGuard.Reconcile("Caps 松开");
                     if (tap) PerformTapAction();
                     return true;
                 }
@@ -950,22 +1008,34 @@ namespace CapsLockLite
                     if (!_swallowedModifiers.Contains(key))
                     {
                         _swallowedModifiers.Add(key);
+                        UpdatePhysicalModifierMask();
                         return true;
                     }
+                    UpdatePhysicalModifierMask();
                     return true;
                 }
+                UpdatePhysicalModifierMask();
                 return false;
             }
 
             if (e.IsUp)
             {
                 _physicalModifiers.Remove(key);
+                UpdatePhysicalModifierMask();
                 // A modifier the Caps layer already released on the target's
                 // behalf must not send a second up when the user lets go.
                 if (_suppressedModifiers.Remove(key))
+                {
+                    // Our own synthetic release may have been lost on the way out; the
+                    // guard puts the system state back if that happened.
+                    ModifierGuard.Reconcile("修饰键松开");
                     return true;
+                }
                 if (_swallowedModifiers.Remove(key))
+                {
+                    ModifierGuard.Reconcile("修饰键松开");
                     return true;
+                }
                 return false;
             }
 

@@ -211,15 +211,64 @@ namespace CapsLockLite
                 for (int i = 0; i < strokes.Count; i++)
                     SyntheticLedger.Record(strokes[i].Key, strokes[i].Down);
             }
-            if (sink.SendStrokes(strokes)) return true;
-            if (ReferenceEquals(sink, _system)) return false;
+            bool sent;
+            if (sink.SendStrokes(strokes))
+            {
+                sent = true;
+            }
+            else if (ReferenceEquals(sink, _system))
+            {
+                sent = false;
+            }
+            else
+            {
+                // The driver refused the batch (a key it cannot express, or the driver
+                // went away). Withdraw the claims it will never see and retry through
+                // the system sink so the shortcut still fires.
+                SyntheticLedger.Forget(strokes);
+                ConfigStore.Log("驱动注入失败，本次回退到 SendInput。");
+                sent = _system.SendStrokes(strokes);
+            }
 
-            // The driver refused the batch (a key it cannot express, or the driver
-            // went away). Withdraw the claims it will never see and retry through
-            // the system sink so the shortcut still fires.
-            SyntheticLedger.Forget(strokes);
-            ConfigStore.Log("驱动注入失败，本次回退到 SendInput。");
-            return _system.SendStrokes(strokes);
+            if (sent)
+            {
+                for (int i = 0; i < strokes.Count; i++)
+                    ModifierGuard.NoteStroke(strokes[i].Key, strokes[i].Down);
+                return true;
+            }
+
+            // Failed. A lost key-up is the one failure that leaves a key stuck down
+            // (a lost key-down only means the action did not happen), so send every
+            // release of this batch once more through SendInput. Duplicate releases
+            // are harmless; a missing one is not.
+            RetryReleases(strokes);
+            return false;
+        }
+
+        /// <summary>
+        /// Best-effort second chance for the releases of a failed batch. This is what
+        /// keeps a failed Shift-up from leaving the keyboard stuck in Shift.
+        /// </summary>
+        private static void RetryReleases(IList<InputStroke> strokes)
+        {
+            List<InputStroke> ups = null;
+            for (int i = 0; i < strokes.Count; i++)
+            {
+                if (strokes[i].Down) continue;
+                if (ups == null) ups = new List<InputStroke>();
+                ups.Add(strokes[i]);
+            }
+            if (ups == null) return;
+            try
+            {
+                if (_system.SendStrokes(ups))
+                {
+                    ConfigStore.Log("输入发送失败，已单独补发修饰键抬起。");
+                    for (int i = 0; i < ups.Count; i++)
+                        ModifierGuard.NoteStroke(ups[i].Key, false);
+                }
+            }
+            catch { }
         }
 
         public static bool SendKeyState(Keys key, bool up)

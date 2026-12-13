@@ -18,14 +18,18 @@ CapsLock Lite 默认用 Windows 的 `SendInput` 发送按键，桌面程序都�
 | 内核设置 | 若开启了「内核隔离 → 内存完整性」，可能拒绝加载未签名驱动，需要临时关闭并重启 |
 | 用户态库 | 发布包已附带 64 位 `interception.dll`；从源码构建时它在 `third_party/interception/x64/` |
 
-驱动本身（`keyboard.sys` / `mouse.sys` 与安装器）**不随本程序分发**，需要从上游获取：
+驱动本身（`keyboard.sys` / `mouse.sys` 与安装器）**不随本程序分发**：1.26.3 起由程序在需要时从上游下载并安装（见下一节），也可以自己手动安装：
 
 - Interception 项目主页：<https://github.com/oblitum/Interception>
 - 在它的 Releases 页面下载压缩包（例如 `Interception.zip`）。
 
 ## 3. 安装步骤
 
-1. 解压下载的 Interception 压缩包，得到 `install-interception.exe`（通常在 `Interception\command line installer\` 下）。
+**推荐：在程序里安装。** 打开 CapsLock Lite → **设置 → 行为 → 注入驱动** → 点「安装驱动…」。程序会从 GitHub 下载固定版本（`Interception.zip`，约 380 KB），校验 SHA-256 后以管理员权限运行安装器（会弹 UAC 确认），安装包只留在系统临时目录、装完即删除。装完**重启电脑**。装好之后同一个按钮会变成「卸载驱动…」，卸载见第 6 节。
+
+**手动安装（等价做法）：**
+
+1. 从 Releases 下载 `Interception.zip` 并解压，得到 `install-interception.exe`（通常在 `Interception\command line installer\` 下）。
 2. 在开始菜单搜索「命令提示符」→ 右键 → **以管理员身份运行**。
 3. 用命令行进入解压目录，执行：
 
@@ -56,8 +60,13 @@ CapsLock Lite 默认用 Windows 的 `SendInput` 发送按键，桌面程序都�
 | 安装时报「未能安装驱动」/ 蓝屏 | 内存完整性（内核隔离）或杀毒软件拦了未签名驱动。关闭内核隔离后重启再装；仍失败就保持默认系统注入。 |
 | 装好后游戏仍收不到 | 确认游戏是前台窗口、`注入方式` 确实是驱动，且驱动已重启生效；个别反作弊会直接拦注入，这种情况本程序也无能为力。 |
 | 装完某些设备行为异常（触摸板/多鼠标） | Interception 会接管全部鼠标键盘设备，属于上游驱动的行为；不需要时按下一节卸载。 |
+| 「安装驱动」提示 SHA-256 校验失败 | 下载内容被网络代理或镜像改写过。换网络重试；程序在校验失败时不会执行下载到的安装包。 |
 
 ## 6. 卸载 / 回退
+
+**推荐：在程序里卸载。** 打开 CapsLock Lite → **设置 → 行为 → 注入驱动** → 点「卸载驱动…」。程序会重新下载并校验安装包，以管理员权限运行 `install-interception.exe /uninstall`，把注入方式切回「自动」；卸载后**重启电脑**，驱动才会被彻底移除。卸载期间会先暂停键盘/鼠标注入，所以不会出现「按键发不出去」的中间状态。
+
+**手动卸载（等价做法）：**
 
 1. 「注入方式」改回「系统注入（SendInput）」。
 2. 管理员命令行执行：
@@ -70,4 +79,4 @@ CapsLock Lite 默认用 Windows 的 `SendInput` 发送按键，桌面程序都�
 
 ## 7. 许可与来源
 
-随包附带的 `interception.dll` 来自 [Interception](https://github.com/oblitum/Interception) v1.0.1，**未做任何修改**，按 LGPL 3.0 授权（许可文本随包：`interception-LICENSE-LGPL-3.0.txt`）。商业使用需向上游作者单独取得授权。内核驱动与安装器由用户自行从上游获取并安装，本程序不再分发。
+随包附带的 `interception.dll` 来自 [Interception](https://github.com/oblitum/Interception) v1.0.1，**未做任何修改**，按 LGPL 3.0 授权（许可文本随包：`interception-LICENSE-LGPL-3.0.txt`）。商业使用需向上游作者单独取得授权。内核驱动与安装器不随本程序分发，由程序按需从上游下载（固定版本 + SHA-256 校验）并执行安装。

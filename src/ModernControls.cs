@@ -415,7 +415,9 @@ namespace CapsLockLite
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
                 ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
             Height = Theme.S(Theme.CtrlHeight);
-            BackColor = Theme.Background;
+            // Transparent, not Background: these fields sit on cards (Theme.Surface),
+            // and a solid background paints a square behind the rounded shell.
+            BackColor = Color.Transparent;
             Cursor = Cursors.IBeam;
 
             _inner = new TextBox();
@@ -436,7 +438,7 @@ namespace CapsLockLite
 
         public void ApplyPalette()
         {
-            BackColor = Theme.Background;
+            BackColor = Color.Transparent;
             _inner.BackColor = Theme.Layer;
             _inner.ForeColor = Theme.TextPrimary;
             ApplyCue();
@@ -468,8 +470,6 @@ namespace CapsLockLite
         {
             Graphics g = e.Graphics;
             Theme.Prepare(g);
-            using (SolidBrush b = new SolidBrush(Theme.Background))
-                g.FillRectangle(b, ClientRectangle);
 
             RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
             Theme.FillRound(g, r, Theme.SF(Theme.RadiusControl), Theme.Layer);
@@ -536,13 +536,13 @@ namespace CapsLockLite
             Height = Theme.S(Theme.CtrlHeight);
             Font = Theme.Body;
             Cursor = Cursors.Hand;
-            BackColor = Theme.Background;
+            BackColor = Color.Transparent;
             TabStop = true;
         }
 
         public void ApplyPalette()
         {
-            BackColor = Theme.Background;
+            BackColor = Color.Transparent;
             Invalidate();
         }
 
@@ -550,8 +550,6 @@ namespace CapsLockLite
         {
             Graphics g = e.Graphics;
             Theme.Prepare(g);
-            using (SolidBrush b = new SolidBrush(Theme.Background))
-                g.FillRectangle(b, ClientRectangle);
 
             RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
             Theme.FillRound(g, r, Theme.SF(Theme.RadiusControl),
@@ -656,10 +654,10 @@ namespace CapsLockLite
             Font = Theme.Body;
             Cursor = Cursors.Hand;
             TabStop = true;
-            BackColor = Theme.Background;
+            BackColor = Color.Transparent;
         }
 
-        public void ApplyPalette() { BackColor = Theme.Background; Invalidate(); }
+        public void ApplyPalette() { BackColor = Color.Transparent; Invalidate(); }
 
         private Rectangle ItemBounds(int index)
         {
@@ -672,8 +670,6 @@ namespace CapsLockLite
         {
             Graphics g = e.Graphics;
             Theme.Prepare(g);
-            using (SolidBrush b = new SolidBrush(Theme.Background))
-                g.FillRectangle(b, ClientRectangle);
 
             // Control.Enabled only gates input; owner-drawn controls must also
             // change what they paint, otherwise a disabled segment still looks
@@ -815,18 +811,16 @@ namespace CapsLockLite
             Height = Theme.S(36);
             Font = Theme.BodyStrong;
             Cursor = Cursors.Hand;
-            BackColor = Theme.Background;
+            BackColor = Color.Transparent;
             TabStop = true;
         }
 
-        public void ApplyPalette() { BackColor = Theme.Background; Invalidate(); }
+        public void ApplyPalette() { BackColor = Color.Transparent; Invalidate(); }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
             Theme.Prepare(g);
-            using (SolidBrush b = new SolidBrush(Theme.Background))
-                g.FillRectangle(b, ClientRectangle);
 
             RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
             Theme.FillRound(g, r, Theme.SF(Theme.RadiusControl),

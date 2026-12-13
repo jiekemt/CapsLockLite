@@ -1,6 +1,6 @@
 # CapsLock Lite 源码说明
 
-版本：1.26.1  
+版本：1.26.3  
 目标框架：.NET Framework 4.8  
 界面：Windows Forms（全部自绘控件）  
 构建方式：系统自带 `csc.exe`，不依赖 Visual Studio / NuGet
@@ -78,7 +78,7 @@ LICENSE                MIT License
 | `ModernList.cs` / `ListItems.cs` / `ListSelection.cs` | 自绘虚拟列表（多选、拖动排序、行内开关、右键菜单事件）、各页面的行与选择模型 |
 | `KeyText.cs` | 键名格式化与解析（`Caps + Alt + E`）；方向键存为 `↑ ↓ ← →`，解析同时认字形与 `UP/DOWN/LEFT/RIGHT` 英文名；小键盘存为 `Num 7`，`TryParseNumpad` 同时认 `Num 7` / `Num7` / `NumPad7` / `小键盘 7` |
 | `MappingConflicts.cs` | 重复组合键检测 |
-| `MainFormSettings.cs` | 设置页 |
+| `MainFormSettings.cs` | 设置页（外观 / 行为 / 启动与数据；「注入驱动」行提供驱动的下载安装与卸载入口） |
 | `MainFormMacros.cs` | 宏动作页：列表、新建/编辑、导入导出、运行与结束 |
 | `MainFormHistory.cs` | 快捷键页的撤回/重做快照栈（`Ctrl+Z` / `Ctrl+Y`，键盘与列表共用） |
 | `MainFormPresets.cs` | 快捷键页的程序预设：预设选择器（挂在内容区右上角）、切换、新建/复制全局、绑定与解绑、删除、前台程序提示 |
@@ -92,6 +92,7 @@ LICENSE                MIT License
 | `Native.cs` | Win32 P/Invoke、SendInput 批量结构、窗口工具 |
 | `InputSink.cs` | 注入抽象：`IInputSink`、系统注入实现 `SendInputSink`、选择与回退路由 `InputPipeline` |
 | `InterceptionSink.cs` | 可选的驱动注入后端（Interception 过滤驱动，动态查找 `third_party/interception/x64/interception.dll`，发布时随包放在 exe 旁） |
+| `DriverInstaller.cs` | 按需下载并安装 Interception 驱动：固定 URL + SHA-256 校验、解压后以管理员权限运行安装器、临时目录用完即删（发布包不带安装文件，见 `PACKAGING.md`） |
 | `SyntheticLedger.cs` | 「本程序注入的按键」账本：驱动注入没有 `dwExtraInfo` 标记，靠它避免 Caps 层吃掉自己的输出 |
 | `StartupManager.cs` | 注册表 / 启动文件夹开机启动 |
 | `SelfTest.cs` | 无界面自检 |
@@ -124,7 +125,7 @@ public string TriggerMode { get; set; } // "once" 或 "hold"
 - 键盘区可以收起/展开：`KeyboardContentHeight` 算自然高度，`LayoutKeyboard` 按 `_keyboardProgress` 决定可见高度；展开收起由 `_keyboardTimer` 以 15ms 步进、220ms ease-out 驱动，`LayoutContent()` 每帧重排。键盘始终按完整高度放在会被裁剪的 `_keyboardHost` 里——收缩容器而不是压缩控件，键帽才不会被拉扁。头部箭头随进度旋转。
 - 键盘只响应鼠标：键位不接受键盘输入，也不抢焦点（`TabStop = false`，`OnMouseDown` 不再 `Focus()`），所以不会和动作编辑器的按键捕获打架；随该功能一起删掉了 `Native.DetachInputMethod`。
 - 键位拖动搬运：仅当已选修饰键、且该键在当前组合下有动作时，按下 `ArmDrag`（4px 阈值），超过后 `Capture = true`。卡片位置在 `OnMouseMove` 里直接等于指针（`_dragRender = _dragPoint`，不做插值）——任何平滑都会读成「不跟手」；重绘只失效「旧卡片 ∪ 新卡片 ∪ 源键 ∪ 目标键」的包围盒（`InvalidateDrag`/`DragDirtyBounds`），配合 `ControlStyles.Opaque` 避免整块键盘每帧重画。卡片就是源键的 `TopFace`：尺寸、圆角与键帽完全一致（`DragGhostRect` 直接返回该矩形），位置为「指针 − `_dragGrab`」（grab 以 face 为原点），不按文字宽度放大；键名行不画、但仍占高度，动作名用该键自己的 `KeyActionLayout`（`DrawActionKey(..., hideSymbol: true)`）在原位置、原字号绘制。绘制分三层：源键帽压 `Background` 170 蒙层、目标键 42 透明 `Accent` 填充 + 2px 边框、指针处画带 3px 阴影的卡片。松手要先把 `_dragFrom/_dragTo` 存成局部变量，再 `EndDrag()`，再 `RaiseKeyDrag(from, to)`——`EndDrag` 会清空字段，先读字段只能拿到 -1（表现为「拖了没反应」）。`OnMouseCaptureChanged` 捕获丢失按落位处理，`Esc` 由 `MainForm.ProcessCmdKey` 调 `CancelDrag()`。业务侧 `MoveKeyBindings` 只改 `KeyCode`；目标已有同组合时 `MDialog.Confirm` 确认后覆盖，然后 `SaveAndApply + RefreshList` 并提示搬运条数。
-- 键位剪贴板：`MainFormKeyboard` 里的 `_keyClipboard` 保存 `KeyMapping.Clone()`（应用内剪贴板，不碰系统剪贴板）。`Ctrl+X/C/V` 由 `MainForm.ProcessCmdKey` 转到 `CutKeyBindings/CopyKeyBindings/PasteKeyBindings`，仅在快捷键页、已选修饰键与键位、且焦点不在搜索框时生效；右键菜单在「编辑/停用/删除」后追加「剪切 / 复制 / 粘贴到 X」（`AddItem(text, shortcut, click, enabled)`，无内容或空剪贴板时置灰）。粘贴时逐条克隆并重新分配 `Id`、改 `KeyCode`，同时把修饰键改写成**当前筛选的组合**（`Caps = true`，`Ctrl/Alt/Shift/Win` 取 `_filter*`），所以能在 Caps 层复制、切到 Caps + Alt 再粘贴；`!_filterCaps` 时拒绝并提示。目标已有同组合先确认覆盖，然后 `SaveAndApply + RefreshList`，状态栏用落位后的 `TriggerText`。
+- 键位剪贴板：`MainFormKeyboard` 里的 `_keyClipboard` 保存 `KeyMapping.Clone()`（应用内剪贴板，不碰系统剪贴板）。`Ctrl+X/C/V` 由 `MainForm.ProcessCmdKey` 转到 `CutKeyBindings/CopyKeyBindings/PasteKeyBindings`，仅在快捷键页、已选修饰键与键位、且焦点不在搜索框时生效；列表里**自动选中**的那一行不会截走它，只有用户自己选中的行才优先（原因见下文「两条剪贴板」）。右键菜单在「编辑/停用/删除」后追加「剪切 / 复制 / 粘贴到 X」（`AddItem(text, shortcut, click, enabled)`，无内容或空剪贴板时置灰）。粘贴时逐条克隆并重新分配 `Id`、改 `KeyCode`，同时把修饰键改写成**当前筛选的组合**（`Caps = true`，`Ctrl/Alt/Shift/Win` 取 `_filter*`），所以能在 Caps 层复制、切到 Caps + Alt 再粘贴；`!_filterCaps` 时拒绝并提示。目标已有同组合先确认覆盖，然后 `SaveAndApply + RefreshList`，状态栏用落位后的 `TriggerText`。
 - `Del` 和剪贴板一样是页面级命令：`MainForm.ProcessCmdKey` 在快捷键页（焦点不在搜索框）处理 `Keys.Delete`，有选中行走 `DeleteSelected()`，否则 `HasBindingTarget` 为真时走 `DeleteKeyBindings()` 删除当前键位上的全部组合并确认。`SwitchPage("keys")` 结尾会把焦点交回 `_list`——早期切页后焦点留在侧栏，`Del`/`Enter`/方向键全都不响应，只能先点一下列表。
 - 快捷键页的撤回是**整页快照**：`MainFormHistory.cs`（`partial MainForm`）保存 `List<KeyMapping>` 深拷贝，`PushMappingUndo(label)` 在每个改动入口（新增、编辑、删除、启停、排序、搬运、剪切、粘贴、恢复默认、导入、重载）落栈，`Ctrl+Z` / `Ctrl+Y`（`Ctrl+Shift+Z` 同为重做）由 `ProcessCmdKey` 统一转给 `UndoMappings`/`RedoMappings`，列表与键盘共用一条历史。撤回时把快照克隆回 `MappingList`（当前预设的列表，见下一条）再 `SaveAndApply + RefreshList`，栈上限 50 条；导入、`ReloadFromDisk` 与切换预设会 `ClearMappingHistory()`，避免旧快照把另一张表的行复活。
 - 程序预设就是「另一张快捷键表」：`AppSettings.Mappings` 仍是全局表，`Presets` 里每项是一个 `ShortcutPreset { Id, Name, Process, Mappings }`。`ShortcutSets.Active(settings)` 用前台窗口的进程名（`ForegroundApp`：`GetForegroundWindow` + `GetWindowThreadProcessId` + `Process.ProcessName`，按窗口句柄缓存）挑表：命中的预设表替换全局表，未命中或未绑定都回落到全局表；`HotkeyManager.FindCapsMapping` 走 `ShortcutSets.Active`，冲突统计走 `ShortcutSets.All`（全局 + 每个预设），宏的「绑定数」也按全部表累加。页面上的 `_activePreset` 只决定**正在编辑哪张表**（`MappingList`），与自动切换无关。进程名比较必须两侧都过 `ConfigStore.NormalizeProcessName`（去目录、去 `.exe`）且忽略大小写，`code.exe`、`Code.EXE`、完整路径才等价。
@@ -156,7 +157,7 @@ public string TriggerMode { get; set; } // "once" 或 "hold"
 - 多选由 `ListSelection.cs` 的 `MListSelection` 维护：Ctrl 点选切换、Shift 连选、Ctrl+A 全选、方向键配合 Shift 扩展；`MultiSelect` 与 `AllowReorder` 默认关闭，只有快捷键页与插件页打开，`ActionPickerForm` / `ConfigDialogs` 这类选择框仍是单选。
 - 拖动排序：按在选中行上移动超过 4px 才进入拖动；整块跟随指针（15ms Timer + 插值），其余行动画让位，插入位置用强调色横线标出，靠近上下边缘自动滚动。**拖动只存在于左键按住期间**：`StartDrag` 设 `Capture`，`CommitDrag` / `CancelDrag` 释放；动画帧里还会查 `Control.MouseButtons`，鼠标被别的窗口抢走或松开事件丢失时立刻落位，`OnMouseCaptureChanged` 与失焦也提交。松手点（`OnMouseUp` 的 `e.Location`）就是落点。纯算法放在 `MListReorder`（`TargetStart` / `MoveIndex` / `Move<T>`），动画与命中都在 `MListView`。
 - 行尾开关只作用于该行（`ToggleHotspotIndex`），不会把多选里的其它行一起翻掉；批量启停走右键菜单。
-- 两条剪贴板，按焦点区分（`MainForm.ProcessCmdKey`）：列表有焦点且有选中行 → 行剪贴板（`CopySelectedRows` / `CutSelectedRows` / `PasteRows`，纯逻辑在 `MappingClipboard`）；否则有键位选中 → 键位剪贴板（`CopyKeyBindings` 那一套）。切换时不要改这条优先级，否则「先选键位再复制整条组合」会失效。行粘贴生成新 id、插在最后选中行之后（无选中时用剪切位置，再退化为末尾），`MappingClipboard.InsertIndex` 负责这个位置规则，自检 `row paste lands right after the anchor` 锁住。
+- 两条剪贴板（`MainForm.ProcessCmdKey`）：**用户自己选中的行**优先（`CopySelectedRows` / `CutSelectedRows` / `PasteRows`，纯逻辑在 `MappingClipboard`）；否则有键位选中时走键位剪贴板（`CopyKeyBindings` / `CutKeyBindings` / `PasteKeyBindings`）；两者都没有才落到「列表自动选中的那一行」。所以必须区分「用户选中」与「自动选中」（`_listSelectionFromUser`；`RefreshList` 重填选择时用 `_listRefilling` 屏蔽自己触发的 `SelectionChanged`）：键盘是纯鼠标控件，从不抢焦点（`TabStop = false`），点完键帽焦点仍在列表，而 `RefreshList` 又总会自动选中第一行——若那一行也算数，键位上的 `Ctrl+C` 会被它截走，键位剪贴板永远填不上（历史 bug：键位上复制后粘贴提示「剪贴板是空的」）。行粘贴生成新 id、插在最后选中行之后（无选中时用剪切位置，再退化为末尾），`MappingClipboard.InsertIndex` 负责这个位置规则，自检 `row paste lands right after the anchor` 锁住。
 - 右键是菜单手势，绝不能顺手切换开关或开始拖动滚动条：`OnMouseDown` 里右键分支必须在开关命中之前返回。
 - 右键落在空白处（`IndexAt` 返回负数、且不在滚动条区域）时不改选择，只抛 `EmptyContextRequested`；快捷键页弹「新增快捷键 / 全选 / 搜索快捷键… / 刷新列表」，插件页弹「导入插件… / 重新加载插件 / 打开插件目录 / 全选」。
 - **WinForms 的 `OnMouseDoubleClick` 对右键双击同样会触发**（`WM_RBUTTONDBLCLK` → `MouseDown(Clicks=2)` + `MouseDoubleClick(Button=Right)`），所以每个双击处理器都要先判 `e.Button == MouseButtons.Left`，否则右键双击会直接打开编辑页。
@@ -238,6 +239,7 @@ public string TriggerMode { get; set; } // "once" 或 "hold"
 - 驱动后端拒绝一次发送（键没有扫描码、驱动被卸载）时，`InputPipeline` 会先 `SyntheticLedger.Forget` 掉这批声明，再回退到 `SendInput` 重发，快捷键不会因为驱动掉线而丢失。
 - 驱动按**扫描码**发送，扩展键必须带 `E0`（`Native.IsExtendedKey`，与 SendInput 的 `KEYEVENTF_EXTENDEDKEY` 共用一张表）。漏掉 E0 的后果不是报错而是**静默变成别的键或消失**：`Win` 键漏了 E0 时 `Win + Space`（短按切换输入法）直接失效，这就是一次真实回归。新增「发送按键」可用键时务必确认它是否需要 E0；`Pause` 需要 `E1`，此模型表达不了，`ToKeyStroke` 直接返回 false 让管线回退到 SendInput。
 - `InterceptionSink` 只做「发送」，不做拦截：捕获始终由 `WH_KEYBOARD_LL` / `WH_MOUSE_LL` 负责，Caps 层状态机完全不受注入方式影响。它按扫描码发送（`MapVirtualKey(vk, 0)` + 扩展键的 `E0` 位），没有 Unicode 通道，所以文本仍由 `SendInput` 打；`interception.dll` 缺失、位数不符或驱动未安装时探测失败，错误文字显示在状态栏。
+- **驱动安装/卸载内置在设置页，但安装文件不进发布包**（`DriverInstaller.cs` + 「设置 → 行为 → 注入驱动」）：按钮按 `DriverInstaller.GetState` 的状态切换文案——未安装显示「安装驱动…」，已安装显示「卸载驱动…」，两者共用 `RunInstaller(bool uninstall, Action<string> progress)`：从 `DriverInstaller.ReleaseUrl` 下载固定版本（`Interception.zip`），用 `ReleaseSha256` 常量校验整包哈希，不符就丢弃且绝不执行；解压后找到 `install-interception.exe`，以 `runas` 提权运行 `/install` 或 `/uninstall` 并等待退出（UAC 取消时报 1223），临时目录无论成败都会删除。`GetState` **先查 `driver\keyboard.sys` + `mouse.sys` 是否存在**：卸载后已加载的上下文要重启才消失，只按探测结果会把「已卸载」误报成「已加载可用」。卸载流程会先 `PauseEngine()`，成功后 `InterceptionSink.ResetProbe()` 丢掉缓存上下文、必要时把 `InputBackend` 切回 `BackendAuto` 并 `RestartEngine()`。升级上游时 URL 与哈希必须一起改，`PACKAGING.md` 的「第三方组件」一节说明了为什么安装文件、驱动 `.sys` 一律不随包。
 - **三个线程各管一段**（`DispatcherThread.cs`：STA + 自己的消息循环 + 锚点 `Control`）：①**钩子线程**装 `WH_KEYBOARD_LL`/`WH_MOUSE_LL`，只跑 Caps 层状态机（回调运行在安装它的线程上，系统要等它返回才放行事件；以前装在 UI 线程，UI 一忙注入就被压住——实测 UI 忙 50ms 时按键要 65–78ms 才到目标）；②**输入线程**跑 `ActionExecutor` 与 `MacroRunner`，串行注入、等送达、驱动步骤节奏；③**UI 线程**只做展示。钩子回调不发送输入也不等待；需要发键的（修饰键回收、短按动作）直接调 `InputPipeline`（不等待，不会自锁）；需要 UI 的（坐标抓取、状态栏、宏状态）经 `HotkeyManager.UiPost` / `UiHost` 派回主窗；`ActionExecutor` 用 `Post`（自己的锚点）接收按住类事件。新增回调或动作时先问一句：它必须在哪条线程上跑？
 
 - **桌面注入只剩一条线程干活，鼠标动作靠“等送达 + 下一拍”拆成两半**：驱动把键盘与鼠标写到两条独立的设备栈，跨设备顺序本来没有保证；更关键的是本程序的低级键盘钩子由 UI 线程服务，UI 线程一忙，注入的键盘笔画就出不去。QPC 实测（目标为独立进程）：UI 线程空闲时键盘 3.3 ms、鼠标 2.8 ms；UI 线程忙 50 ms 时键盘 65–78 ms、鼠标仍 1–3 ms——这就是「后面的点击反而先到」的全部原因（早期用 `Environment.TickCount` 量出的「键盘 16–31 ms」是 15.6 ms 计时粒度的假象，驱动本身没有这段延迟）。
@@ -250,7 +252,7 @@ public string TriggerMode { get; set; } // "once" 或 "hold"
 - **鼠标声明只在鼠标钩子在位时才记**（`SyntheticLedger.MouseClaimsActive`）：Caps 松开后鼠标钩子会卸载，此时没有任何东西能认领鼠标笔画；留着声明会在 2 秒内把用户自己的点击认领成「本程序发的」，也会让送达栅栏一直等到超时。
 - `SyntheticLedger` 是驱动后端的配套：驱动注入发生在 `dwExtraInfo` 之下，钩子看到的事件与真实硬件无异。每次发送前记一条声明（FIFO 匹配、约 2 秒过期）用于识别「自己发的」；另按「当前按住的键」记一条按住记录，释放时只把它标成「已发出释放」，等这条释放真的被消费掉才清掉（另加 1 秒兜底，防止注入丢失后永久认领）。没有定时尾巴：曾经用 150ms 尾巴接住仍在队列里的重复，结果把用户「快速再按一次同一个键」也一起吃掉了。
 - 两条铁律，改动这块时不要破：**抬起永不认领**——本程序发出的每个抬起都已登记，没登记过的抬起就是用户在松手，必须进入状态机结束 hold（曾经在这里把物理抬起当成了自己的事件，结果松掉主键后动作一直重复到松 Caps）；**重复的下压不当作新组合键**——按住记录只用来标记「这个键是我按住的」，由 `OnHookKey` 在 `_swallowedKeys` 之后调用 `IsHeldRepeat` 吞掉，且只在该键不是用户仍按着（`wasDown`）时生效。过期与回退（`Forget`）都要配对清理按住记录，否则一次失败的发送会永久吃掉那个真实按键。
-- 自检覆盖：`a physical key-up is never claimed by a held key`、`a held key is reported, not booked, on its repeats`、`the physical key-up still ends a driver hold`、`a repeat left in flight does not restart the hold`。
+- 自检覆盖：`a physical key-up is never claimed by a held key`、`a held key is reported, not booked, on its repeats`、`the physical key-up still ends a driver hold`、`a repeat left in flight does not restart the hold`；驱动安装只测纯逻辑（`driver installer found in the extracted release`、`driver installer missing file is reported`、`driver installer hash`、`driver release pin is a complete sha-256`），不联网、不提权。
 
 ### 插件
 

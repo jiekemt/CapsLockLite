@@ -69,6 +69,12 @@ namespace CapsLockLite
         private MIconButton _moreButton;
         private MCard _listCard;
         private MListView _list;
+        // Whether the current row selection was made by the user (click, arrow
+        // keys) rather than picked by RefreshList on its own. The board never takes
+        // keyboard focus, so without this distinction the auto-selected first row
+        // silently answers Ctrl+C/X/V meant for the chord selected on the board.
+        private bool _listSelectionFromUser;
+        private bool _listRefilling;
         private Label _countLabel;
         private Label _hintLabel;
 
@@ -83,6 +89,11 @@ namespace CapsLockLite
         private MToggle _minimizedToggle;
         private MComboBox _tapCombo;
         private MComboBox _inputBackend;
+        // Driver install row: the app downloads and runs the Interception installer
+        // on demand, so the row owns a button plus a state line.
+        private MButton _driverButton;
+        private Label _driverDesc;
+        private bool _driverInstallBusy;
         private MNumberBox _longPress;
         private MNumberBox _wheelStep;
         private Label _configPath;
@@ -430,7 +441,13 @@ namespace CapsLockLite
                     new Rectangle(r.Right - Theme.S(150), r.Y, Theme.S(60), r.Height), Theme.TextSecondary,
                     TextFormatFlags.VerticalCenter | TextFormatFlags.Right | TextFormatFlags.NoPadding);
             };
-            _list.SelectionChanged += delegate { UpdateListCount(); };
+            _list.SelectionChanged += delegate
+            {
+                // A selection the user made unlocks the row clipboard; the one
+                // RefreshList picks by itself does not (see _listSelectionFromUser).
+                if (!_listRefilling) _listSelectionFromUser = _list.SelectedCount > 0;
+                UpdateListCount();
+            };
             _list.ItemActivated += delegate { EditSelected(); };
             _list.ItemToggleRequested += delegate { ToggleSelected(); };
             _list.ItemDeleteRequested += delegate { DeleteSelected(); };
@@ -565,25 +582,40 @@ namespace CapsLockLite
                 }
                 rows.Add(new MappingListItem(mapping, shadowed.Contains(mapping.Id)));
             }
-            _list.SetItems(rows);
+            // Selection changes raised while refilling are ours, not the user's:
+            // keep them from marking the selection as user-made.
+            _listRefilling = true;
+            try
+            {
+                _list.SetItems(rows);
 
-            List<int> restore = new List<int>();
-            int lead = -1;
-            for (int i = 0; i < rows.Count; i++)
-            {
-                MappingListItem row = rows[i] as MappingListItem;
-                if (row == null) continue;
-                if (keep.Contains(row.Mapping.Id)) restore.Add(i);
-                if (leadId != null && row.Mapping.Id == leadId) lead = i;
+                List<int> restore = new List<int>();
+                int lead = -1;
+                for (int i = 0; i < rows.Count; i++)
+                {
+                    MappingListItem row = rows[i] as MappingListItem;
+                    if (row == null) continue;
+                    if (keep.Contains(row.Mapping.Id)) restore.Add(i);
+                    if (leadId != null && row.Mapping.Id == leadId) lead = i;
+                }
+                if (restore.Count > 0)
+                {
+                    if (lead < 0) lead = restore[0];
+                    _list.ApplySelection(restore, lead);
+                }
+                else if (rows.Count > 0)
+                {
+                    _list.SelectedIndex = 0;
+                    _listSelectionFromUser = false;
+                }
+                else
+                {
+                    _listSelectionFromUser = false;
+                }
             }
-            if (restore.Count > 0)
+            finally
             {
-                if (lead < 0) lead = restore[0];
-                _list.ApplySelection(restore, lead);
-            }
-            else if (rows.Count > 0)
-            {
-                _list.SelectedIndex = 0;
+                _listRefilling = false;
             }
 
             UpdateListCount();
@@ -1408,14 +1440,21 @@ namespace CapsLockLite
                 }
                 if (key == Keys.X || key == Keys.C || key == Keys.V)
                 {
-                    // Two clipboards live on this page, and the focused surface decides
-                    // which one the shortcut means: rows in the list move through the
-                    // row clipboard, a chord selected on the board goes through the key
-                    // clipboard. Typing into the search box keeps normal text editing.
+                    // Two clipboards live on this page: rows the user selected
+                    // themselves win, and otherwise the chord selected on the board
+                    // wins over the row the list merely picked by itself. That
+                    // auto-selected row is the old bug: the board is pointer-driven
+                    // and never takes keyboard focus, so after a cap is clicked the
+                    // list keeps focus and its first row stays selected -- letting it
+                    // own Ctrl+C left the key clipboard empty and pasting said
+                    // "剪贴板是空的". With no chord selected the row clipboard still
+                    // works on the auto-selected row. Typing into the search box keeps
+                    // normal text editing.
                     bool typing = _search != null && _search.ContainsFocus;
                     if (_currentPage == "keys" && !typing)
                     {
-                        if (_list != null && _list.Focused && _list.SelectedCount > 0)
+                        bool rows = _list != null && _list.Focused && _list.SelectedCount > 0;
+                        if (rows && _listSelectionFromUser)
                         {
                             if (key == Keys.X) CutSelectedRows();
                             else if (key == Keys.C) CopySelectedRows();
@@ -1427,6 +1466,13 @@ namespace CapsLockLite
                             if (key == Keys.X) CutKeyBindings();
                             else if (key == Keys.C) CopyKeyBindings();
                             else PasteKeyBindings();
+                            return true;
+                        }
+                        if (rows)
+                        {
+                            if (key == Keys.X) CutSelectedRows();
+                            else if (key == Keys.C) CopySelectedRows();
+                            else PasteRows();
                             return true;
                         }
                         if (key == Keys.V && _list != null && _list.Focused)
@@ -2007,6 +2053,7 @@ namespace CapsLockLite
         private void ReleaseAllHolds()
         {
             PointerPin.Release();
+            ModifierGuard.ReleaseAll("退出程序");
             ActionExecutor executor = _executor;
             if (executor == null) return;
             RunOnInputAndWait(delegate { executor.EndKeyHold(null); });

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Threading;
 using System.Windows.Forms;
 
 namespace CapsLockLite
@@ -225,9 +226,9 @@ namespace CapsLockLite
             wheelHost.Controls.Add(wheelUnit);
 
             y = AddRow(card, "滚轮灵敏度",
-                "滚轮快捷键每累计这么多单位触发一次（这个数字就是一次动作需要的量）。"
+                "滚轮快捷键每累计多少单位触发一次。"
                 + "Windows 标准滚轮一格是 120，所以 120 = 滚一格动一次；"
-                + "如果滚好几格才动一次，把它调小（高分辨率滚轮常见 40 一格）。",
+                + "如果触发次数与实际滚动不符，可调低数值（常见高分辨率鼠标为40单位一格）。",
                 wheelHost, y);
 
             _inputBackend = new MComboBox();
@@ -264,8 +265,213 @@ namespace CapsLockLite
             y = AddRow(card, "注入方式",
                 "驱动注入能让只认原始设备的游戏收到按键（需另装驱动）。", _inputBackend, y);
 
+            // The driver installer is never shipped (PACKAGING.md): this row downloads
+            // the pinned upstream release and runs its installer elevated on demand.
+            _driverButton = new MButton();
+            _driverButton.Kind = MButtonKind.Secondary;
+            _driverButton.Width = Theme.S(112);
+            _driverButton.Click += delegate { DriverButtonClicked(); };
+            y = AddRow(card, "注入驱动", DriverRowText(), _driverButton, y);
+            _driverDesc = FindRowDescription(_driverButton);
+            RefreshDriverRow();
+
             _behaviorHeight = y;
             return card;
+        }
+
+        /// <summary>State line shown in the 「注入驱动」 row while idle.</summary>
+        private static string DriverRowText()
+        {
+            string detail;
+            DriverInstaller.GetState(out detail);
+            return detail;
+        }
+
+        private Label FindRowDescription(Control right)
+        {
+            for (int i = _rowInfos.Count - 1; i >= 0; i--)
+                if (_rowInfos[i].Right == right) return _rowInfos[i].Desc;
+            return null;
+        }
+
+        /// <summary>
+        /// Re-reads the driver state after an install/uninstall. Once the driver files
+        /// exist the button offers removal, not a reinstall: the only reason to run the
+        /// installer again would be to fix a broken install, and the removal plus the
+        /// reboot covers that too.
+        /// </summary>
+        private void RefreshDriverRow()
+        {
+            if (_driverButton == null) return;
+            string detail;
+            DriverInstallState state = DriverInstaller.GetState(out detail);
+            _driverButton.Text = state == DriverInstallState.Missing ? "安装驱动…" : "卸载驱动…";
+            _driverButton.Enabled = !_driverInstallBusy;
+            if (_driverDesc != null) _driverDesc.Text = detail;
+            if (_driverButton.Parent != null) _driverButton.Parent.Invalidate();
+        }
+
+        private void DriverButtonClicked()
+        {
+            if (_driverInstallBusy) return;
+            string detail;
+            DriverInstallState state = DriverInstaller.GetState(out detail);
+            if (state == DriverInstallState.Missing) InstallDriver();
+            else UninstallDriver();
+        }
+
+        private void InstallDriver()
+        {
+            if (_driverInstallBusy) return;
+
+            string message = "将从 GitHub 下载 Interception 驱动安装包（约 380 KB），"
+                + "校验 SHA-256 后以管理员权限运行安装程序。安装包只留在系统临时目录，"
+                + "装完即删除；发布包内不含驱动安装文件。\r\n\r\n"
+                + "装完需要重启电脑，驱动注入才会生效。继续吗？";
+            if (!MDialog.Confirm(this, "安装注入驱动", message, "下载并安装", "取消"))
+                return;
+
+            BeginDriverChange("正在安装…", "正在下载并安装驱动，请保持窗口打开。",
+                "正在下载 Interception 驱动安装包…");
+
+            // The download blocks for a few seconds and the elevated installer must be
+            // waited on, so neither may run on the UI thread.
+            Thread worker = new Thread(delegate()
+            {
+                string error = DriverInstaller.Install(delegate(string stage)
+                {
+                    if (stage == null) return;
+                    PostToUi(delegate { ShowStatus(stage, MInfoSeverity.Info); });
+                });
+                PostToUi(delegate { DriverInstallFinished(error); });
+            });
+            worker.IsBackground = true;
+            worker.Start();
+        }
+
+        private void UninstallDriver()
+        {
+            if (_driverInstallBusy) return;
+
+            string message = "将重新下载 Interception 安装包（约 380 KB），校验 SHA-256 后"
+                + "以管理员权限运行 install-interception.exe /uninstall，"
+                + "并把注入方式切回「自动」（系统注入）。\r\n\r\n"
+                + "卸载后需要重启电脑，驱动才会被彻底移除。继续吗？";
+            if (!MDialog.Confirm(this, "卸载注入驱动", message, "下载并卸载", "取消"))
+                return;
+
+            // Stop the engine first: its context still points at the driver being removed.
+            PauseEngine();
+            BeginDriverChange("正在卸载…", "正在下载并卸载驱动，请保持窗口打开。",
+                "正在下载 Interception 安装包…");
+
+            Thread worker = new Thread(delegate()
+            {
+                string error = DriverInstaller.Uninstall(delegate(string stage)
+                {
+                    if (stage == null) return;
+                    PostToUi(delegate { ShowStatus(stage, MInfoSeverity.Info); });
+                });
+                PostToUi(delegate { DriverUninstallFinished(error); });
+            });
+            worker.IsBackground = true;
+            worker.Start();
+        }
+
+        private void BeginDriverChange(string buttonText, string desc, string status)
+        {
+            _driverInstallBusy = true;
+            _driverButton.Enabled = false;
+            _driverButton.Text = buttonText;
+            _driverButton.Parent.Invalidate();
+            if (_driverDesc != null) _driverDesc.Text = desc;
+            ShowStatus(status, MInfoSeverity.Info);
+        }
+
+        /// <summary>Marshals a worker-thread callback to the UI thread (window may be closing).</summary>
+        private void PostToUi(Action action)
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            try { BeginInvoke(action); }
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }
+        }
+
+        private void DriverInstallFinished(string error)
+        {
+            _driverInstallBusy = false;
+            RefreshDriverRow();
+
+            if (!string.IsNullOrEmpty(error))
+            {
+                ShowStatus("驱动安装失败：" + error, MInfoSeverity.Error);
+                MDialog.Tell(this, "安装注入驱动",
+                    "安装没有完成。\r\n\r\n" + error, MDialogKind.Warning);
+                return;
+            }
+
+            if (!DriverInstaller.DriverFilesPresent())
+            {
+                ShowStatus("安装程序已结束，但没有检测到驱动文件；请查看 DRIVER-SETUP.md 排查。",
+                    MInfoSeverity.Warning);
+                return;
+            }
+
+            ShowStatus("驱动已安装，重启电脑后生效。", MInfoSeverity.Success);
+            MDialog.Tell(this, "安装注入驱动",
+                "Interception 驱动已安装。\r\n\r\n"
+                + "重启电脑后，在「注入方式」里选「驱动注入（Interception）」，"
+                + "或保持「自动」——检测到驱动时会优先使用它。", MDialogKind.Info);
+        }
+
+        private void DriverUninstallFinished(string error)
+        {
+            _driverInstallBusy = false;
+
+            if (!string.IsNullOrEmpty(error))
+            {
+                RefreshDriverRow();
+                RestartEngine();
+                ShowStatus("驱动卸载失败：" + error, MInfoSeverity.Error);
+                MDialog.Tell(this, "卸载注入驱动",
+                    "卸载没有完成。\r\n\r\n" + error, MDialogKind.Warning);
+                return;
+            }
+
+            // The loaded context keeps answering until the reboot; drop it so the probe
+            // and the pipeline can see the removal now instead of after a restart.
+            InterceptionSink.ResetProbe();
+
+            bool switched = _settings.InputBackend == InputPipeline.BackendDriver;
+            if (switched)
+            {
+                _settings.InputBackend = InputPipeline.BackendAuto;
+                _syncing = true;
+                try { _inputBackend.SelectedIndex = 0; }
+                finally { _syncing = false; }
+            }
+            RestartEngine();
+            if (switched) SaveQuiet();
+            RefreshDriverRow();
+
+            if (DriverInstaller.DriverFilesPresent())
+            {
+                ShowStatus("卸载程序已结束，但驱动文件仍存在；重启电脑后再看。", MInfoSeverity.Warning);
+                MDialog.Tell(this, "卸载注入驱动",
+                    "卸载程序已结束，但系统里仍能找到驱动文件。\r\n\r\n"
+                    + "重启电脑后再看；若仍然存在，请手动运行 install-interception.exe /uninstall。",
+                    MDialogKind.Warning);
+                return;
+            }
+
+            ShowStatus("驱动已卸载，重启电脑后彻底移除。", MInfoSeverity.Success);
+            MDialog.Tell(this, "卸载注入驱动",
+                "Interception 驱动已卸载。\r\n\r\n"
+                + "重启电脑后驱动会被彻底移除。"
+                + (switched
+                    ? "在此之前注入方式已切回「自动」（系统注入）。"
+                    : "在此之前注入方式保持不变。"),
+                MDialogKind.Info);
         }
 
         private MCard BuildDataCard()

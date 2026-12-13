@@ -245,6 +245,9 @@ namespace CapsLockLite
                         // Release the pin *before* the pointer goes back, otherwise the
                         // restore move itself would be swallowed by our own pin.
                         PointerPin.Release();
+                        // A macro is the biggest producer of modifier strokes; check that
+                        // none of them is left down in the system.
+                        ModifierGuard.Reconcile("宏结束");
                         if (_executor != null) _executor.MacroActive = false;
                         string finishedName = RunningName;
                         RunningName = null;

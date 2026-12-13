@@ -86,6 +86,8 @@ namespace CapsLockLite
                 TestDeliverySignal();
                 TestSwallowedMouseRelease();
                 TestPointerPin();
+                TestModifierGuard();
+                TestDriverInstaller();
             }
             catch (Exception ex)
             {
@@ -108,6 +110,61 @@ namespace CapsLockLite
             // the last lines it produced.
             ConfigStore.FlushLog(2000);
             Environment.ExitCode = _failed == 0 ? 0 : 1;
+        }
+
+        // The 1.26.3 settings page downloads and unpacks the upstream release before
+        // running its installer. Only the pure helpers run here: no driver, network
+        // access or elevation during the self-test.
+        private static void TestDriverInstaller()
+        {
+            string root = Path.Combine(Path.GetTempPath(),
+                "capslocklite-driver-test-" + Guid.NewGuid().ToString("N"));
+            string src = Path.Combine(root, "src");
+            try
+            {
+                string installerDir = Path.Combine(src, "Interception", "command line installer");
+                Directory.CreateDirectory(installerDir);
+                File.WriteAllText(Path.Combine(src, "Interception", "readme.txt"), "placeholder");
+                string installer = Path.Combine(installerDir, DriverInstaller.InstallerFileName);
+                File.WriteAllText(installer, "placeholder");
+
+                string zip = Path.Combine(root, "release.zip");
+                ZipFile.CreateFromDirectory(src, zip);
+                string extracted = Path.Combine(root, "out");
+                Directory.CreateDirectory(extracted);
+                ZipFile.ExtractToDirectory(zip, extracted);
+
+                string found = DriverInstaller.FindInstaller(extracted);
+                Check("driver installer found in the extracted release",
+                    File.Exists(found)
+                    && found.EndsWith(
+                        Path.Combine("command line installer", DriverInstaller.InstallerFileName),
+                        StringComparison.OrdinalIgnoreCase),
+                    found);
+
+                string empty = Path.Combine(root, "empty");
+                Directory.CreateDirectory(empty);
+                bool threw = false;
+                try { DriverInstaller.FindInstaller(empty); }
+                catch (FileNotFoundException) { threw = true; }
+                Check("driver installer missing file is reported", threw, "");
+
+                string sample = Path.Combine(root, "sample.bin");
+                File.WriteAllText(sample, "abc");
+                Check("driver installer hash",
+                    DriverInstaller.Sha256OfFile(sample)
+                        == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+                    "");
+
+                Check("driver release pin is a complete sha-256",
+                    DriverInstaller.ReleaseSha256.Length == 64
+                    && DriverInstaller.ReleaseUrl.EndsWith(".zip", StringComparison.Ordinal), "");
+            }
+            finally
+            {
+                try { Directory.Delete(root, true); }
+                catch { }
+            }
         }
 
         private static void Check(string name, bool condition, string detail)
@@ -2799,6 +2856,84 @@ public sealed class NoopAction : IPluginAction
         /// pinned point) and swallow a hand moving the cursor away, and it must always
         /// expire -- a pin that outlives its action would freeze the mouse.
         /// </summary>
+        /// <summary>
+        /// The guard must never leave a modifier down: it repairs "we released it, the
+        /// system still holds it, nobody is pressing it", and it must never release a
+        /// key the user is really holding.
+        /// </summary>
+        private static void TestModifierGuard()
+        {
+            ModifierGuard.ResetForTest();
+            // The settle window is a timing guard; a test cannot wait for it.
+            ModifierGuard.SettleMs = 0;
+            List<Keys> sent = new List<Keys>();
+            ModifierGuard.SendUp = delegate(Keys key) { sent.Add(key); };
+
+            bool osDown = true;
+            ModifierGuard.KeyIsDown = delegate(Keys key) { return osDown; };
+            ModifierGuard.RegisterPhysicalHeldProvider(delegate(Keys key) { return false; });
+
+            ModifierGuard.NoteStroke(Keys.LShiftKey, true);
+            ModifierGuard.NoteStroke(Keys.LShiftKey, false);
+            osDown = false;
+            int repaired = ModifierGuard.Reconcile("测试");
+            Check("a clean release needs no repair", repaired == 0 && sent.Count == 0,
+                repaired + "/" + sent.Count);
+
+            sent.Clear();
+            osDown = true;
+            ModifierGuard.NoteStroke(Keys.LShiftKey, true);
+            ModifierGuard.NoteStroke(Keys.LShiftKey, false);
+            repaired = ModifierGuard.Reconcile("测试");
+            Check("a lost modifier release is forced up",
+                repaired == 1 && sent.Count == 1 && sent[0] == Keys.LShiftKey,
+                repaired + "/" + sent.Count);
+
+            sent.Clear();
+            ModifierGuard.RegisterPhysicalHeldProvider(delegate(Keys key) { return true; });
+            ModifierGuard.NoteStroke(Keys.LShiftKey, true);
+            ModifierGuard.NoteStroke(Keys.LShiftKey, false);
+            repaired = ModifierGuard.Reconcile("测试");
+            Check("a modifier the user holds is left alone",
+                repaired == 0 && sent.Count == 0, repaired + "/" + sent.Count);
+
+            // A stroke this app has just sent may not be through the input stack yet.
+            // Reading the key state inside that window used to produce a repair -- and a
+            // log line -- at nearly every macro end, which is what the settle window
+            // exists to stop. Nothing may be sent while a stroke is still settling, and
+            // the deferred look must be harmless once the state is right.
+            ModifierGuard.SettleMs = 500;
+            sent.Clear();
+            osDown = false;
+            ModifierGuard.NoteStroke(Keys.LShiftKey, false);   // clean slate
+            osDown = true;
+            ModifierGuard.NoteStroke(Keys.LShiftKey, true);
+            ModifierGuard.NoteStroke(Keys.LShiftKey, false);
+            repaired = ModifierGuard.Reconcile("测试");
+            bool deferred = repaired == 0 && sent.Count == 0;
+            osDown = false;
+            int afterSettle = ModifierGuard.Reconcile("测试");
+            ModifierGuard.SettleMs = 0;
+            Check("a release still in flight is not repaired",
+                deferred && afterSettle == 0 && sent.Count == 0,
+                repaired + "/" + afterSettle + "/" + sent.Count);
+
+            // Shutdown: a modifier this app pressed is let go even if the record says it
+            // was already released.
+            sent.Clear();
+            osDown = false;
+            ModifierGuard.RegisterPhysicalHeldProvider(delegate(Keys key) { return false; });
+            ModifierGuard.SettleMs = 0;
+            ModifierGuard.NoteStroke(Keys.LShiftKey, false);   // clean slate
+            osDown = true;
+            ModifierGuard.NoteStroke(Keys.LShiftKey, true);
+            int released = ModifierGuard.ReleaseAll("测试");
+            Check("shutdown releases every modifier this app pressed",
+                released == 1 && sent.Count == 1, released + "/" + sent.Count);
+
+            ModifierGuard.ResetForTest();
+        }
+
         private static void TestPointerPin()
         {
             PointerPin.Release();

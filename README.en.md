@@ -8,7 +8,7 @@
 
 A lightweight Caps Lock enhancement tool for Windows, inspired by [Capslock+](https://capslox.com/capslock-plus/). Tap **Caps Lock** to toggle caps as usual; hold it and press other keys to move the cursor, select text, delete, copy and paste. Everything is configurable from a graphical UI.
 
-Version **1.26.1**. This is an independent implementation, **not an official Capslock+ release**. It does not include Qbar, WinBind or TabScript.
+Version **1.26.3**. This is an independent implementation, **not an official Capslock+ release**. It does not include Qbar, WinBind or TabScript.
 
 ![Shortcuts page](docs/images/shortcut-page.png)
 
@@ -30,7 +30,7 @@ Version **1.26.1**. This is an independent implementation, **not an official Cap
 
 ## Install
 
-1. Download `CapsLockLite-v1.26.1-win64.zip` from [Releases](https://github.com/jiekemt/CapsLockLite/releases/latest).
+1. Download `CapsLockLite-v1.26.3-win64.zip` from [Releases](https://github.com/jiekemt/CapsLockLite/releases/latest).
 2. Extract and run `CapsLockLite.exe`. It is a single portable executable; no installer is required.
 3. Verify the download against `CapsLockLite-SHA256.txt` in the package if you like.
 4. If the original Capslock+ is also running, quit it first so only one program captures Caps Lock.
@@ -66,9 +66,9 @@ Shortcuts can be dragged between the keyboard and the mouse card: with a chord s
 
 Shortcuts are sent with `SendInput`, which desktop programs accept. Games that read raw devices (Raw Input / DirectInput) never see injected events, so a shortcut can do nothing there. CapsLock Lite can send through the [Interception](https://github.com/oblitum/Interception) keyboard/mouse filter driver instead:
 
-1. Install the Interception driver (`install-interception.exe /install`, elevated, then reboot).
+1. Go to Settings → Behavior → **Injection driver** and click **Install driver…**: CapsLock Lite downloads the pinned release from GitHub, verifies its SHA-256 and runs the installer elevated (UAC prompt), then reboot. The release ships no driver installer files; the downloaded package only lives in the system temp folder and is deleted right after the install. Once the driver is installed the button turns into **Uninstall driver…**: it downloads and verifies the same package and runs `/uninstall` elevated, then switches injection back to **Auto**.
 2. The release package already ships the 64-bit `interception.dll` next to `CapsLockLite.exe`; when building from source, copy it from `third_party/interception/x64/`.
-3. Settings → Behavior → **Injection** → **Driver (Interception)**, or keep **Auto** to use the driver whenever it is detected.
+3. After the reboot pick **Driver (Interception)** under **Injection**, or keep **Auto** to use the driver whenever it is detected.
 
 The full guide — download, install, enable, verify and troubleshooting, plus how to uninstall — is in [DRIVER-SETUP.md](DRIVER-SETUP.md) (Chinese).
 

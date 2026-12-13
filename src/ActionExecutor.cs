@@ -1438,6 +1438,7 @@ namespace CapsLockLite
             // so a mouse button is never left down.
             EndKeyHold(null);
             RunPending();
+            ModifierGuard.ReleaseAll("执行器释放");
             _timer.Stop();
             _timer.Dispose();
         }
