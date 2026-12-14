@@ -26,6 +26,7 @@ namespace CapsLockLite
         // multiple would have clipped it without any warning.
         private int _appearanceHeight;
         private int _behaviorHeight;
+        private ContentFade _settingsFade;
 
         // Safe distances: every vertical gap is explicit so nothing can overlap.
         private const int RowPadTop = 10;
@@ -53,8 +54,7 @@ namespace CapsLockLite
             _segments.SelectedIndex = _settingsSection;
             _segments.SelectedIndexChanged += delegate
             {
-                _settingsSection = _segments.SelectedIndex;
-                RebuildSettingsSection();
+                SwitchSettingsSection(_segments.SelectedIndex);
             };
             page.Controls.Add(_segments);
 
@@ -68,6 +68,7 @@ namespace CapsLockLite
             _settingsHost.Controls.Add(_cardAppearance);
             _settingsHost.Controls.Add(_cardBehavior);
             _settingsHost.Controls.Add(_cardData);
+            _settingsFade = new ContentFade(_settingsHost);
 
             RebuildSettingsSection();
             return page;
@@ -135,6 +136,19 @@ namespace CapsLockLite
                 BeginInvoke(new Action(ApplyTheme));
             };
             y = AddRow(card, "深色模式", "使用深色背景与浅色文字，切换后立即生效。", _darkToggle, y);
+
+            _reduceMotionToggle = new MToggle();
+            _reduceMotionToggle.Size = new Size(Theme.S(40), Theme.S(20));
+            _reduceMotionToggle.Checked = _settings.ReduceMotion;
+            _reduceMotionToggle.CheckedChanged += delegate
+            {
+                if (_syncing) return;
+                _settings.ReduceMotion = _reduceMotionToggle.Checked;
+                Motion.ReduceMotion = _reduceMotionToggle.Checked;
+                SaveQuiet();
+                ShowStatus(_settings.ReduceMotion ? "已减少界面动画" : "已恢复界面动画", MInfoSeverity.Info);
+            };
+            y = AddRow(card, "减少动画", "减少或关闭界面过渡动画，遵循系统设置。", _reduceMotionToggle, y);
 
             _accentSwatch = new Label();
             _accentSwatch.Size = new Size(Theme.S(22), Theme.S(22));
@@ -580,6 +594,42 @@ namespace CapsLockLite
             LayoutSettingsPage();
         }
 
+        /// <summary>
+        /// Switches the card under the segment tabs. With animations enabled the old
+        /// card fades out while the new one fades in; a failed snapshot falls back to
+        /// an instant switch rather than showing a half-drawn frame.
+        /// </summary>
+        private void SwitchSettingsSection(int section)
+        {
+            if (section < 0) section = 0;
+            if (section == _settingsSection) return;
+            if (_settingsFade == null || !Motion.AnimationsEnabled || !IsHandleCreated || !Visible ||
+                _settingsHost == null || _settingsHost.Width <= 0 || _settingsHost.Height <= 0)
+            {
+                _settingsSection = section;
+                RebuildSettingsSection();
+                return;
+            }
+            _settingsFade.Finish();
+            Bitmap oldBitmap = ContentFade.Capture(_settingsHost);
+            if (oldBitmap == null || !_settingsFade.Begin(oldBitmap))
+            {
+                _settingsSection = section;
+                RebuildSettingsSection();
+                return;
+            }
+            _settingsSection = section;
+            RebuildSettingsSection();
+            Bitmap newBitmap = ContentFade.Capture(_settingsHost);
+            if (newBitmap != null) _settingsFade.Animate(newBitmap, Motion.CrossfadeMs);
+            else _settingsFade.Finish();
+        }
+
+        private void FinishSettingsTransition()
+        {
+            if (_settingsFade != null) _settingsFade.Finish();
+        }
+
         private int CardHeightFor(int section)
         {
             // Measured while building, plus the config block for section 2. The
@@ -599,6 +649,7 @@ namespace CapsLockLite
             int segWidth = Math.Min(Theme.S(360), Math.Max(Theme.S(240), w / 2));
             _segments.SetBounds(0, 0, segWidth, Theme.S(34));
             _settingsHost.SetBounds(0, Theme.S(46), w, Math.Max(Theme.S(80), h - Theme.S(46)));
+            if (_settingsFade != null) _settingsFade.UpdateBounds();
 
             MCard card = _settingsSection == 0 ? _cardAppearance
                 : _settingsSection == 1 ? _cardBehavior : _cardData;
@@ -635,6 +686,8 @@ namespace CapsLockLite
             try
             {
                 if (_darkToggle != null) _darkToggle.Checked = _settings.DarkMode;
+                if (_reduceMotionToggle != null) _reduceMotionToggle.Checked = _settings.ReduceMotion;
+                Motion.ReduceMotion = _settings.ReduceMotion;
                 if (_startupToggle != null) _startupToggle.Checked = _settings.RunAtStartup;
                 if (_minimizedToggle != null) _minimizedToggle.Checked = _settings.StartMinimized;
                 if (_tapCombo != null)

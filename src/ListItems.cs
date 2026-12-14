@@ -35,6 +35,30 @@ namespace CapsLockLite
             Chip(g, bounds, text, font, fill, stroke, fore, ChipTextFlags);
         }
 
+        /// <summary>
+        /// Selected-row wash and accent bar. The wash blends from the resting
+        /// (or hovered) surface to the selected surface over 0..1 progress, so
+        /// the 120 ms selection transition works for both select and deselect.
+        /// </summary>
+        public static void Selection(Graphics g, Rectangle bounds, bool hovered, float progress, int inset, bool indicator)
+        {
+            float t = Math.Max(0f, Math.Min(1f, progress));
+            if (t > 0.001f || hovered)
+            {
+                RectangleF fill = new RectangleF(bounds.X + Theme.SF(inset), bounds.Y + Theme.SF(2f),
+                    bounds.Width - Theme.SF(inset * 2), bounds.Height - Theme.SF(4f));
+                Color baseFill = hovered ? Theme.SurfaceHover : Theme.Surface;
+                Color fillColor = t > 0.001f ? Theme.Blend(baseFill, Theme.SurfaceAlt, t) : baseFill;
+                Theme.FillRound(g, fill, Theme.SF(Theme.RadiusChip), fillColor);
+            }
+            if (indicator && t > 0.001f)
+            {
+                RectangleF bar = new RectangleF(bounds.X + Theme.SF(3f),
+                    bounds.Y + (bounds.Height - Theme.SF(18f)) / 2f, Theme.SF(3f), Theme.SF(18f));
+                Theme.FillRound(g, bar, Theme.SF(1.5f), Theme.Alpha(Theme.Accent, (int)Math.Round(255f * t)));
+            }
+        }
+
         private const TextFormatFlags ChipTextFlags =
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
             TextFormatFlags.NoPadding | TextFormatFlags.PreserveGraphicsClipping;
@@ -123,21 +147,7 @@ namespace CapsLockLite
         {
             bool on = _mapping.Enabled;
 
-            if (selected)
-            {
-                RectangleF fill = new RectangleF(bounds.X + Theme.SF(6f), bounds.Y + Theme.SF(2f),
-                    bounds.Width - Theme.SF(12f), bounds.Height - Theme.SF(4f));
-                Theme.FillRound(g, fill, Theme.SF(Theme.RadiusChip), Theme.SurfaceAlt);
-                RectangleF bar = new RectangleF(bounds.X + Theme.SF(3f),
-                    bounds.Y + (bounds.Height - Theme.SF(18f)) / 2f, Theme.SF(3f), Theme.SF(18f));
-                Theme.FillRound(g, bar, Theme.SF(1.5f), Theme.Accent);
-            }
-            else if (hovered)
-            {
-                RectangleF fill = new RectangleF(bounds.X + Theme.SF(6f), bounds.Y + Theme.SF(2f),
-                    bounds.Width - Theme.SF(12f), bounds.Height - Theme.SF(4f));
-                Theme.FillRound(g, fill, Theme.SF(Theme.RadiusChip), Theme.SurfaceHover);
-            }
+            RowPaint.Selection(g, bounds, hovered, SelectionProgress, 6, true);
 
             Rectangle toggle = ToggleBounds(bounds);
             int chipHeight = Theme.S(26);
@@ -237,18 +247,7 @@ namespace CapsLockLite
 
         public override void Paint(Graphics g, Rectangle bounds, bool selected, bool hovered, bool enabled)
         {
-            if (selected)
-            {
-                RectangleF fill = new RectangleF(bounds.X + Theme.SF(4f), bounds.Y + Theme.SF(2f),
-                    bounds.Width - Theme.SF(8f), bounds.Height - Theme.SF(4f));
-                Theme.FillRound(g, fill, Theme.SF(Theme.RadiusChip), Theme.SurfaceAlt);
-            }
-            else if (hovered)
-            {
-                RectangleF fill = new RectangleF(bounds.X + Theme.SF(4f), bounds.Y + Theme.SF(2f),
-                    bounds.Width - Theme.SF(8f), bounds.Height - Theme.SF(4f));
-                Theme.FillRound(g, fill, Theme.SF(Theme.RadiusChip), Theme.SurfaceHover);
-            }
+            RowPaint.Selection(g, bounds, hovered, SelectionProgress, 4, false);
 
             int padding = Theme.S(14);
             int x = bounds.X + padding;
@@ -317,21 +316,7 @@ namespace CapsLockLite
 
         public override void Paint(Graphics g, Rectangle bounds, bool selected, bool hovered, bool enabled)
         {
-            if (selected)
-            {
-                RectangleF fill = new RectangleF(bounds.X + Theme.SF(6f), bounds.Y + Theme.SF(2f),
-                    bounds.Width - Theme.SF(12f), bounds.Height - Theme.SF(4f));
-                Theme.FillRound(g, fill, Theme.SF(Theme.RadiusChip), Theme.SurfaceAlt);
-                RectangleF bar = new RectangleF(bounds.X + Theme.SF(3f),
-                    bounds.Y + (bounds.Height - Theme.SF(18f)) / 2f, Theme.SF(3f), Theme.SF(18f));
-                Theme.FillRound(g, bar, Theme.SF(1.5f), Theme.Accent);
-            }
-            else if (hovered)
-            {
-                RectangleF fill = new RectangleF(bounds.X + Theme.SF(6f), bounds.Y + Theme.SF(2f),
-                    bounds.Width - Theme.SF(12f), bounds.Height - Theme.SF(4f));
-                Theme.FillRound(g, fill, Theme.SF(Theme.RadiusChip), Theme.SurfaceHover);
-            }
+            RowPaint.Selection(g, bounds, hovered, SelectionProgress, 6, true);
 
             int statusWidth = Theme.S(64);
             Rectangle statusRect = new Rectangle(bounds.Right - Theme.S(16) - statusWidth,
@@ -403,21 +388,7 @@ namespace CapsLockLite
 
         public override void Paint(Graphics g, Rectangle bounds, bool selected, bool hovered, bool enabled)
         {
-            if (selected)
-            {
-                RectangleF fill = new RectangleF(bounds.X + Theme.SF(6f), bounds.Y + Theme.SF(2f),
-                    bounds.Width - Theme.SF(12f), bounds.Height - Theme.SF(4f));
-                Theme.FillRound(g, fill, Theme.SF(Theme.RadiusChip), Theme.SurfaceAlt);
-                RectangleF bar = new RectangleF(bounds.X + Theme.SF(3f),
-                    bounds.Y + (bounds.Height - Theme.SF(18f)) / 2f, Theme.SF(3f), Theme.SF(18f));
-                Theme.FillRound(g, bar, Theme.SF(1.5f), Theme.Accent);
-            }
-            else if (hovered)
-            {
-                RectangleF fill = new RectangleF(bounds.X + Theme.SF(6f), bounds.Y + Theme.SF(2f),
-                    bounds.Width - Theme.SF(12f), bounds.Height - Theme.SF(4f));
-                Theme.FillRound(g, fill, Theme.SF(Theme.RadiusChip), Theme.SurfaceHover);
-            }
+            RowPaint.Selection(g, bounds, hovered, SelectionProgress, 6, true);
 
             int countWidth = Theme.S(58);
             Rectangle countRect = new Rectangle(bounds.Right - Theme.S(150) - countWidth,
@@ -490,21 +461,7 @@ namespace CapsLockLite
 
         public override void Paint(Graphics g, Rectangle bounds, bool selected, bool hovered, bool enabled)
         {
-            if (selected)
-            {
-                RectangleF fill = new RectangleF(bounds.X + Theme.SF(6f), bounds.Y + Theme.SF(2f),
-                    bounds.Width - Theme.SF(12f), bounds.Height - Theme.SF(4f));
-                Theme.FillRound(g, fill, Theme.SF(Theme.RadiusChip), Theme.SurfaceAlt);
-                RectangleF bar = new RectangleF(bounds.X + Theme.SF(3f),
-                    bounds.Y + (bounds.Height - Theme.SF(18f)) / 2f, Theme.SF(3f), Theme.SF(18f));
-                Theme.FillRound(g, bar, Theme.SF(1.5f), Theme.Accent);
-            }
-            else if (hovered)
-            {
-                RectangleF fill = new RectangleF(bounds.X + Theme.SF(6f), bounds.Y + Theme.SF(2f),
-                    bounds.Width - Theme.SF(12f), bounds.Height - Theme.SF(4f));
-                Theme.FillRound(g, fill, Theme.SF(Theme.RadiusChip), Theme.SurfaceHover);
-            }
+            RowPaint.Selection(g, bounds, hovered, SelectionProgress, 6, true);
 
             int countWidth = Theme.S(44);
             Rectangle countRect = new Rectangle(bounds.Right - Theme.S(16) - countWidth,

@@ -29,7 +29,10 @@ namespace CapsLockLite
         private const int TolerancePixels = 0;
 
         private static readonly object _gate = new object();
-        private static bool _active;
+        // Read without the lock on the mouse hook's hot path; every write still
+        // happens under _gate. A stale true only costs one locked check, while a
+        // stale false is impossible once the next read starts.
+        private static volatile bool _active;
         private static int _x;
         private static int _y;
         private static int _until;
@@ -62,6 +65,15 @@ namespace CapsLockLite
             {
                 lock (_gate) return Active;
             }
+        }
+
+        /// <summary>
+        /// Lock-free hint for callers that can skip all other work when no pin is
+        /// set. A true result still has to be confirmed through <see cref="ShouldPass"/>.
+        /// </summary>
+        public static bool IsPinnedHint
+        {
+            get { return _active; }
         }
 
         /// <summary>
@@ -151,6 +163,7 @@ namespace CapsLockLite
         /// </summary>
         public static bool ShouldPass(int x, int y)
         {
+            if (!_active) return true;
             lock (_gate)
             {
                 if (!Active) return true;

@@ -9,7 +9,7 @@ using System.Windows.Forms;
 namespace CapsLockLite
 {
     /// <summary>Built-in file browser for the config directory.</summary>
-    internal sealed class ConfigFolderForm : Form
+    internal sealed class ConfigFolderForm : MotionForm
     {
         private readonly string _directory;
         private readonly Label _status;
@@ -178,7 +178,7 @@ namespace CapsLockLite
     }
 
     /// <summary>Plain text viewer/editor used for settings.json and the log.</summary>
-    internal sealed class TextFileForm : Form
+    internal sealed class TextFileForm : MotionForm
     {
         private readonly string _path;
         private readonly MTextArea _text;
@@ -296,7 +296,7 @@ namespace CapsLockLite
     }
 
     /// <summary>Shows the JavaScript-escaped clipboard text.</summary>
-    internal sealed class EscapeResultForm : Form
+    internal sealed class EscapeResultForm : MotionForm
     {
         public EscapeResultForm(string escaped, string original)
         {

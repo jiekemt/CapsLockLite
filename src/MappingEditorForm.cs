@@ -7,7 +7,7 @@ using System.Windows.Forms;
 namespace CapsLockLite
 {
     /// <summary>Records or edits a single key mapping.</summary>
-    internal sealed class MappingEditorForm : Form
+    internal sealed class MappingEditorForm : MotionForm
     {
         private readonly KeyMapping _mapping;
         private readonly bool _isNew;
@@ -442,7 +442,7 @@ namespace CapsLockLite
                 // input (key sends, mouse clicks) get one.
                 if (ActionCatalog.SupportsNote(def.Id))
                 {
-                    _noteCaption = Theme.MakeLabel("注释", Theme.Body, Theme.TextSecondary,
+                    _noteCaption = Theme.MakeLabel("命名", Theme.Body, Theme.TextSecondary,
                         0, Theme.S(4), Theme.S(64), Theme.S(22));
                     _paramHost.Controls.Add(_noteCaption);
 
@@ -460,7 +460,7 @@ namespace CapsLockLite
 
                 if (ActionCatalog.SupportsNote(def.Id))
                 {
-                    _noteCaption = Theme.MakeLabel("注释", Theme.Body, Theme.TextSecondary,
+                    _noteCaption = Theme.MakeLabel("命名", Theme.Body, Theme.TextSecondary,
                         0, Theme.S(4), Theme.S(64), Theme.S(22));
                     _paramHost.Controls.Add(_noteCaption);
 

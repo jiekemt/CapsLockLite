@@ -10,6 +10,9 @@ namespace CapsLockLite
     {
         public abstract void Paint(Graphics g, Rectangle bounds, bool selected, bool hovered, bool enabled);
 
+        /// <summary>0..1 state of the selected-row highlight; animated by MListView.</summary>
+        internal float SelectionProgress { get; set; }
+
         /// <summary>Toggle hotspot inside the row, or Rectangle.Empty when absent.</summary>
         public virtual Rectangle ToggleBounds(Rectangle bounds)
         {
@@ -30,7 +33,7 @@ namespace CapsLockLite
     /// Multi-select (Ctrl / Shift / Ctrl+A) and drag reordering are opt-in:
     /// pickers and dialogs keep the plain single-selection behaviour.
     /// </summary>
-    internal sealed class MListView : Control
+    internal sealed class MListView : Control, IThemeAware
     {
         private readonly List<MListItem> _items = new List<MListItem>();
         private readonly MListSelection _selection = new MListSelection();
@@ -43,6 +46,11 @@ namespace CapsLockLite
         private int _hover = -1;
         private bool _barHover;
         private bool _barDrag;
+        private float _barT;
+        private MotionHandle _barAnim;
+        private bool _barPulse;
+        private readonly Timer _barTimer;
+        private readonly Dictionary<MListItem, MotionHandle> _selectionAnims = new Dictionary<MListItem, MotionHandle>();
         private int _dragGrab;
         private string _emptyText = "没有内容";
         private const int HeaderGap = 4;
@@ -77,6 +85,9 @@ namespace CapsLockLite
         private Keys _simulatedModifiers = Keys.None;
 
         private const int AnimInterval = 15;
+        private const int SelectionAnimationMs = 120;
+        private const int BarAnimationMs = 150;
+        private const int BarPulseMs = 900;
 
         public event EventHandler SelectionChanged;
         public event EventHandler ItemActivated;
@@ -101,6 +112,9 @@ namespace CapsLockLite
             _anim = new Timer();
             _anim.Interval = AnimInterval;
             _anim.Tick += OnAnimationTick;
+            _barTimer = new Timer();
+            _barTimer.Interval = BarPulseMs;
+            _barTimer.Tick += OnBarTimerTick;
         }
 
         public IList<MListItem> Items { get { return _items; } }
@@ -108,13 +122,13 @@ namespace CapsLockLite
         public int RowHeight
         {
             get { return _rowHeight; }
-            set { _rowHeight = Math.Max(Theme.S(24), value); Invalidate(); }
+            set { _rowHeight = Math.Max(Theme.S(24), value); UpdateBarVisibility(); Invalidate(); }
         }
 
         public int HeaderHeight
         {
             get { return _headerHeight; }
-            set { _headerHeight = Math.Max(0, value); Clamp(); Invalidate(); }
+            set { _headerHeight = Math.Max(0, value); Clamp(); UpdateBarVisibility(); Invalidate(); }
         }
 
         public string EmptyText
@@ -230,17 +244,42 @@ namespace CapsLockLite
             RaiseSelection();
         }
 
+        /// <summary>
+        /// Jumps every row highlight to its final state. Used when a page is captured
+        /// for a transition, so the snapshot does not freeze a half-finished fade.
+        /// </summary>
+        public void SnapSelectionAnimations()
+        {
+            for (int i = 0; i < _items.Count; i++)
+            {
+                MListItem item = _items[i];
+                MotionHandle active;
+                if (_selectionAnims.TryGetValue(item, out active))
+                {
+                    if (active != null) active.Cancel();
+                    _selectionAnims.Remove(item);
+                }
+                float target = _selection.IsSelected(i) ? 1f : 0f;
+                if (Math.Abs(item.SelectionProgress - target) < 0.0001f) continue;
+                item.SelectionProgress = target;
+                InvalidateItem(item);
+            }
+        }
+
         public void SetItems(IEnumerable<MListItem> items)
         {
             StopDrag(true);
+            CancelSelectionAnimations();
             _items.Clear();
             if (items != null) _items.AddRange(items);
+            for (int i = 0; i < _items.Count; i++) _items[i].SelectionProgress = 0f;
             _selection.Reset(_items.Count);
             _offsets.Clear();
             _targets.Clear();
             EnsureOffsetStorage();
             _hover = -1;
             Clamp();
+            UpdateBarVisibility();
             Invalidate();
             RaiseSelection();
         }
@@ -493,11 +532,54 @@ namespace CapsLockLite
         private void PaintScrollBar(Graphics g)
         {
             if (!Overflows) return;
+            if (_barT <= 0.001f) return;
             Rectangle thumb = BarThumb;
             if (thumb.Height <= 0) return;
             Color color = _barDrag || _barHover ? Theme.ScrollThumbHover : Theme.ScrollThumb;
+            color = Theme.Alpha(color, (int)Math.Round(255f * Math.Max(0f, Math.Min(1f, _barT))));
             Theme.FillRound(g, new RectangleF(thumb.X, thumb.Y, thumb.Width, thumb.Height),
                 thumb.Width / 2f, color);
+        }
+
+        private void InvalidateBar()
+        {
+            Invalidate(new Rectangle(Math.Max(0, Width - Theme.S(16)), 0, Theme.S(16), Height));
+        }
+
+        /// <summary>Fade the scrollbar in while hovered, dragged or scrolling, and out otherwise.</summary>
+        private void UpdateBarVisibility()
+        {
+            bool show = Overflows && (_barHover || _barDrag || _barPulse);
+            float target = show ? 1f : 0f;
+            if (_barAnim != null && !_barAnim.Cancelled && Math.Abs(_barAnim.To - target) < 0.0001f) return;
+            if (_barAnim != null) { _barAnim.Cancel(); _barAnim = null; }
+            if (Math.Abs(_barT - target) < 0.0001f) { _barT = target; return; }
+            MotionHandle handle = null;
+            handle = Motion.Animate(_barT, target, BarAnimationMs, MotionEase.Standard,
+                delegate(float t) { _barT = t; InvalidateBar(); },
+                delegate
+                {
+                    _barT = target;
+                    if (_barAnim == handle) _barAnim = null;
+                    InvalidateBar();
+                });
+            if (handle != null && !handle.Cancelled) _barAnim = handle;
+        }
+
+        private void PulseBar()
+        {
+            _barPulse = true;
+            _barTimer.Stop();
+            _barTimer.Start();
+            UpdateBarVisibility();
+        }
+
+        private void OnBarTimerTick(object sender, EventArgs e)
+        {
+            _barTimer.Stop();
+            _barPulse = false;
+            UpdateBarVisibility();
+            InvalidateBar();
         }
 
         // ---- animation -----------------------------------------------------
@@ -674,7 +756,7 @@ namespace CapsLockLite
             }
 
             bool barHover = InBarZone(e.Location);
-            if (barHover != _barHover) { _barHover = barHover; Invalidate(); }
+            if (barHover != _barHover) { _barHover = barHover; UpdateBarVisibility(); Invalidate(); }
 
             int index = IndexAt(e.Location);
             if (index != _hover) { _hover = index; Invalidate(); }
@@ -686,6 +768,7 @@ namespace CapsLockLite
             base.OnMouseLeave(e);
             if (_hover != -1) { _hover = -1; Invalidate(); }
             if (_barHover && !_barDrag) { _barHover = false; Invalidate(); }
+            UpdateBarVisibility();
             if (!_dragging) Cursor = Cursors.Default;
         }
 
@@ -737,6 +820,7 @@ namespace CapsLockLite
                 {
                     _barDrag = true;
                     _dragGrab = e.Y - thumb.Y;
+                    UpdateBarVisibility();
                 }
                 else
                 {
@@ -746,6 +830,7 @@ namespace CapsLockLite
                     int y = e.Y - trackTop - thumb.Height / 2;
                     int value = (int)Math.Round((double)y * MaxScroll / travel);
                     _scroll = Math.Max(0, Math.Min(MaxScroll, value));
+                    UpdateBarVisibility();
                     Invalidate();
                 }
                 return;
@@ -825,7 +910,15 @@ namespace CapsLockLite
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
-            if (_barDrag) { _barDrag = false; Invalidate(); return; }
+            if (_barDrag)
+            {
+                _barDrag = false;
+                _barPulse = false;
+                _barTimer.Stop();
+                UpdateBarVisibility();
+                Invalidate();
+                return;
+            }
             if (e.Button != MouseButtons.Left) return;
 
             if (_dragging)
@@ -1064,6 +1157,7 @@ namespace CapsLockLite
             int delta = lines * _rowHeight;
             _scroll += e.Delta > 0 ? -delta : delta;
             Clamp();
+            PulseBar();
             Invalidate();
             base.OnMouseWheel(e);
         }
@@ -1161,6 +1255,7 @@ namespace CapsLockLite
         {
             base.OnResize(e);
             Clamp();
+            UpdateBarVisibility();
             Invalidate();
         }
 
@@ -1168,18 +1263,80 @@ namespace CapsLockLite
 
         private void RaiseSelection()
         {
+            SyncSelectionAnimations();
             Invalidate();
             EventHandler h = SelectionChanged;
             if (h != null) h(this, EventArgs.Empty);
         }
 
+        private void SyncSelectionAnimations()
+        {
+            for (int i = 0; i < _items.Count; i++)
+                SyncSelectionAnimation(_items[i], _selection.IsSelected(i) ? 1f : 0f);
+        }
+
+        private void SyncSelectionAnimation(MListItem item, float target)
+        {
+            MotionHandle active;
+            if (_selectionAnims.TryGetValue(item, out active))
+            {
+                if (active != null && !active.Cancelled && Math.Abs(active.To - target) < 0.0001f) return;
+                if (active != null) active.Cancel();
+                _selectionAnims.Remove(item);
+            }
+            float from = item.SelectionProgress;
+            if (Math.Abs(from - target) < 0.0001f) return;
+            MotionHandle handle = null;
+            handle = Motion.Animate(from, target, SelectionAnimationMs, MotionEase.Standard,
+                delegate(float t) { item.SelectionProgress = t; InvalidateItem(item); },
+                delegate
+                {
+                    item.SelectionProgress = target;
+                    MotionHandle current;
+                    if (_selectionAnims.TryGetValue(item, out current) && current == handle) _selectionAnims.Remove(item);
+                    InvalidateItem(item);
+                });
+            if (handle != null && !handle.Cancelled) _selectionAnims[item] = handle;
+        }
+
+        private void InvalidateItem(MListItem item)
+        {
+            int index = _items.IndexOf(item);
+            if (index < 0) { Invalidate(); return; }
+            Rectangle row = RowBounds(index);
+            row.Y -= Theme.S(2);
+            row.Height += Theme.S(4);
+            Invalidate(row);
+        }
+
+        private void CancelSelectionAnimations()
+        {
+            if (_selectionAnims.Count == 0) return;
+            foreach (MotionHandle handle in _selectionAnims.Values)
+            {
+                if (handle != null) handle.Cancel();
+            }
+            _selectionAnims.Clear();
+        }
+
         protected override void Dispose(bool disposing)
         {
-            if (disposing && _anim != null)
+            if (disposing)
             {
-                _anim.Stop();
-                _anim.Tick -= OnAnimationTick;
-                _anim.Dispose();
+                CancelSelectionAnimations();
+                if (_barAnim != null) { _barAnim.Cancel(); _barAnim = null; }
+                if (_anim != null)
+                {
+                    _anim.Stop();
+                    _anim.Tick -= OnAnimationTick;
+                    _anim.Dispose();
+                }
+                if (_barTimer != null)
+                {
+                    _barTimer.Stop();
+                    _barTimer.Tick -= OnBarTimerTick;
+                    _barTimer.Dispose();
+                }
             }
             base.Dispose(disposing);
         }

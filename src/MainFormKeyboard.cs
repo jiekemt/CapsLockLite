@@ -17,27 +17,23 @@ namespace CapsLockLite
         private const string KeysHintMedium = "拖动排序 · 双击编辑 · 右键更多";
         private const string KeysHintShort = "双击编辑 · 右键更多";
 
-        private const int KeyboardAnimationMs = 220;
-        private const int MouseAnimationMs = 220;
+        private const int KeyboardExpandMs = 260;
+        private const int KeyboardCollapseMs = 220;
+        private const int MouseExpandMs = 260;
+        private const int MouseCollapseMs = 220;
 
         private Panel _keyboardHost;
         private MKeyboardView _keyboard;
         private MKeyboardHeader _keyboardHeader;
 
-        private Timer _keyboardTimer;
         private float _keyboardProgress = 1f;
-        private float _keyboardFrom = 1f;
-        private float _keyboardTarget = 1f;
-        private DateTime _keyboardStarted;
+        private MotionHandle _keyboardAnim;
         private bool _keyboardExpanded = true;
 
         private MMousePad _mousePad;
         private bool _mousePadCollapsed;
-        private Timer _mouseTimer;
         private float _mouseProgress;      // 0 = open card, 1 = rail
-        private float _mouseFrom;
-        private float _mouseTarget;
-        private DateTime _mouseStarted;
+        private MotionHandle _mouseAnim;
 
         private bool _filterCaps;
         private bool _filterCtrl;
@@ -53,7 +49,9 @@ namespace CapsLockLite
             _keyboardHeader.Toggled += delegate { ToggleKeyboard(); };
             page.Controls.Add(_keyboardHeader);
 
-            _keyboardHost = new Panel();
+            // Buffered so resizing the clipping host every animation frame never
+            // flashes the background between the old and new keyboard height.
+            _keyboardHost = new BufferedPanel();
             _keyboardHost.BackColor = Theme.Background;
             page.Controls.Add(_keyboardHost);
 
@@ -170,42 +168,32 @@ namespace CapsLockLite
 
         // ---- collapse / expand ------------------------------------------------
         /// <summary>
-        /// Slide the mouse card between the open width and the 30px rail. Same clock
-        /// as the keyboard: 15 ms ticks, 220 ms, ease-out cubic, and the value is
-        /// driven from here so an interrupted toggle can reverse from where it is.
+        /// Slide the mouse card between the open width and the 30px rail with a
+        /// symmetric ease over 260 ms (expand) / 220 ms (collapse). An interrupted
+        /// toggle reverses from the current progress.
         /// </summary>
         private void StartMouseAnimation(float target)
         {
-            _mouseFrom = _mouseProgress;
-            _mouseTarget = target;
-            _mouseStarted = DateTime.UtcNow;
-            if (_mouseTimer == null)
+            if (_mouseAnim != null) { _mouseAnim.Cancel(); _mouseAnim = null; }
+            float from = _mouseProgress;
+            if (Math.Abs(target - from) < 0.0001f)
             {
-                _mouseTimer = new Timer();
-                _mouseTimer.Interval = 15;
-                _mouseTimer.Tick += delegate { TickMouseAnimation(); };
+                ApplyMouseProgress(target);
+                return;
             }
-            _mouseTimer.Start();
-            TickMouseAnimation();
+            bool expanding = target < from;
+            MotionHandle handle = Motion.Animate(from, target,
+                expanding ? MouseExpandMs : MouseCollapseMs,
+                MotionEase.Standard,
+                ApplyMouseProgress,
+                delegate { ApplyMouseProgress(target); _mouseAnim = null; });
+            if (!handle.Cancelled) _mouseAnim = handle;
         }
 
-        private void TickMouseAnimation()
+        private void ApplyMouseProgress(float progress)
         {
             if (IsDisposed) return;
-
-            float t = (float)((DateTime.UtcNow - _mouseStarted).TotalMilliseconds
-                / (double)MouseAnimationMs);
-            if (t < 0f) t = 0f;
-            if (t > 1f) t = 1f;
-            float eased = 1f - (float)Math.Pow(1.0 - t, 3.0);   // ease-out cubic
-            _mouseProgress = _mouseFrom + (_mouseTarget - _mouseFrom) * eased;
-
-            if (t >= 1f)
-            {
-                _mouseProgress = _mouseTarget;
-                if (_mouseTimer != null) _mouseTimer.Stop();
-            }
-
+            _mouseProgress = progress;
             bool collapsed = _mouseProgress >= 0.999f;
             if (collapsed != _mousePadCollapsed)
             {
@@ -218,65 +206,58 @@ namespace CapsLockLite
                 }
             }
             if (_mousePad != null) _mousePad.CollapseProgress = _mouseProgress;
-            LayoutContent();
+            if (_shellReady) LayoutKeysPage();
         }
 
         private void DisposeMouseAnimation()
         {
-            if (_mouseTimer == null) return;
-            _mouseTimer.Stop();
-            _mouseTimer.Dispose();
-            _mouseTimer = null;
+            if (_mouseAnim != null)
+            {
+                _mouseAnim.Cancel();
+                _mouseAnim = null;
+            }
         }
 
         // ---- keyboard collapse / expand ---------------------------------------
         private void ToggleKeyboard()
         {
             _keyboardExpanded = !_keyboardExpanded;
-            _keyboardFrom = _keyboardProgress;
-            _keyboardTarget = _keyboardExpanded ? 1f : 0f;
-            _keyboardStarted = DateTime.UtcNow;
-
-            if (_keyboardTimer == null)
+            float target = _keyboardExpanded ? 1f : 0f;
+            if (_keyboardAnim != null) { _keyboardAnim.Cancel(); _keyboardAnim = null; }
+            float from = _keyboardProgress;
+            if (Math.Abs(target - from) < 0.0001f)
             {
-                _keyboardTimer = new Timer();
-                _keyboardTimer.Interval = 15;
-                _keyboardTimer.Tick += delegate { TickKeyboardAnimation(); };
+                ApplyKeyboardProgress(target);
+                return;
             }
-            _keyboardTimer.Start();
-            TickKeyboardAnimation();
+            bool expanding = target > from;
+            MotionHandle handle = Motion.Animate(from, target,
+                expanding ? KeyboardExpandMs : KeyboardCollapseMs,
+                MotionEase.Standard,
+                ApplyKeyboardProgress,
+                delegate { ApplyKeyboardProgress(target); _keyboardAnim = null; });
+            if (!handle.Cancelled) _keyboardAnim = handle;
         }
 
-        private void TickKeyboardAnimation()
+        private void ApplyKeyboardProgress(float progress)
         {
             if (IsDisposed) return;
-
-            float t = (float)((DateTime.UtcNow - _keyboardStarted).TotalMilliseconds
-                / (double)KeyboardAnimationMs);
-            if (t < 0f) t = 0f;
-            if (t > 1f) t = 1f;
-            float eased = 1f - (float)Math.Pow(1.0 - t, 3.0);   // ease-out cubic
-            _keyboardProgress = _keyboardFrom + (_keyboardTarget - _keyboardFrom) * eased;
-
-            if (t >= 1f)
-            {
-                _keyboardProgress = _keyboardTarget;
-                if (_keyboardTimer != null) _keyboardTimer.Stop();
-            }
+            _keyboardProgress = progress;
             if (_keyboardHeader != null)
             {
                 _keyboardHeader.ChevronProgress = _keyboardProgress;
                 _keyboardHeader.Invalidate();
             }
-            LayoutContent();
+            if (_shellReady) LayoutKeysPage();
         }
 
         private void DisposeKeyboardAnimation()
         {
-            if (_keyboardTimer == null) return;
-            _keyboardTimer.Stop();
-            _keyboardTimer.Dispose();
-            _keyboardTimer = null;
+            if (_keyboardAnim != null)
+            {
+                _keyboardAnim.Cancel();
+                _keyboardAnim = null;
+            }
         }
 
         // ---- filter ----------------------------------------------------------

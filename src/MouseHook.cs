@@ -78,6 +78,21 @@ namespace CapsLockLite
             {
                 if (nCode >= 0 && MouseEvent != null)
                 {
+                    int message = wParam.ToInt32();
+                    if (message == Native.WM_MOUSEMOVE)
+                    {
+                        // Movement has no binding of its own; it only matters while
+                        // a pointer action pins the cursor. Skipping the marshalling
+                        // and the lock for every ordinary mouse move keeps the hook
+                        // callback short, which is what the system waits on.
+                        if (!PointerPin.IsPinnedHint)
+                            return Native.CallNextHookEx(_hook, nCode, wParam, lParam);
+                        Native.MSLLHOOKSTRUCT move = (Native.MSLLHOOKSTRUCT)Marshal.PtrToStructure(
+                            lParam, typeof(Native.MSLLHOOKSTRUCT));
+                        if (!PointerPin.ShouldPass(move.pt.x, move.pt.y)) return new IntPtr(1);
+                        return Native.CallNextHookEx(_hook, nCode, wParam, lParam);
+                    }
+
                     Native.MSLLHOOKSTRUCT data = (Native.MSLLHOOKSTRUCT)Marshal.PtrToStructure(
                         lParam, typeof(Native.MSLLHOOKSTRUCT));
                     // Clicks this app synthesized for the "鼠标点击" action must never
@@ -85,19 +100,10 @@ namespace CapsLockLite
                     if (data.dwExtraInfo == Native.SyntheticMarker)
                         return Native.CallNextHookEx(_hook, nCode, wParam, lParam);
 
-                    // A pointer action pins the cursor so a moving hand cannot drag it
-                    // away mid-click. Moves on the pinned point (this app's own
-                    // SetCursorPos) are let through; everything else is swallowed.
-                    if (wParam.ToInt32() == Native.WM_MOUSEMOVE)
-                    {
-                        if (!PointerPin.ShouldPass(data.pt.x, data.pt.y)) return new IntPtr(1);
-                        return Native.CallNextHookEx(_hook, nCode, wParam, lParam);
-                    }
-
                     Keys key;
                     bool down, up, wheel;
                     int delta;
-                    if (TryTranslate(wParam.ToInt32(), data.mouseData, out key, out down, out up,
+                    if (TryTranslate(message, data.mouseData, out key, out down, out up,
                             out wheel, out delta))
                     {
                         bool injected = (data.flags & Native.LLMHF_INJECTED) != 0;

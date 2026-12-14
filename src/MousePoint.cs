@@ -355,7 +355,7 @@ namespace CapsLockLite
         }
     }
 
-    internal sealed class MMousePointField : Control
+    internal sealed class MMousePointField : Control, IThemeAware
     {
         private readonly MChipToggle _ctrl;
         private readonly MChipToggle _alt;

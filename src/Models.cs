@@ -207,6 +207,7 @@ namespace CapsLockLite
         public bool RunAtStartup { get; set; }
         public bool StartMinimized { get; set; }
         public bool DarkMode { get; set; }
+        public bool ReduceMotion { get; set; }
 
         public string TapAction { get; set; }
         public int LongPressMs { get; set; }
@@ -251,6 +252,7 @@ namespace CapsLockLite
             RunAtStartup = false;
             StartMinimized = false;
             DarkMode = false;
+            ReduceMotion = false;
             TapAction = "caps";
             LongPressMs = 350;
             WheelStep = 120;

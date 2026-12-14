@@ -155,6 +155,24 @@ namespace CapsLockLite
         private DispatcherThread _thread;
         private bool _disposed;
 
+        // The active shortcut list and its lookup table are rebuilt only when the
+        // foreground program or the settings change, not on every key event.
+        private sealed class CapsCacheState
+        {
+            public readonly AppSettings Settings;
+            public readonly int Version;
+            public CapsCacheState(AppSettings settings, int version)
+            {
+                Settings = settings;
+                Version = version;
+            }
+        }
+        private volatile CapsCacheState _capsState;
+        private int _capsNextVersion;
+        private int _capsCacheVersion = -1;
+        private string _capsCacheProcess = "";
+        private Dictionary<int, KeyMapping> _capsLookup;
+
         /// <summary>
         /// Marschal to the UI thread for the few things a hook callback cannot do
         /// itself (the coordinate picker opens/closes windows). Set by the form.
@@ -226,6 +244,7 @@ namespace CapsLockLite
         public HotkeyManager(AppSettings settings, IntPtr owner)
         {
             _settings = settings;
+            _capsState = new CapsCacheState(settings, 0);
             _owner = owner;
             _hook.KeyEvent += OnHookKey;
             _mouseHook.MouseEvent += OnHookMouse;
@@ -325,9 +344,12 @@ namespace CapsLockLite
 
         public void UpdateSettings(AppSettings settings)
         {
-            // A reference assignment is atomic; the hook thread reads the newest
-            // settings on its next event, which is what the layer needs.
+            // The hook thread reads the newest settings and cache state on its next
+            // event. Replacing the state also bumps the cache version, so an edited
+            // list is picked up even when the AppSettings object is reused in place.
             _settings = settings;
+            _capsNextVersion++;
+            _capsState = new CapsCacheState(settings, _capsNextVersion);
         }
 
         public void UpdateOwner(IntPtr owner)
@@ -782,7 +804,7 @@ namespace CapsLockLite
                     RestoreSuppressedModifiers();
                     // Anything we pressed during the chord (or re-pressed on the
                     // target's behalf) must not outlive it.
-                    ModifierGuard.Reconcile("Caps 松开");
+                    ModifierGuard.ReconcileDeferred("Caps 松开");
                     if (tap) PerformTapAction();
                     return true;
                 }
@@ -954,8 +976,9 @@ namespace CapsLockLite
         }
 
         /// <summary>
-        /// Fires the wheel shortcut once per 120-unit notch. A notch has no key-up,
-        /// so it is always a single shot and never owns the auto-repeat.
+        /// Fires the wheel shortcut once per accumulated WheelStep units (minimum
+        /// 40, default 120). A notch has no key-up, so it is always a single shot
+        /// and never owns the auto-repeat.
         /// </summary>
         private bool HandleWheel(Keys key, int delta)
         {
@@ -1028,12 +1051,12 @@ namespace CapsLockLite
                 {
                     // Our own synthetic release may have been lost on the way out; the
                     // guard puts the system state back if that happened.
-                    ModifierGuard.Reconcile("修饰键松开");
+                    ModifierGuard.ReconcileDeferred("修饰键松开");
                     return true;
                 }
                 if (_swallowedModifiers.Remove(key))
                 {
-                    ModifierGuard.Reconcile("修饰键松开");
+                    ModifierGuard.ReconcileDeferred("修饰键松开");
                     return true;
                 }
                 return false;
@@ -1087,16 +1110,44 @@ namespace CapsLockLite
             bool alt = AltDown;
             bool shift = ShiftDown;
             bool win = WinDown;
-            // The active list follows the foreground program, so the same chord
-            // can do different things in different apps.
-            foreach (KeyMapping m in ShortcutSets.Active(_settings))
+            // The active list follows the foreground program, so the same chord can
+            // do different things in different apps. Rebuilding the lookup is the
+            // expensive part, so it is cached per program and settings version.
+            CapsCacheState state = _capsState;
+            AppSettings settings = state != null ? state.Settings : _settings;
+            int version = state != null ? state.Version : 0;
+            string process = ForegroundApp.CurrentProcessName();
+            if (_capsLookup == null || version != _capsCacheVersion
+                || !string.Equals(process, _capsCacheProcess, StringComparison.OrdinalIgnoreCase))
             {
-                if (m == null || !m.Enabled || !m.Caps) continue;
-                if (((Keys)m.Key & Keys.KeyCode) != key) continue;
-                if (m.Ctrl != ctrl || m.Alt != alt || m.Shift != shift || m.Win != win) continue;
-                return m;
+                _capsLookup = BuildCapsLookup(settings, process);
+                _capsCacheVersion = version;
+                _capsCacheProcess = process ?? "";
             }
+            int wanted = ((int)key & (int)Keys.KeyCode)
+                | (ctrl ? 1 << 16 : 0) | (alt ? 1 << 17 : 0)
+                | (shift ? 1 << 18 : 0) | (win ? 1 << 19 : 0);
+            KeyMapping mapping;
+            if (_capsLookup.TryGetValue(wanted, out mapping)) return mapping;
             return null;
+        }
+
+        private static Dictionary<int, KeyMapping> BuildCapsLookup(AppSettings settings, string process)
+        {
+            Dictionary<int, KeyMapping> lookup = new Dictionary<int, KeyMapping>();
+            if (settings == null) return lookup;
+            List<KeyMapping> active = ShortcutSets.ForProcess(settings, process);
+            if (active == null) return lookup;
+            for (int i = 0; i < active.Count; i++)
+            {
+                KeyMapping m = active[i];
+                if (m == null || !m.Enabled || !m.Caps) continue;
+                int id = ((int)m.Key & (int)Keys.KeyCode)
+                    | (m.Ctrl ? 1 << 16 : 0) | (m.Alt ? 1 << 17 : 0)
+                    | (m.Shift ? 1 << 18 : 0) | (m.Win ? 1 << 19 : 0);
+                if (!lookup.ContainsKey(id)) lookup.Add(id, m);
+            }
+            return lookup;
         }
 
         private void PerformTapAction()

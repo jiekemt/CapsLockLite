@@ -28,8 +28,7 @@ namespace CapsLockLite
         private readonly Control _self;
         private readonly ConcurrentQueue<KeyMapping> _queue = new ConcurrentQueue<KeyMapping>();
         private readonly Dictionary<string, DateTime> _lastRun = new Dictionary<string, DateTime>();
-        private readonly System.Windows.Forms.Timer _timer;
-        private bool _pumpPosted;
+        private int _pumpPosted;
         private bool _disposed;
 
         // Physical key-hold sessions (used by 按住连发 on input.keys): the main
@@ -153,8 +152,8 @@ namespace CapsLockLite
         /// <summary>
         /// A mouse action whose modifiers were sent in one message-loop turn and whose
         /// mouse event waits for the next one, but only once the modifiers have really
-        /// been handed to the target. The pump timer below drains this queue on the UI
-        /// thread, so nothing blocks the thread that services the keyboard hook.
+        /// been handed to the target. Posted message-loop work below drains this queue
+        /// on the input thread, so nothing blocks the hook thread.
         /// </summary>
         private sealed class PendingMouse
         {
@@ -240,10 +239,6 @@ namespace CapsLockLite
         {
             _host = host;
             _self = self;
-            _timer = new System.Windows.Forms.Timer();
-            _timer.Interval = 15;
-            _timer.Tick += Pump;
-            _timer.Start();
         }
 
         public void Enqueue(KeyMapping mapping)
@@ -260,10 +255,9 @@ namespace CapsLockLite
             _lastRun[mapping.Id] = DateTime.UtcNow;
             _queue.Enqueue(mapping);
 
-            // Waiting for the 15 ms timer tick costs one WM_TIMER period, which is
-            // visible on single-shot shortcuts. Posting the drain to the message
-            // loop runs it right after the hook callback returns while keeping
-            // execution on the UI thread.
+            // Posting the drain to the message loop runs it right after the hook
+            // callback returns while keeping execution on the input thread. Nothing
+            // is scheduled while the queue is idle.
             PostPump();
         }
 
@@ -279,27 +273,31 @@ namespace CapsLockLite
 
         private void PostPump()
         {
-            if (_pumpPosted) return;
+            if (_disposed || _queue.IsEmpty) return;
             Control target = Anchor;
-            if (target == null || !target.IsHandleCreated) return;
+            if (target == null || !target.IsHandleCreated || target.IsDisposed) return;
+            if (Interlocked.CompareExchange(ref _pumpPosted, 1, 0) != 0) return;
             try
             {
-                _pumpPosted = true;
                 target.BeginInvoke(new Action(Drain));
             }
             catch (InvalidOperationException)
             {
-                _pumpPosted = false;
+                Interlocked.Exchange(ref _pumpPosted, 0);
             }
         }
 
         private void Drain()
         {
-            _pumpPosted = false;
-            Pump(null, EventArgs.Empty);
+            Interlocked.Exchange(ref _pumpPosted, 0);
+            if (_disposed) return;
+            Pump();
+            // The per-drain batch is bounded so a long queue cannot starve the
+            // message loop; post again while anything is left.
+            if (!_disposed && !_queue.IsEmpty) PostPump();
         }
 
-        private void Pump(object sender, EventArgs e)
+        private void Pump()
         {
             RunPending();
             int processed = 0;
@@ -467,7 +465,7 @@ namespace CapsLockLite
                     break;
 
                 default:
-                    // Macro actions are scheduled on the UI thread by MacroRunner;
+                    // Macro actions are scheduled on the input thread by MacroRunner;
                     // the runner calls back into ExecuteAction for the inner steps.
                     if (ActionCatalog.IsMacroActionId(m.Action))
                     {
@@ -477,7 +475,7 @@ namespace CapsLockLite
                     }
                     // Anything else is a plugin action id ("plugin.<plugin>.<action>").
                     // Plugin code runs on its own STA thread so a slow or modal
-                    // action cannot block the keyboard hook/UI thread.
+                    // action cannot block the input thread.
                     PluginRuntime.Dispatch(m, _host);
                     break;
             }
@@ -1130,8 +1128,8 @@ namespace CapsLockLite
 
         /// <summary>
         /// Clipboard access and the wait for the target application to finish
-        /// copying must not run on the UI thread: it is the thread that services
-        /// the low-level keyboard hook.
+        /// copying must not run on the input thread: that thread serializes
+        /// injected actions and macro steps, so blocking it stalls every shortcut.
         /// </summary>
         private void RunOnStaThread(ThreadStart action)
         {
@@ -1439,8 +1437,6 @@ namespace CapsLockLite
             EndKeyHold(null);
             RunPending();
             ModifierGuard.ReleaseAll("执行器释放");
-            _timer.Stop();
-            _timer.Dispose();
         }
     }
 }

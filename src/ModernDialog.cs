@@ -58,7 +58,7 @@ namespace CapsLockLite
     /// the action row, then the buttons. No inset card, because a card inside a
     /// short fixed-size dialog reads as a misplaced panel rather than a sheet.
     /// </summary>
-    internal sealed class MDialogForm : Form
+    internal sealed class MDialogForm : MotionForm
     {
         private readonly string _message;
         private readonly MDialogKind _kind;

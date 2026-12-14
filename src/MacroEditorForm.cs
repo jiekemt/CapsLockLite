@@ -10,7 +10,7 @@ namespace CapsLockLite
     /// cut/copied/pasted like text, and each one carries a delay and a repeat
     /// count so a macro can express "wait a bit, then do it three times".
     /// </summary>
-    internal sealed class MacroEditorForm : Form
+    internal sealed class MacroEditorForm : MotionForm
     {
         private static List<MacroStep> _clipboard = new List<MacroStep>();
 
@@ -590,7 +590,7 @@ namespace CapsLockLite
     }
 
     /// <summary>Pick one of the existing macros to nest inside another macro.</summary>
-    internal sealed class MacroPickerForm : Form
+    internal sealed class MacroPickerForm : MotionForm
     {
         private readonly MListView _list;
         private readonly List<Macro> _macros;
@@ -681,7 +681,7 @@ namespace CapsLockLite
     }
 
     /// <summary>Edits one macro step: action (changeable), parameter, delay, count.</summary>
-    internal sealed class MacroStepForm : Form
+    internal sealed class MacroStepForm : MotionForm
     {
         private readonly MacroStep _step;
         private ActionDef _def;
@@ -779,12 +779,12 @@ namespace CapsLockLite
 
             // Added after the parameter editors so the dialog still opens with the
             // keyboard on the parameter, not on the optional name box.
-            _noteLabel = Theme.MakeLabel("命名", Theme.Body, Theme.TextSecondary, 0, 0, Theme.S(60), Theme.S(28));
+            _noteLabel = Theme.MakeLabel("注释", Theme.Body, Theme.TextSecondary, 0, 0, Theme.S(60), Theme.S(28));
             _card.Controls.Add(_noteLabel);
-            // The name is what the row shows in the 动作 column; the action itself
+            // The note is what the row shows in the 动作 column; the action itself
             // moves to the small second line so it stays identifiable.
             _noteBox = new MTextBox();
-            _noteBox.Cue = "可选：给这一步起个名字，例如“复制选中内容”";
+            _noteBox.Cue = "可选：给这一步备注，例如“复制选中内容”";
             _card.Controls.Add(_noteBox);
 
             _delayLabel = Theme.MakeLabel("执行后等待", Theme.Body, Theme.TextSecondary, 0, 0, Theme.S(90), Theme.S(28));

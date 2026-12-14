@@ -27,9 +27,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 .\dist\CapsLockLite.exe --selftest
 ```
 
-结果写入 `dist\selftest.log`，进程退出码非 0 表示失败。自检覆盖默认键位、配置读写、键位解析、Caps 层状态机、重复组合检测、插件编译与注册、压缩包导入、键盘钩子安装等。
-
-> 提示：如果仓库放在授予 `Users` / `Authenticated Users` 写权限的目录（某些同步盘、沙盒工作区），自检里的「配置目录是否私有」会按设计失败。把仓库复制到普通用户目录再跑即可。
+结果写入 `dist\selftest.log`，进程退出码非 0 表示失败。自检是精简后的冒烟测试，只覆盖默认键位、配置读写、键位解析、Caps 层状态机、重复组合检测、预设归一化、行剪贴板、插件 ID 校验和驱动安装器纯逻辑等长期有效的检查；一次性回归检查在确认通过后删除。
 
 ### 打包（可选）
 

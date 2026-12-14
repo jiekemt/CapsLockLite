@@ -86,7 +86,7 @@ namespace CapsLockLite
     /// edit control is borderless inside the painted shell; focus is shown by
     /// an accent ring instead of the system focus rectangle.
     /// </summary>
-    internal sealed class MTextBox : Control
+    internal sealed class MTextBox : Control, IThemeAware
     {
         private readonly TextBox _inner;
         private bool _focused;
@@ -217,7 +217,7 @@ namespace CapsLockLite
     /// Multiline field with a painted slim scrollbar. The inner TextBox keeps
     /// the caret, selection and IME behaviour; only the chrome is ours.
     /// </summary>
-    internal sealed class MTextArea : Control
+    internal sealed class MTextArea : Control, IThemeAware
     {
         private readonly TextBox _inner;
         private bool _focused;
@@ -429,7 +429,7 @@ namespace CapsLockLite
     /// Numeric field painted in the app palette: the native spinner arrows are
     /// replaced by two chevron zones that step the value.
     /// </summary>
-    internal sealed class MNumberBox : Control
+    internal sealed class MNumberBox : Control, IThemeAware
     {
         private int _value = 1;
         private int _minimum = 1;
@@ -440,6 +440,9 @@ namespace CapsLockLite
         private bool _focused;
         private string _edit;
         private bool _replaceOnType;
+        private int _caret;
+        private int _selectionAnchor = -1;
+        private bool _draggingText;
         private readonly Timer _repeat;
 
         public MNumberBox()
@@ -558,8 +561,22 @@ namespace CapsLockLite
 
             string text = _edit == null ? _value.ToString() : _edit;
             Rectangle area = new Rectangle(Theme.S(9), 0, Math.Max(Theme.S(8), TextRight - Theme.S(9)), Height);
+            ClampSelection();
+            if (_selectionAnchor >= 0 && SelEnd > SelStart)
+            {
+                int x0 = area.X + PrefixWidth(g, text, SelStart);
+                int x1 = area.X + PrefixWidth(g, text, SelEnd);
+                using (SolidBrush backdrop = new SolidBrush(Color.FromArgb(90, Theme.Accent)))
+                    g.FillRectangle(backdrop, x0, area.Y + Theme.S(4), Math.Max(1, x1 - x0), area.Height - Theme.S(8));
+            }
             TextRenderer.DrawText(g, text, Font, area, Theme.TextPrimary,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            if (_focused && !HasSelection)
+            {
+                int caretX = area.X + PrefixWidth(g, text, _caret);
+                using (Pen caretPen = new Pen(Theme.TextPrimary, 1f))
+                    g.DrawLine(caretPen, caretX, area.Y + Theme.S(6), caretX, area.Bottom - Theme.S(6));
+            }
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
@@ -567,6 +584,14 @@ namespace CapsLockLite
             base.OnMouseMove(e);
             bool up = UpZone().Contains(e.Location);
             bool down = DownZone().Contains(e.Location);
+            Cursor = up || down ? Cursors.Default : Cursors.IBeam;
+            if (_draggingText && _selectionAnchor >= 0)
+            {
+                if (_edit == null) _edit = _value.ToString();
+                using (Graphics g = CreateGraphics())
+                    _caret = CaretIndexAt(g, _edit, e.X);
+                Invalidate();
+            }
             if (up != _hoverUp || down != _hoverDown)
             {
                 _hoverUp = up;
@@ -582,6 +607,7 @@ namespace CapsLockLite
             _hoverDown = false;
             _repeat.Stop();
             _repeat.Interval = 450;
+            if (!_draggingText) Cursor = Cursors.Default;
             Invalidate();
         }
 
@@ -590,6 +616,7 @@ namespace CapsLockLite
             base.OnMouseDown(e);
             if (UpZone().Contains(e.Location))
             {
+                Focus();
                 Step(1);
                 _repeat.Tag = "up";
                 _repeat.Interval = 450;
@@ -597,6 +624,7 @@ namespace CapsLockLite
             }
             else if (DownZone().Contains(e.Location))
             {
+                Focus();
                 Step(-1);
                 _repeat.Tag = "down";
                 _repeat.Interval = 450;
@@ -604,12 +632,16 @@ namespace CapsLockLite
             }
             else
             {
-                // Clicking the field starts a fresh edit: the first digit replaces
-                // the old value, later digits append (the previous version committed
-                // after every keystroke, so only the last digit survived).
+                // Clicking the text places the caret at that character, like a
+                // conventional text field; dragging extends the selection.
                 Focus();
-                _edit = null;
-                _replaceOnType = true;
+                BeginEdit();
+                using (Graphics g = CreateGraphics())
+                    _caret = CaretIndexAt(g, _edit, e.X);
+                _selectionAnchor = _caret;
+                _draggingText = true;
+                _replaceOnType = false;
+                Capture = true;
                 Invalidate();
             }
         }
@@ -617,8 +649,23 @@ namespace CapsLockLite
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
+            _draggingText = false;
+            Capture = false;
             _repeat.Stop();
             _repeat.Interval = 450;
+        }
+
+        protected override void OnMouseDoubleClick(MouseEventArgs e)
+        {
+            base.OnMouseDoubleClick(e);
+            if (UpZone().Contains(e.Location) || DownZone().Contains(e.Location)) return;
+            Focus();
+            string text = BeginEdit();
+            _selectionAnchor = 0;
+            _caret = text.Length;
+            _replaceOnType = false;
+            _draggingText = false;
+            Invalidate();
         }
 
         protected override void OnMouseWheel(MouseEventArgs e)
@@ -631,7 +678,10 @@ namespace CapsLockLite
         {
             // Enter must reach OnKeyDown (commit + drop focus) instead of being
             // turned into the dialog's AcceptButton by the message loop.
-            if ((keyData & Keys.KeyCode) == Keys.Enter) return true;
+            Keys code = keyData & Keys.KeyCode;
+            if (code == Keys.Enter || code == Keys.Left || code == Keys.Right ||
+                code == Keys.Home || code == Keys.End || code == Keys.Delete || code == Keys.Back)
+                return true;
             return base.IsInputKey(keyData);
         }
 
@@ -653,10 +703,25 @@ namespace CapsLockLite
             if (e.KeyCode == Keys.Escape)
             {
                 _edit = null;
+                ResetSelection();
                 Invalidate();
                 e.Handled = true;
                 return;
             }
+            if (e.Control && e.KeyCode == Keys.A)
+            {
+                string all = BeginEdit();
+                _selectionAnchor = 0;
+                _caret = all.Length;
+                _replaceOnType = false;
+                Invalidate();
+                e.Handled = true;
+                return;
+            }
+            if (e.KeyCode == Keys.Left) { MoveCaret(-1, e.Shift); e.Handled = true; return; }
+            if (e.KeyCode == Keys.Right) { MoveCaret(1, e.Shift); e.Handled = true; return; }
+            if (e.KeyCode == Keys.Home) { MoveCaretTo(0, e.Shift); e.Handled = true; return; }
+            if (e.KeyCode == Keys.End) { MoveCaretTo(DisplayText.Length, e.Shift); e.Handled = true; return; }
             if (e.KeyCode >= Keys.D0 && e.KeyCode <= Keys.D9)
             {
                 Append((char)('0' + (e.KeyCode - Keys.D0)));
@@ -671,28 +736,40 @@ namespace CapsLockLite
             }
             if (e.KeyCode == Keys.Back)
             {
-                // The shown number must be editable at once: first Backspace seeds
-                // the edit buffer from the current value, then removes a digit.
-                if (_edit == null) _edit = _value.ToString();
-                if (_edit.Length > 0) _edit = _edit.Substring(0, _edit.Length - 1);
-                _replaceOnType = false;
-                Invalidate();
+                Backspace();
                 e.Handled = true;
+                return;
+            }
+            if (e.KeyCode == Keys.Delete)
+            {
+                DeleteForward();
+                e.Handled = true;
+                return;
             }
         }
 
         private void Append(char c)
         {
-            if (_replaceOnType || _edit == null)
+            string text = BeginEdit();
+            ClampSelection();
+            if (_replaceOnType)
             {
-                _edit = c.ToString();
-                _replaceOnType = false;
+                text = string.Empty;
+                _caret = 0;
+                _selectionAnchor = -1;
             }
-            else
+            else if (HasSelection)
             {
-                if (_edit.Length >= 5) return;
-                _edit += c;
+                text = text.Remove(SelStart, SelEnd - SelStart);
+                _caret = SelStart;
+                _selectionAnchor = -1;
             }
+            if (text.Length < 5) text = text.Insert(_caret, c.ToString());
+            else { _edit = text; _replaceOnType = false; Invalidate(); return; }
+            _edit = text;
+            _caret++;
+            _selectionAnchor = -1;
+            _replaceOnType = false;
             Invalidate();
         }
 
@@ -702,6 +779,8 @@ namespace CapsLockLite
             int parsed;
             if (int.TryParse(_edit, out parsed)) Value = parsed;
             _edit = null;
+            _replaceOnType = false;
+            ResetSelection();
             Invalidate();
         }
 
@@ -711,6 +790,8 @@ namespace CapsLockLite
             Value = _value + direction * _increment;
             _edit = null;
             _replaceOnType = false;
+            ResetSelection();
+            Invalidate();
         }
 
         protected override void OnGotFocus(EventArgs e)
@@ -719,6 +800,8 @@ namespace CapsLockLite
             _focused = true;
             _edit = null;
             _replaceOnType = true;
+            _selectionAnchor = 0;
+            _caret = _value.ToString().Length;
             Invalidate();
         }
 
@@ -731,6 +814,154 @@ namespace CapsLockLite
             CommitEdit();
             Invalidate();
         }
+
+        private string DisplayText
+        {
+            get { return _edit == null ? _value.ToString() : _edit; }
+        }
+
+        private bool HasSelection
+        {
+            get { return _selectionAnchor >= 0 && _selectionAnchor != _caret; }
+        }
+
+        private int SelStart
+        {
+            get
+            {
+                int anchor = _selectionAnchor < 0 ? _caret : _selectionAnchor;
+                return Math.Min(_caret, anchor);
+            }
+        }
+
+        private int SelEnd
+        {
+            get
+            {
+                int anchor = _selectionAnchor < 0 ? _caret : _selectionAnchor;
+                return Math.Max(_caret, anchor);
+            }
+        }
+
+        private string BeginEdit()
+        {
+            if (_edit == null) _edit = _value.ToString();
+            return _edit;
+        }
+
+        private void ClampSelection()
+        {
+            string text = DisplayText;
+            if (_caret < 0) _caret = 0;
+            if (_caret > text.Length) _caret = text.Length;
+            if (_selectionAnchor > text.Length) _selectionAnchor = text.Length;
+        }
+
+        private void ResetSelection()
+        {
+            _caret = 0;
+            _selectionAnchor = -1;
+            _draggingText = false;
+        }
+
+        private int PrefixWidth(Graphics g, string text, int index)
+        {
+            if (index <= 0) return 0;
+            if (index > text.Length) index = text.Length;
+            return TextRenderer.MeasureText(g, text.Substring(0, index), Font, Size.Empty,
+                TextFormatFlags.NoPadding).Width;
+        }
+
+        private int CaretIndexAt(Graphics g, string text, int x)
+        {
+            int rel = x - Theme.S(9);
+            if (rel <= 0 || text.Length == 0) return 0;
+            int best = 0;
+            int bestDist = Math.Abs(rel);
+            for (int i = 1; i <= text.Length; i++)
+            {
+                int w = PrefixWidth(g, text, i);
+                int d = Math.Abs(rel - w);
+                if (d <= bestDist)
+                {
+                    best = i;
+                    bestDist = d;
+                }
+            }
+            return best;
+        }
+
+        private void MoveCaret(int delta, bool extend)
+        {
+            string text = BeginEdit();
+            ClampSelection();
+            if (!extend)
+            {
+                if (HasSelection) _caret = delta < 0 ? SelStart : SelEnd;
+                _selectionAnchor = -1;
+            }
+            else if (_selectionAnchor < 0)
+            {
+                _selectionAnchor = _caret;
+            }
+            _caret = Math.Max(0, Math.Min(text.Length, _caret + delta));
+            _replaceOnType = false;
+            Invalidate();
+        }
+
+        private void MoveCaretTo(int index, bool extend)
+        {
+            string text = BeginEdit();
+            ClampSelection();
+            if (!extend)
+            {
+                _selectionAnchor = -1;
+            }
+            else if (_selectionAnchor < 0)
+            {
+                _selectionAnchor = _caret;
+            }
+            _caret = Math.Max(0, Math.Min(text.Length, index));
+            _replaceOnType = false;
+            Invalidate();
+        }
+
+        private void Backspace()
+        {
+            string text = BeginEdit();
+            ClampSelection();
+            if (HasSelection)
+            {
+                _edit = text.Remove(SelStart, SelEnd - SelStart);
+                _caret = SelStart;
+            }
+            else if (_caret > 0)
+            {
+                _edit = text.Remove(_caret - 1, 1);
+                _caret--;
+            }
+            _selectionAnchor = -1;
+            _replaceOnType = false;
+            Invalidate();
+        }
+
+        private void DeleteForward()
+        {
+            string text = BeginEdit();
+            ClampSelection();
+            if (HasSelection)
+            {
+                _edit = text.Remove(SelStart, SelEnd - SelStart);
+                _caret = SelStart;
+            }
+            else if (_caret < text.Length)
+            {
+                _edit = text.Remove(_caret, 1);
+            }
+            _selectionAnchor = -1;
+            _replaceOnType = false;
+            Invalidate();
+        }
     }
 
     /// <summary>
@@ -738,7 +969,7 @@ namespace CapsLockLite
     /// Used for plugin details, JSON previews and escape results so no native
     /// scrollbar ever appears inside a card.
     /// </summary>
-    internal sealed class MTextView : Control
+    internal sealed class MTextView : Control, IThemeAware
     {
         private string _text = string.Empty;
         private List<string> _lines = new List<string>();

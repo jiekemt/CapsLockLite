@@ -24,6 +24,9 @@ namespace CapsLockLite
             Application.SetCompatibleTextRenderingDefault(false);
             Application.ThreadException += ApplicationThreadException;
             AppDomain.CurrentDomain.UnhandledException += DomainUnhandledException;
+            // Clicking a blank/non-focusable surface drops focus from the active
+            // editor, like a native form; WinForms leaves it on the control.
+            Application.AddMessageFilter(new BlankClickFocusFilter());
 
             // A restart spawned from inside the app carries the old pid so the
             // new process does not show a window for the instance that is still

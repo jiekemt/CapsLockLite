@@ -10,7 +10,7 @@ namespace CapsLockLite
     /// settings page matches the rest of the application instead of showing a
     /// native scrollbar.
     /// </summary>
-    internal sealed class MScrollPanel : Control
+    internal sealed class MScrollPanel : Control, IThemeAware
     {
         private Control _view;
         private int _scroll;

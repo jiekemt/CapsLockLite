@@ -1,6 +1,6 @@
 # CapsLock Lite 源码说明
 
-版本：1.26.3  
+版本：1.27  
 目标框架：.NET Framework 4.8  
 界面：Windows Forms（全部自绘控件）  
 构建方式：系统自带 `csc.exe`，不依赖 Visual Studio / NuGet
@@ -32,7 +32,7 @@ dist\CapsLockLite.exe
 .\dist\CapsLockLite.exe --selftest
 ```
 
-结果写入 `dist\selftest.log`。自检覆盖默认映射、配置导入导出、组合键解析、Caps 层状态机、重复组合检测、插件编译与注册、压缩包导入与识别、键盘钩子安装。
+结果写入 `dist\selftest.log`。自检是精简后的冒烟测试，覆盖默认映射、配置导入导出、组合键解析、Caps 层状态机、重复组合检测、预设归一化、行剪贴板、指针钉住、修饰键对账、插件 ID 校验和驱动安装器纯逻辑；其余一次性回归检查在确认通过后已删除（保留在 git 历史中）。
 
 ## 目录
 
@@ -84,7 +84,7 @@ LICENSE                MIT License
 | `MainFormPresets.cs` | 快捷键页的程序预设：预设选择器（挂在内容区右上角）、切换、新建/复制全局、绑定与解绑、删除、前台程序提示 |
 | `ShortcutPresets.cs` | 前台程序识别（`ForegroundApp`）与「当前用哪张快捷键表」的判定（`ShortcutSets`） |
 | `ProgramPickerForm.cs` | 绑定程序对话框：运行中的窗口列表 + 搜索 + 浏览 exe |
-| `MacroEditorForm.cs` | 宏编辑页与步骤编辑框（含剪切/复制/粘贴、拖动排序、步骤命名、撤回/重做、执行后返回鼠标原位置） |
+| `MacroEditorForm.cs` | 宏编辑页与步骤编辑框（含剪切/复制/粘贴、拖动排序、步骤注释、撤回/重做、执行后返回鼠标原位置） |
 | `Macros.cs` | 宏文件（`.clmacro`）读写、宏库工具（命名、绑定计数、嵌套校验） |
 | `MacroRunner.cs` | 宏执行器：帧栈、每步延迟与次数、嵌套保护 |
 | `Models.cs` / `ConfigStore.cs` 中的 `Macro` / `MacroStep` | 宏与步骤的数据模型，以及配置归一化 |
@@ -194,7 +194,7 @@ public string TriggerMode { get; set; } // "once" 或 "hold"
 
 1.14.4 又退役了两个动作：`edit.insert.line.below`（向下插入一行，原本是「行尾 + 回车」两步）与 `system.reload`（重新加载，原本由程序自己重载配置）。它们都进入 `KeySendReplacements`（→ `Enter` / `F5`，注释分别为「回车」「刷新」），旧配置在归一化时自动降级成普通按键发送，不会变成空动作。`CreateDefaultMappings` 同时换成一份按用户实际使用习惯整理的 57 条清单：`Add(...)` 增加了 `triggerMode` 参数，每条默认项自带 `hold` / `once` 与注释，`SelfTest.CheckDefaults` 看住条数、重复组合、已退役动作和三种注释（含 `Caps+Alt+Enter` 被修正为普通回车）。
 
-`ActionExecutor.Enqueue` 入队后立刻把一次 `Drain` Post 到 UI 消息循环（`Control.BeginInvoke`），单发动作的延迟从「等一个 15ms 的 `WM_TIMER`」降到约 1ms；15ms 定时器保留作兜底（宿主不是 `Control` 或句柄还没建好时）。执行仍在 UI 线程，仍受 25ms 同 id 节流约束。
+`ActionExecutor.Enqueue` 入队后把一次 `Drain` Post 到输入线程的消息循环（`Control.BeginInvoke`），单发动作的延迟从「等一个 15ms 的 `WM_TIMER`」降到约 1ms；队列空闲时不保留常驻定时器，`Drain` 每批最多处理 12 条，队列仍有待办时再投递一次。执行在输入线程，仍受 25ms 同 id 节流约束。
 
 `mouse.click` 是第一个带自定义参数编辑器的普通动作：参数串是 `L;x;y[;CASW]`（按钮;虚拟屏 X;虚拟屏 Y;可选修饰键，按 Ctrl、Alt、Shift、Win 顺序拼字母），由 `MousePoint.cs` 的 `MouseClickPoint` 解析、`MMousePointField` 编辑（行首标签是「点击设置」；第一行四个修饰键开关 + 第二行分段按钮与「抓取坐标」 + 第三行两个数字框），参数行的标签用 `AutoSize`，编辑控件列的起点按标签实测宽度后移（'点击设置' 四个字在 125%/150% 缩放下也不裁字）；快捷键编辑页与宏步骤页共用同一个控件。旧数据里可能带第 4 段（历史「返回原位」标记），解析时忽略没有 `C/A/S/W` 字母的段。执行时 `ActionExecutor.ClickAt` 先按下勾选的修饰键再移动光标（让目标窗口的 hover 状态看到修饰键）、点击，最后在 `finally` 里逆序松开，即使移动失败也不会把修饰键留在按下状态。抓取坐标时 `MousePointCapture` 把窗口移到屏幕外（不 Hide，避免模态对话框的 Show/Hide 状态被破坏），由软件已有的键盘钩子等待 CapsLock（Esc 取消），确认后把当前光标位置写回数字框并恢复窗口。
 
@@ -227,7 +227,7 @@ public string TriggerMode { get; set; } // "once" 或 "hold"
 - 五种鼠标触发（左键、右键、中键、滚轮上滑、滚轮下滑）复用 `KeyMapping.Key`：`MouseKeys` 提供 `0x0E01`–`0x0E05` 五个伪键码。键盘钩子上报的是 0–255 的虚拟键码，所以这些值不会被真实按键命中，`ConfigStore` 的配置格式与 `ConfigVersion` 都不用改，`MappingConflicts` 照常按 `Key & 0xFFFF` 判重。
 - `MouseHook` 只在 Caps 层存在的期间安装：`OnHookKey` 的 Caps down 分支调 `EnsureMouseHook` 挂上 `WH_MOUSE_LL`，Caps up 和 `Stop`/`ResetState` 时卸载，所以平时的鼠标输入完全不经过本程序。它只翻译 `WM_LBUTTONDOWN/UP`、`WM_RBUTTONDOWN/UP`、`WM_MBUTTONDOWN/UP`、`WM_MOUSEWHEEL`；鼠标移动、横向滚轮、X 键一律放行。`KeyboardHook` 安装失败仍然中止启动；`MouseHook` 失败只写一次日志并继续（键盘是核心功能，鼠标触发可以没有）。
 - `HotkeyManager.OnHookMouse` 只在 `_capsDown` 时介入，而且**只在找到绑定动作时才吞事件**：没有绑定的鼠标键照常点击、滚动，不会因为按住 Caps 就把鼠标弄死。被吞的按下会记进 `_swallowedMouseButtons`，对应的抬起也一并吞掉，避免目标程序收到没有配对的 button-up。
-- 鼠标键复用键盘的 `_downKeys` / `_chordEntries` / `DeliverChord`，所以「按住连发」「多键叠加」「目标程序里保持按住」的行为与键盘完全一致。滚轮没有抬起事件，`HandleWheel` 按 120 单位累计后一次触发（精度触摸板会发很多小数 delta），单条消息最多补 3 次，方向改变或停顿 800ms 会重置累计；滚轮永远不会进入 `_repeatTimer`，编辑页在 `UpdateModeState` 里把「按住连发」置灰并在保存时强制 `once`。
+- 鼠标键复用键盘的 `_downKeys` / `_chordEntries` / `DeliverChord`，所以「按住连发」「多键叠加」「目标程序里保持按住」的行为与键盘完全一致。滚轮没有抬起事件，`HandleWheel` 按 `WheelStep`（默认 120，可调 40–1200）累计后触发（精度触摸板会发很多小数 delta），单条消息最多补 `MaxNotchesPerMessage`（50）次，方向改变或停顿 800ms 会重置累计；滚轮永远不会进入 `_repeatTimer`，编辑页在 `UpdateModeState` 里把「按住连发」置灰并在保存时强制 `once`。
 - 录制鼠标键由 `MKeyCapture.AllowMouse` 控制（默认关闭，`MKeyComboField` 的「发送按键」参数仍然是纯键盘捕获）。获得焦点时 `ArmMouse` 安装一个临时 `MouseHook`，录到第一个按下/滚轮后 `_mouseArmed=false` 但保留钩子：之后的点击原样放行，对话框按钮可以正常点；再点一下主键框（`OnMouseDown`）重新进入录制。失去焦点或 `AllowMouse=false` 时卸载钩子。
 - 「鼠标点击」动作通过 `mouse_event` 发合成点击时把 `dwExtraInfo` 设成 `Native.SyntheticMarker`，`MouseHook` 在回调里直接放行带该标记的事件，避免动作自己的点击又被当成 `Caps + 鼠标左键` 触发。
 - 键盘页不渲染鼠标触发：`KeyboardPreview.Recompute` 用 `IndexOfKey` 找键帽，伪键码找不到对应键帽就自然跳过，不需要额外的黑名单。
@@ -240,19 +240,19 @@ public string TriggerMode { get; set; } // "once" 或 "hold"
 - 驱动按**扫描码**发送，扩展键必须带 `E0`（`Native.IsExtendedKey`，与 SendInput 的 `KEYEVENTF_EXTENDEDKEY` 共用一张表）。漏掉 E0 的后果不是报错而是**静默变成别的键或消失**：`Win` 键漏了 E0 时 `Win + Space`（短按切换输入法）直接失效，这就是一次真实回归。新增「发送按键」可用键时务必确认它是否需要 E0；`Pause` 需要 `E1`，此模型表达不了，`ToKeyStroke` 直接返回 false 让管线回退到 SendInput。
 - `InterceptionSink` 只做「发送」，不做拦截：捕获始终由 `WH_KEYBOARD_LL` / `WH_MOUSE_LL` 负责，Caps 层状态机完全不受注入方式影响。它按扫描码发送（`MapVirtualKey(vk, 0)` + 扩展键的 `E0` 位），没有 Unicode 通道，所以文本仍由 `SendInput` 打；`interception.dll` 缺失、位数不符或驱动未安装时探测失败，错误文字显示在状态栏。
 - **驱动安装/卸载内置在设置页，但安装文件不进发布包**（`DriverInstaller.cs` + 「设置 → 行为 → 注入驱动」）：按钮按 `DriverInstaller.GetState` 的状态切换文案——未安装显示「安装驱动…」，已安装显示「卸载驱动…」，两者共用 `RunInstaller(bool uninstall, Action<string> progress)`：从 `DriverInstaller.ReleaseUrl` 下载固定版本（`Interception.zip`），用 `ReleaseSha256` 常量校验整包哈希，不符就丢弃且绝不执行；解压后找到 `install-interception.exe`，以 `runas` 提权运行 `/install` 或 `/uninstall` 并等待退出（UAC 取消时报 1223），临时目录无论成败都会删除。`GetState` **先查 `driver\keyboard.sys` + `mouse.sys` 是否存在**：卸载后已加载的上下文要重启才消失，只按探测结果会把「已卸载」误报成「已加载可用」。卸载流程会先 `PauseEngine()`，成功后 `InterceptionSink.ResetProbe()` 丢掉缓存上下文、必要时把 `InputBackend` 切回 `BackendAuto` 并 `RestartEngine()`。升级上游时 URL 与哈希必须一起改，`PACKAGING.md` 的「第三方组件」一节说明了为什么安装文件、驱动 `.sys` 一律不随包。
-- **三个线程各管一段**（`DispatcherThread.cs`：STA + 自己的消息循环 + 锚点 `Control`）：①**钩子线程**装 `WH_KEYBOARD_LL`/`WH_MOUSE_LL`，只跑 Caps 层状态机（回调运行在安装它的线程上，系统要等它返回才放行事件；以前装在 UI 线程，UI 一忙注入就被压住——实测 UI 忙 50ms 时按键要 65–78ms 才到目标）；②**输入线程**跑 `ActionExecutor` 与 `MacroRunner`，串行注入、等送达、驱动步骤节奏；③**UI 线程**只做展示。钩子回调不发送输入也不等待；需要发键的（修饰键回收、短按动作）直接调 `InputPipeline`（不等待，不会自锁）；需要 UI 的（坐标抓取、状态栏、宏状态）经 `HotkeyManager.UiPost` / `UiHost` 派回主窗；`ActionExecutor` 用 `Post`（自己的锚点）接收按住类事件。新增回调或动作时先问一句：它必须在哪条线程上跑？
+- **三个线程各管一段**（`DispatcherThread.cs`：STA + 自己的消息循环 + 锚点 `Control`）：①**钩子线程**装 `WH_KEYBOARD_LL`/`WH_MOUSE_LL`，只跑 Caps 层状态机（回调运行在安装它的线程上，系统要等它返回才放行事件；以前装在 UI 线程，UI 一忙注入就被压住——实测 UI 忙 50ms 时按键要 65–78ms 才到目标）；钩子回调不发送输入也不等待，需要发键的（修饰键回收）改由 `ModifierGuard.ReconcileDeferred` 投递到线程池补抬，短按及滚轮等触发通过 `ActionTriggered` 交给 `ActionExecutor.Enqueue` 投递到输入线程；②**输入线程**（`CapsLockLite.Input`）跑 `ActionExecutor` 与 `MacroRunner`，串行注入、等送达、驱动步骤节奏，按住类事件经 `ActionExecutor.Post` 进入；③**UI 线程**只做展示，坐标抓取、状态栏与宏状态经 `HotkeyManager.UiPost` / `UiHost` 派回主窗。新增回调或动作时先问一句：它必须在哪条线程上跑？
 
-- **桌面注入只剩一条线程干活，鼠标动作靠“等送达 + 下一拍”拆成两半**：驱动把键盘与鼠标写到两条独立的设备栈，跨设备顺序本来没有保证；更关键的是本程序的低级键盘钩子由 UI 线程服务，UI 线程一忙，注入的键盘笔画就出不去。QPC 实测（目标为独立进程）：UI 线程空闲时键盘 3.3 ms、鼠标 2.8 ms；UI 线程忙 50 ms 时键盘 65–78 ms、鼠标仍 1–3 ms——这就是「后面的点击反而先到」的全部原因（早期用 `Environment.TickCount` 量出的「键盘 16–31 ms」是 15.6 ms 计时粒度的假象，驱动本身没有这段延迟）。
+- **桌面注入只剩一条线程干活，鼠标动作靠“等送达 + 下一拍”拆成两半**：驱动把键盘与鼠标写到两条独立的设备栈，跨设备顺序本来没有保证；另外本程序的低级键盘钩子若被 UI 线程的忙阻塞，也会把注入的键盘笔画压住（早期钩子装在 UI 线程时实测：UI 线程空闲时键盘 3.3 ms、鼠标 2.8 ms；UI 线程忙 50 ms 时键盘 65–78 ms、鼠标仍 1–3 ms）。现在捕获与注入已分属钩子线程和输入线程，下面这些约束仍然是输入线程内的规矩：
 - 因此**不要**把动作交给第二个线程执行（试过：修饰键顺序对了，但步骤之间互相超车，宏还会在自己的最后一次点击落地前就宣布结束、并先把光标还原）。现在的规矩是：
-  - 所有注入仍在**同一条线程**（UI 线程）上按步骤串行发出，`SendInput` 的批次顺序天然保留；
-  - 带修饰键的鼠标动作拆成两拍：先在当前这一拍按下修饰键，鼠标事件交给 `ActionExecutor` 的 `_pending` 队列；泵定时器（有待办时把间隔降到 1 ms）在**账本里没有未认领笔画**时才发鼠标事件 —— 也就是修饰键真的到了目标之后。队列上限 `DeliveryWindowMs` 超时兜底，钩子停掉也不会卡死；
+  - 所有注入仍在**同一条线程**（输入线程）上按步骤串行发出，`SendInput` 的批次顺序天然保留；
+  - 带修饰键的鼠标动作拆成两拍：先在当前这一拍按下修饰键，鼠标事件交给 `ActionExecutor` 的 `_pending` 队列；待办唤醒用锚点 `BeginInvoke` + 1 ms 精确睡眠循环，在**账本里没有未认领笔画**时才发鼠标事件 —— 也就是修饰键真的到了目标之后。队列上限 `DeliveryWindowMs` 超时兜底，钩子停掉也不会卡死；
   - 修饰键必须**覆盖整个点击**，不只是“先到”：点击抬起与修饰键抬起走两条设备栈，谁先到不确定；`HoldModifiersAfterClick` 用 `InputPipeline.WaitMouseState` 等按键状态真的变成抬起，再补 `ModifierHoldMs` 的兜底，然后才松开修饰键。目标端顺序因此稳定为 `Ctrl↓ → 点击↓(Ctrl) → 点击↑(Ctrl) → Ctrl↑`。
   - `Busy` 同时覆盖「队列非空」与「自己还有笔画未被认领」，`MacroRunner` 用它当步骤栅栏，**并且宏结束前也要等它**（否则光标会先还原、最后一次点击才落地——这是一次真实故障），延时从这一步真正结束的时刻开始计算；
   - 新增注入路径时：不要另起线程，也不要用固定 sleep 代替「等账本清空」。
 - **鼠标声明只在鼠标钩子在位时才记**（`SyntheticLedger.MouseClaimsActive`）：Caps 松开后鼠标钩子会卸载，此时没有任何东西能认领鼠标笔画；留着声明会在 2 秒内把用户自己的点击认领成「本程序发的」，也会让送达栅栏一直等到超时。
 - `SyntheticLedger` 是驱动后端的配套：驱动注入发生在 `dwExtraInfo` 之下，钩子看到的事件与真实硬件无异。每次发送前记一条声明（FIFO 匹配、约 2 秒过期）用于识别「自己发的」；另按「当前按住的键」记一条按住记录，释放时只把它标成「已发出释放」，等这条释放真的被消费掉才清掉（另加 1 秒兜底，防止注入丢失后永久认领）。没有定时尾巴：曾经用 150ms 尾巴接住仍在队列里的重复，结果把用户「快速再按一次同一个键」也一起吃掉了。
 - 两条铁律，改动这块时不要破：**抬起永不认领**——本程序发出的每个抬起都已登记，没登记过的抬起就是用户在松手，必须进入状态机结束 hold（曾经在这里把物理抬起当成了自己的事件，结果松掉主键后动作一直重复到松 Caps）；**重复的下压不当作新组合键**——按住记录只用来标记「这个键是我按住的」，由 `OnHookKey` 在 `_swallowedKeys` 之后调用 `IsHeldRepeat` 吞掉，且只在该键不是用户仍按着（`wasDown`）时生效。过期与回退（`Forget`）都要配对清理按住记录，否则一次失败的发送会永久吃掉那个真实按键。
-- 自检覆盖：`a physical key-up is never claimed by a held key`、`a held key is reported, not booked, on its repeats`、`the physical key-up still ends a driver hold`、`a repeat left in flight does not restart the hold`；驱动安装只测纯逻辑（`driver installer found in the extracted release`、`driver installer missing file is reported`、`driver installer hash`、`driver release pin is a complete sha-256`），不联网、不提权。
+- 自检除冒烟项外，保留指针钉住（放行/拦截/释放/宏内保持/自过期与 `IsPinnedHint` 快速路径）和修饰键对账（补发抬起、物理按住不误修、settle 窗口、`ReleaseAll`）的关键回归，以及驱动安装器的纯逻辑检查（`driver installer found in the extracted release`、`driver installer missing file is reported`、`driver installer hash`、`driver release pin is a complete sha-256`），不联网、不提权。
 
 ### 插件
 

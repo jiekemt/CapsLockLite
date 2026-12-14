@@ -12,7 +12,7 @@ namespace CapsLockLite
     /// user already has open (that is the shortest path: the program they mean is
     /// usually running) and still offers 浏览… for anything else.
     /// </summary>
-    internal sealed class ProgramPickerForm : Form
+    internal sealed class ProgramPickerForm : MotionForm
     {
         private readonly AppSettings _settings;
         private readonly string _excludePresetId;

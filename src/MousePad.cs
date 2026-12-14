@@ -20,7 +20,7 @@ namespace CapsLockLite
     /// gap, with the board's corner radius and 3D depth, so a mouse button and a
     /// keycap are built by the same rules.
     /// </summary>
-    internal sealed class MMousePad : Control
+    internal sealed class MMousePad : Control, IThemeAware
     {
         private const float BodyWidth = 150f;
         private const float BodyHeight = 210f;
@@ -150,6 +150,17 @@ namespace CapsLockLite
             BackColor = Theme.Background;
             TabStop = false;
             Height = Theme.S(300);
+        }
+
+        /// <summary>
+        /// The rounded card leaves the control corners outside its path. Keep the
+        /// backing colour in sync with the active palette, otherwise corners keep
+        /// the previous theme (dark corners on a light page after a theme switch).
+        /// </summary>
+        public void ApplyPalette()
+        {
+            BackColor = Theme.Background;
+            Invalidate();
         }
 
         /// <summary>
@@ -786,6 +797,7 @@ namespace CapsLockLite
         {
             Graphics g = e.Graphics;
             Theme.Prepare(g);
+            g.Clear(Theme.Background);
             EnsureGeometry();
 
             RectangleF card = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
@@ -849,12 +861,17 @@ namespace CapsLockLite
             }
 
             // One chevron for both states: it walks from the card's top-right corner
-            // to the middle of the rail and flips direction on the way. The rail part
-            // of the card is fixed at 30px, so the chevron and the title stay there
-            // while the rest of the card is still closing.
-            float railWidth = Math.Min(Width, Theme.S(30));
-            float openX = Width - pad - Theme.S(7);
-            DrawChevron(g, openX + (railWidth / 2f - openX) * t, -90f + 180f * t);
+            // to the middle of the rail and flips direction on the way. Both ends of
+            // that walk must be fixed points: the open corner is measured from the
+            // expanded width, not from the animated Width, otherwise the destination
+            // itself slides while the card grows and the chevron swings left before
+            // snapping back to the corner at the end. The rail centre is a constant
+            // S(15), so the chevron travels in one direction and arrives where it
+            // rests.
+            float openWidth = _expandedWidth > 1 ? _expandedWidth : Width;
+            float railCenter = Theme.S(15);
+            float openX = openWidth - pad - Theme.S(7);
+            DrawChevron(g, openX + (railCenter - openX) * t, -90f + 180f * t);
             if (t > 0.001f) DrawRailTitle(g, t);
         }
 

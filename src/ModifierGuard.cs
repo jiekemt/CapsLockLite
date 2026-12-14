@@ -40,6 +40,7 @@ namespace CapsLockLite
         // key -> TickCount of the last stroke of it this app sent
         private static readonly Dictionary<Keys, int> _lastStrokeAt = new Dictionary<Keys, int>();
         private static int _repairing;
+        private static int _deferredQueued;
         private static Timer _timer;
         // Short one-shot check for a key that looked wrong while still settling.
         private static Timer _verifyTimer;
@@ -160,6 +161,22 @@ namespace CapsLockLite
 
             if (repaired > 0 && CountDown() == 0) StopTimer();
             return repaired;
+        }
+
+        /// <summary>
+        /// Queues a reconcile for the thread pool. The keyboard hook calls this instead
+        /// of <see cref="Reconcile"/>: the hook callback is what the system waits on, and
+        /// a repair sends input, which must never run inside the hook.
+        /// </summary>
+        internal static void ReconcileDeferred(string reason)
+        {
+            if (Interlocked.Exchange(ref _deferredQueued, 1) != 0) return;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try { Reconcile(reason); }
+                catch { }
+                finally { Interlocked.Exchange(ref _deferredQueued, 0); }
+            });
         }
 
         /// <summary>

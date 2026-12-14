@@ -12,7 +12,7 @@ namespace CapsLockLite
 {
     internal sealed partial class MainForm : Form, IAppHost
     {
-        private const int SidebarWidth = 212;
+        private const int SidebarWidth = 220;
 
         private AppSettings _settings;
         private HotkeyManager _engine;
@@ -45,12 +45,23 @@ namespace CapsLockLite
         private Label _subtitleLabel;
         private Label _statusLabel;
         private MLogo _logo;
+        private Label _brandName;
         private Label _tagline;
+        private Label _enableLabel;
+        private MToggle _enableToggle;
         private MInfoBar _infoBar;
         private Timer _infoTimer;
         private MNavItem _navKeys;
         private MNavItem _navSettings;
         private MNavItem _navAbout;
+        private float _navIndicatorY;
+        private float _navIndicatorH;
+        private bool _navIndicatorVisible;
+        private MotionHandle _navIndicatorAnim;
+        private PageTransitionOverlay _pageOverlay;
+        private MotionHandle _pageAnim;
+        private MotionHandle _themeAnim;
+        private CrossfadeOverlay _themeOverlay;
         private string _currentPage = "keys";
         // True once LayoutShell has sized the shell; page switches before that
         // (the initial one in the constructor) must not lay out against the
@@ -85,6 +96,7 @@ namespace CapsLockLite
         private MCard _cardBehavior;
         private MCard _cardData;
         private MToggle _darkToggle;
+        private MToggle _reduceMotionToggle;
         private MToggle _startupToggle;
         private MToggle _minimizedToggle;
         private MComboBox _tapCombo;
@@ -108,8 +120,8 @@ namespace CapsLockLite
         private ToolStripMenuItem _trayToggleItem;
 
         private const string HelpUrl = "https://capslox.com/capslock-plus/";
-        private const int DefaultClientWidth = 1160;
-        private const int DefaultClientHeight = 780;
+        private const int DefaultClientWidth = 1200;
+        private const int DefaultClientHeight = 800;
 
         public MainForm(bool startMinimized, string initialPage, string demo)
         {
@@ -131,7 +143,7 @@ namespace CapsLockLite
             BackColor = Theme.Background;
             ForeColor = Theme.TextPrimary;
             ClientSize = StartupClientSize();
-            MinimumSize = new Size(Theme.S(880), Theme.S(680));
+            MinimumSize = new Size(Theme.S(960), Theme.S(680));
             StartPosition = FormStartPosition.CenterScreen;
             Text = "CapsLock Lite";
             KeyPreview = true;
@@ -151,7 +163,7 @@ namespace CapsLockLite
             _infoTimer.Tick += delegate
             {
                 _infoTimer.Stop();
-                if (_infoBar != null) _infoBar.Visible = false;
+                if (_infoBar != null) _infoBar.Dismiss();
             };
 
             SwitchPage(_initialPage);
@@ -182,8 +194,9 @@ namespace CapsLockLite
         // ---- shell ---------------------------------------------------------
         private void BuildShell()
         {
-            _sidebar = new Panel();
+            _sidebar = new BufferedPanel();
             _sidebar.BackColor = Theme.Background;
+            _sidebar.Paint += PaintSidebarIndicator;
             Controls.Add(_sidebar);
 
             // The logo doubles as the master switch. It is the one global state
@@ -197,10 +210,10 @@ namespace CapsLockLite
             _logo.Click += delegate { SetEnabled(!_settings.Enabled); };
             _sidebar.Controls.Add(_logo);
 
-            Label name = Theme.MakeLabel("CapsLock Lite", new Font("Microsoft YaHei UI", 11f, FontStyle.Bold),
+            _brandName = Theme.MakeLabel("CapsLock Lite", new Font("Microsoft YaHei UI", 11f, FontStyle.Bold),
                 Theme.TextPrimary, Theme.S(70), Theme.S(20), Theme.S(140), Theme.S(24));
-            name.AutoSize = true;
-            _sidebar.Controls.Add(name);
+            _brandName.AutoSize = true;
+            _sidebar.Controls.Add(_brandName);
 
             _tagline = Theme.MakeLabel("键盘效率增强", Theme.Caption, Theme.TextTertiary,
                 Theme.S(71), Theme.S(44), Theme.S(140), Theme.S(18));
@@ -235,6 +248,21 @@ namespace CapsLockLite
                 Theme.S(24), 0, Theme.S(160), Theme.S(18));
             _sidebar.Controls.Add(version);
             version.Name = "versionLabel";
+
+            _enableLabel = Theme.MakeLabel("快捷键已启用", Theme.Caption, Theme.TextSecondary,
+                Theme.S(24), 0, Theme.S(110), Theme.S(20));
+            _enableLabel.Name = "enableLabel";
+            _sidebar.Controls.Add(_enableLabel);
+
+            _enableToggle = new MToggle();
+            _enableToggle.Checked = _settings.Enabled;
+            _enableToggle.AccessibleName = "快捷键已启用";
+            _enableToggle.CheckedChanged += delegate
+            {
+                if (_syncing) return;
+                SetEnabled(_enableToggle.Checked);
+            };
+            _sidebar.Controls.Add(_enableToggle);
 
             _content = new Panel();
             _content.BackColor = Theme.Background;
@@ -274,6 +302,7 @@ namespace CapsLockLite
             MNavItem item = new MNavItem();
             item.Text = text;
             item.Glyph = glyph;
+            item.ShowSelectionIndicator = false;
             item.Location = new Point(Theme.S(12), y);
             item.Size = new Size(Theme.S(SidebarWidth - 24), Theme.S(40));
             return item;
@@ -296,6 +325,8 @@ namespace CapsLockLite
 
             PositionSidebarFooter();
             LayoutContent();
+            if (_themeOverlay != null)
+                _themeOverlay.Bounds = new Rectangle(0, 0, ClientSize.Width, ClientSize.Height);
             _shellReady = true;
         }
 
@@ -304,9 +335,48 @@ namespace CapsLockLite
             int h = ClientSize.Height;
             int pad = Theme.S(24);
 
+            // Brand block, original geometry: mark at S(22), label column at S(70).
+            // The selected nav pill is inset S(4) inside its row, so its right edge
+            // is S(SidebarWidth − 16). The 11pt bold title measures 130px at 96dpi,
+            // which put its right edge (S(200)) past that pill edge (S(196)). Keep
+            // the left edge where it has always been and pull only the label column
+            // left until the widest label ends on the pill edge; the gap to the mark
+            // shrinks as little as possible and never below S(6).
+            if (_logo != null && _brandName != null && _tagline != null)
+            {
+                _logo.Left = Theme.S(22);
+                int textLeft = Theme.S(70);
+                int pillRight = Theme.S(SidebarWidth - 16);
+                int minGap = Theme.S(6);
+
+                // PreferredWidth is the AutoSize label's own measurement, so the
+                // estimate stays in step with the font and DPI actually painted.
+                int widest = Math.Max(_brandName.PreferredWidth, _tagline.PreferredWidth);
+                if (_statusLabel != null) widest = Math.Max(widest, _statusLabel.PreferredWidth);
+                int overflow = textLeft + widest - pillRight;
+                if (overflow > 0)
+                    textLeft = Math.Max(_logo.Right + minGap, textLeft - overflow);
+
+                _brandName.Left = textLeft;
+                _tagline.Left = textLeft;
+            }
+
             // Footer rhythm: the running indicator moved up next to the brand
             // block, so only the version stays at the bottom of the rail.
             int versionY = h - Theme.S(36);
+
+            if (_enableLabel != null && _enableToggle != null)
+            {
+                int rowH = Math.Max(Theme.S(20), _enableToggle.Height);
+                int rowY = versionY - Theme.S(16) - rowH;
+                int toggleW = _enableToggle.Width;
+                int labelW = Math.Max(Theme.S(60),
+                    Theme.S(SidebarWidth) - pad * 2 - toggleW - Theme.S(8));
+                _enableLabel.SetBounds(pad, rowY + (rowH - _enableLabel.Height) / 2, labelW, rowH);
+                _enableToggle.Location = new Point(
+                    Theme.S(SidebarWidth) - pad - toggleW,
+                    rowY + (rowH - _enableToggle.Height) / 2);
+            }
 
             if (_statusLabel != null && _tagline != null)
             {
@@ -326,6 +396,7 @@ namespace CapsLockLite
                 if (navs[i] == null) continue;
                 navs[i].Location = new Point(Theme.S(12), navTop + i * Theme.S(44));
             }
+            SnapNavIndicator();
 
             Control versionLabel = null;
             foreach (Control c in _sidebar.Controls)
@@ -341,6 +412,221 @@ namespace CapsLockLite
                 versionLabel.Size = new Size(versionSize.Width + Theme.S(2),
                     Math.Max(versionLabel.Height, versionSize.Height));
             }
+        }
+
+        private MNavItem NavForPage(string page)
+        {
+            if (page == "settings") return _navSettings;
+            if (page == "macros") return _navMacros;
+            if (page == "plugins") return _navPlugins;
+            if (page == "about") return _navAbout;
+            return _navKeys;
+        }
+
+        private Panel PageFor(string page)
+        {
+            if (page == "settings") return _pageSettings;
+            if (page == "macros") return _pageMacros;
+            if (page == "plugins") return _pagePlugins;
+            if (page == "about") return _pageAbout;
+            return _pageKeys;
+        }
+
+        private void PaintSidebarIndicator(object sender, PaintEventArgs e)
+        {
+            if (_sidebar == null || !_navIndicatorVisible || _navKeys == null || _navIndicatorH <= 0f)
+                return;
+            Graphics g = e.Graphics;
+            Theme.Prepare(g);
+            float left = _navKeys.Left;
+            float width = _navKeys.Width;
+            RectangleF pill = new RectangleF(left + Theme.SF(4f), _navIndicatorY + Theme.SF(2f),
+                width - Theme.SF(8f), _navIndicatorH - Theme.SF(4f));
+            float radius = Theme.SF(Theme.RadiusChip);
+            Theme.FillRound(g, pill, radius, Theme.SurfaceAlt);
+            RectangleF bar = new RectangleF(pill.Left + Theme.SF(1f),
+                pill.Top + (pill.Height - Theme.SF(16f)) / 2f,
+                Theme.SF(3f), Theme.SF(16f));
+            Theme.FillRound(g, bar, Theme.SF(1.5f), Theme.Accent);
+        }
+
+        private void SnapNavIndicator()
+        {
+            if (_navIndicatorAnim != null)
+            {
+                _navIndicatorAnim.Cancel();
+                _navIndicatorAnim = null;
+            }
+            MNavItem selected = NavForPage(_currentPage);
+            if (selected == null)
+            {
+                _navIndicatorVisible = false;
+            }
+            else
+            {
+                _navIndicatorVisible = true;
+                _navIndicatorY = selected.Top;
+                _navIndicatorH = selected.Height;
+            }
+            if (_sidebar != null) _sidebar.Invalidate(true);
+        }
+
+        private void AnimateNavIndicator(MNavItem target)
+        {
+            if (target == null) return;
+            float toY = target.Top;
+            float toH = target.Height;
+            if (_navIndicatorAnim != null)
+            {
+                _navIndicatorAnim.Cancel();
+                _navIndicatorAnim = null;
+            }
+            if (!_navIndicatorVisible || _sidebar == null || !IsHandleCreated ||
+                (Math.Abs(toY - _navIndicatorY) < 0.5f && Math.Abs(toH - _navIndicatorH) < 0.5f))
+            {
+                _navIndicatorVisible = true;
+                _navIndicatorY = toY;
+                _navIndicatorH = toH;
+                if (_sidebar != null) _sidebar.Invalidate(true);
+                return;
+            }
+            float fromY = _navIndicatorY;
+            float fromH = _navIndicatorH;
+            _navIndicatorVisible = true;
+            MotionHandle handle = Motion.Animate(0f, 1f, 180, MotionEase.Standard,
+                delegate(float t)
+                {
+                    _navIndicatorY = fromY + (toY - fromY) * t;
+                    _navIndicatorH = fromH + (toH - fromH) * t;
+                    if (_sidebar != null) _sidebar.Invalidate(true);
+                },
+                delegate
+                {
+                    _navIndicatorY = toY;
+                    _navIndicatorH = toH;
+                    _navIndicatorAnim = null;
+                    if (_sidebar != null) _sidebar.Invalidate(true);
+                });
+            if (!handle.Cancelled) _navIndicatorAnim = handle;
+        }
+
+        /// <summary>
+        /// Captures the content area (header, page and status line) back to front,
+        /// exactly as the window is showing it right now. Used as one half of a page
+        /// switch crossfade.
+        /// </summary>
+        private Bitmap CaptureContentBitmap()
+        {
+            if (IsDisposed || _content == null || _content.Width <= 0 || _content.Height <= 0)
+                return null;
+            Bitmap bitmap = null;
+            try
+            {
+                bitmap = new Bitmap(_content.Width, _content.Height);
+                using (Graphics g = Graphics.FromImage(bitmap))
+                {
+                    g.Clear(_content.BackColor);
+                    // Controls[0] is the front of the z-order, so paint back to front.
+                    for (int i = _content.Controls.Count - 1; i >= 0; i--)
+                    {
+                        Control child = _content.Controls[i];
+                        // Never bake the transition overlay itself into a snapshot.
+                        if (child == _pageOverlay) continue;
+                        if (!child.Visible || child.Width <= 0 || child.Height <= 0) continue;
+                        using (Bitmap part = new Bitmap(child.Width, child.Height))
+                        {
+                            child.DrawToBitmap(part, new Rectangle(0, 0, child.Width, child.Height));
+                            g.DrawImageUnscaled(part, child.Left, child.Top);
+                        }
+                    }
+                }
+                return bitmap;
+            }
+            catch
+            {
+                if (bitmap != null) bitmap.Dispose();
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Finishes row selection fades before a snapshot is taken, so the new page
+        /// captured for the switch already matches the state shown once it lands.
+        /// </summary>
+        private void SnapListSelectionAnimations()
+        {
+            if (_list != null) _list.SnapSelectionAnimations();
+            if (_macroList != null) _macroList.SnapSelectionAnimations();
+            if (_pluginList != null) _pluginList.SnapSelectionAnimations();
+        }
+
+        /// <summary>
+        /// Covers the content area with the pre-switch picture before any live state
+        /// changes, so the new page can never be presented for a frame while old
+        /// header or preset pieces are still on screen.
+        /// </summary>
+        private void BeginPageTransition(Bitmap oldBitmap)
+        {
+            if (oldBitmap == null || _content == null)
+            {
+                if (oldBitmap != null) oldBitmap.Dispose();
+                return;
+            }
+            if (_pageOverlay != null || _pageAnim != null) FinishPageTransition();
+            PageTransitionOverlay overlay = new PageTransitionOverlay();
+            overlay.Bounds = new Rectangle(0, 0, _content.ClientSize.Width, _content.ClientSize.Height);
+            overlay.SetFrames(oldBitmap, null);
+            _pageOverlay = overlay;
+            _content.Controls.Add(overlay);
+            overlay.BringToFront();
+        }
+
+        /// <summary>
+        /// Hands the post-switch picture to the overlay and crossfades from the
+        /// pre-switch one. The overlay already covers the content, so neither live
+        /// page is presented during the fade.
+        /// </summary>
+        private void AnimatePageTransition(Bitmap newBitmap)
+        {
+            PageTransitionOverlay overlay = _pageOverlay;
+            if (overlay == null || newBitmap == null || IsDisposed)
+            {
+                if (newBitmap != null) newBitmap.Dispose();
+                FinishPageTransition();
+                return;
+            }
+            if (_pageAnim != null)
+            {
+                _pageAnim.Cancel();
+                _pageAnim = null;
+            }
+            overlay.SetTarget(newBitmap);
+            MotionHandle handle = Motion.Animate(0f, 1f, Motion.CrossfadeMs, MotionEase.Standard,
+                delegate(float t) { if (_pageOverlay == overlay) overlay.SetProgress(t); },
+                delegate
+                {
+                    if (_pageOverlay != overlay) return;
+                    _pageAnim = null;
+                    FinishPageTransition();
+                });
+            if (!handle.Cancelled) _pageAnim = handle;
+        }
+
+        private void FinishPageTransition()
+        {
+            if (_pageAnim != null)
+            {
+                _pageAnim.Cancel();
+                _pageAnim = null;
+            }
+            if (_pageOverlay != null)
+            {
+                if (_content != null && _content.Controls.Contains(_pageOverlay))
+                    _content.Controls.Remove(_pageOverlay);
+                _pageOverlay.Dispose();
+                _pageOverlay = null;
+            }
+            if (_content != null && !_content.IsDisposed) _content.Invalidate(true);
         }
 
         private void LayoutContent()
@@ -378,7 +664,10 @@ namespace CapsLockLite
             _pagePlugins.Bounds = inner;
             _pageAbout.Bounds = inner;
 
-            _infoBar.SetBounds(pad, h - Theme.S(40), Math.Max(Theme.S(120), w - pad * 2), Theme.S(32));
+            if (_pageOverlay != null)
+                _pageOverlay.Bounds = new Rectangle(0, 0, _content.ClientSize.Width, _content.ClientSize.Height);
+
+            _infoBar.SetBounds(pad, h - Theme.S(40), Math.Max(Theme.S(120), w - pad * 2), Theme.S(40));
 
             LayoutKeysPage();
             LayoutSettingsPage();
@@ -491,7 +780,9 @@ namespace CapsLockLite
             int sectionBottom = LayoutKeyboard(headerTop, w, boardHeight);
 
             int footer = Theme.S(22);
-            int listTop = sectionBottom + (_keyboardProgress > 0.02f ? Theme.S(12) : Theme.S(8));
+            // The small gap under the board grows with the board instead of snapping
+            // between two fixed values at the very end of a collapse.
+            int listTop = sectionBottom + (int)Math.Round(Theme.S(8) + (Theme.S(12) - Theme.S(8)) * _keyboardProgress);
             int listHeight = Math.Max(Theme.S(70), h - listTop - footer - Theme.S(6));
 
             // The mouse card sits beside the list and matches the numpad column of
@@ -976,6 +1267,18 @@ namespace CapsLockLite
         private void SwitchPage(string page)
         {
             if (page != "settings" && page != "about" && page != "plugins" && page != "macros") page = "keys";
+            string previousPage = _currentPage;
+            bool animate = _shellReady && IsHandleCreated && Visible && page != previousPage &&
+                _content != null && _content.Width > 0 && _content.Height > 0 &&
+                Motion.AnimationsEnabled;
+            FinishSettingsTransition();
+            if (_pageOverlay != null || _pageAnim != null) FinishPageTransition();
+            if (animate)
+            {
+                Bitmap oldBitmap = CaptureContentBitmap();
+                if (oldBitmap != null) BeginPageTransition(oldBitmap);
+                else animate = false;
+            }
             _currentPage = page;
             _pageKeys.Visible = page == "keys";
             _pageSettings.Visible = page == "settings";
@@ -1025,6 +1328,14 @@ namespace CapsLockLite
             // shell has real dimensions.
             UpdatePresetBarVisibility();
             if (_shellReady) LayoutContent();
+            if (animate)
+            {
+                SnapListSelectionAnimations();
+                Bitmap newBitmap = CaptureContentBitmap();
+                if (newBitmap != null) AnimatePageTransition(newBitmap);
+                else FinishPageTransition();
+            }
+            if (_shellReady) AnimateNavIndicator(NavForPage(page));
         }
 
         // ---- engine / config plumbing --------------------------------------
@@ -1081,6 +1392,13 @@ namespace CapsLockLite
             // Nowhere left to reflect the state but the logo: dim the mark while the
             // service is paused so the rail still reads as "off" without a switch.
             if (_logo != null) _logo.Dimmed = !enabled;
+            if (_enableToggle != null && _enableToggle.Checked != enabled)
+            {
+                bool wasSyncing = _syncing;
+                _syncing = true;
+                try { _enableToggle.Checked = enabled; }
+                finally { _syncing = wasSyncing; }
+            }
 
             if (_engine == null)
             {
@@ -1128,9 +1446,7 @@ namespace CapsLockLite
                 catch { }
                 return;
             }
-            _infoBar.Message = message;
-            _infoBar.Severity = severity;
-            _infoBar.Visible = true;
+            _infoBar.ShowToast(message, severity);
             _infoTimer.Stop();
             _infoTimer.Start();
         }
@@ -1332,9 +1648,150 @@ namespace CapsLockLite
         private void ApplyTheme()
         {
             if (IsDisposed) return;
-            Theme.Apply(_settings.DarkMode);
-            RebuildUi();
-            ShowStatus(_settings.DarkMode ? "已切换到深色模式" : "已切换到浅色模式", MInfoSeverity.Info);
+            FinishSettingsTransition();
+            FinishThemeTransition();
+            bool dark = _settings.DarkMode;
+            if (!Motion.AnimationsEnabled)
+            {
+                Theme.Apply(dark);
+                RefreshThemeUi();
+                if (IsHandleCreated && !IsDisposed) Native.SetDarkTitleBar(Handle, dark);
+                ShowStatus(dark ? "已切换到深色模式" : "已切换到浅色模式", MInfoSeverity.Info);
+                return;
+            }
+
+            // Crossfade two complete snapshots instead of re-theming the live control
+            // tree on every frame: a per-frame palette swap repainted every window
+            // and produced visible tearing while the animation was running.
+            Bitmap before = CaptureClientBitmap();
+            Theme.Apply(dark);
+            RefreshThemeUi();
+            if (IsHandleCreated && !IsDisposed) Native.SetDarkTitleBar(Handle, dark);
+            Bitmap after = CaptureClientBitmap();
+            if (before == null || after == null)
+            {
+                if (before != null) before.Dispose();
+                if (after != null) after.Dispose();
+                ShowStatus(dark ? "已切换到深色模式" : "已切换到浅色模式", MInfoSeverity.Info);
+                return;
+            }
+
+            CrossfadeOverlay overlay = new CrossfadeOverlay();
+            overlay.Bounds = new Rectangle(0, 0, ClientSize.Width, ClientSize.Height);
+            overlay.SetFrames(before, after);
+            _themeOverlay = overlay;
+            Controls.Add(overlay);
+            overlay.BringToFront();
+            MotionHandle handle = Motion.Animate(0f, 1f, Motion.CrossfadeMs, MotionEase.Standard,
+                delegate(float t)
+                {
+                    if (_themeOverlay == overlay) overlay.SetProgress(t);
+                },
+                delegate
+                {
+                    if (_themeOverlay == overlay)
+                    {
+                        _themeOverlay = null;
+                        if (Controls.Contains(overlay)) Controls.Remove(overlay);
+                        overlay.Dispose();
+                    }
+                    _themeAnim = null;
+                    if (!IsDisposed)
+                        ShowStatus(dark ? "已切换到深色模式" : "已切换到浅色模式", MInfoSeverity.Info);
+                });
+            if (!handle.Cancelled) _themeAnim = handle;
+        }
+
+        private Bitmap CaptureClientBitmap()
+        {
+            if (IsDisposed || ClientSize.Width <= 0 || ClientSize.Height <= 0) return null;
+            Bitmap bitmap = null;
+            try
+            {
+                bitmap = new Bitmap(ClientSize.Width, ClientSize.Height);
+                using (Graphics g = Graphics.FromImage(bitmap))
+                {
+                    g.Clear(BackColor);
+                    // Controls[0] is the front of the z-order, so paint back to front.
+                    for (int i = Controls.Count - 1; i >= 0; i--)
+                    {
+                        Control child = Controls[i];
+                        if (!child.Visible || child.Width <= 0 || child.Height <= 0) continue;
+                        using (Bitmap part = new Bitmap(child.Width, child.Height))
+                        {
+                            child.DrawToBitmap(part, new Rectangle(0, 0, child.Width, child.Height));
+                            g.DrawImageUnscaled(part, child.Left, child.Top);
+                        }
+                    }
+                }
+                return bitmap;
+            }
+            catch
+            {
+                if (bitmap != null) bitmap.Dispose();
+                return null;
+            }
+        }
+
+        private void FinishThemeTransition()
+        {
+            if (_themeAnim != null)
+            {
+                _themeAnim.Cancel();
+                _themeAnim = null;
+            }
+            if (_themeOverlay != null)
+            {
+                CrossfadeOverlay overlay = _themeOverlay;
+                _themeOverlay = null;
+                if (Controls.Contains(overlay)) Controls.Remove(overlay);
+                overlay.Dispose();
+            }
+            Theme.EndTransition();
+        }
+
+        private static void ApplyThemeAware(Control root)
+        {
+            if (root == null) return;
+            foreach (Control child in root.Controls)
+            {
+                IThemeAware aware = child as IThemeAware;
+                if (aware != null) aware.ApplyPalette();
+                if (child.HasChildren) ApplyThemeAware(child);
+            }
+        }
+
+        private void RefreshThemeUi()
+        {
+            if (IsDisposed) return;
+            BackColor = Theme.Background;
+            ForeColor = Theme.TextPrimary;
+            if (_sidebar != null)
+            {
+                _sidebar.BackColor = Theme.Background;
+                _sidebar.Invalidate(true);
+            }
+            if (_divider != null) _divider.BackColor = Theme.Stroke;
+            if (_content != null) _content.BackColor = Theme.Background;
+            if (_pageHost != null) _pageHost.BackColor = Theme.Background;
+            if (_pageKeys != null) _pageKeys.BackColor = Theme.Background;
+            if (_pageSettings != null) _pageSettings.BackColor = Theme.Background;
+            if (_pageMacros != null) _pageMacros.BackColor = Theme.Background;
+            if (_pagePlugins != null) _pagePlugins.BackColor = Theme.Background;
+            if (_pageAbout != null) _pageAbout.BackColor = Theme.Background;
+            if (_keyboardHost != null) _keyboardHost.BackColor = Theme.Background;
+            if (_settingsHost != null) _settingsHost.BackColor = Theme.Background;
+            if (_pluginSettingsHost != null) _pluginSettingsHost.BackColor = Theme.Background;
+            if (_accentSwatch != null) _accentSwatch.BackColor = Theme.Accent;
+            ApplyThemeAware(this);
+            Theme.RefreshLabelColors();
+            if (_trayMenu != null)
+            {
+                _trayMenu.BackColor = Theme.Surface;
+                _trayMenu.ForeColor = Theme.TextPrimary;
+            }
+            UpdateStatusUi();
+            Invalidate(true);
         }
 
         /// <summary>
@@ -1347,6 +1804,11 @@ namespace CapsLockLite
             if (IsDisposed) return;
             string page = _currentPage;
             int section = _settingsSection;
+            FinishSettingsTransition();
+            FinishThemeTransition();
+            if (_navIndicatorAnim != null) { _navIndicatorAnim.Cancel(); _navIndicatorAnim = null; }
+            FinishPageTransition();
+            Theme.Apply(_settings.DarkMode);
             SuspendLayout();
 
             BackColor = Theme.Background;
@@ -1368,6 +1830,8 @@ namespace CapsLockLite
             _sidebar = null;
             _divider = null;
             _content = null;
+            _enableLabel = null;
+            _enableToggle = null;
 
             // The rebuild replaces the whole tree, so the shell has to be laid
             // out again at the real window size before pages are switched and the
@@ -1716,7 +2180,7 @@ namespace CapsLockLite
             // The window was laid out with the wrong scale, so its current client
             // size carries no meaning; restore the design size at the new scale.
             ClientSize = StartupClientSize();
-            MinimumSize = new Size(Theme.S(880), Theme.S(680));
+            MinimumSize = new Size(Theme.S(960), Theme.S(680));
             RebuildUi();
         }
 
@@ -1750,7 +2214,7 @@ namespace CapsLockLite
             ConfigStore.Log("DPI 变化：" + _uiDpi + " → " + dpi);
             _uiDpi = dpi;
             Theme.SetDpi(dpi);
-            MinimumSize = new Size(Theme.S(880), Theme.S(680));
+            MinimumSize = new Size(Theme.S(960), Theme.S(680));
             ScheduleDpiRebuild();
         }
 
@@ -1893,16 +2357,12 @@ namespace CapsLockLite
             else if (_demo == "keycollapsed") BeginInvoke(new Action(delegate
             {
                 _keyboardProgress = 0f;
-                _keyboardFrom = 0f;
-                _keyboardTarget = 0f;
                 _keyboardExpanded = false;
                 LayoutContent();
             }));
             else if (_demo == "keymid") BeginInvoke(new Action(delegate
             {
                 _keyboardProgress = 0.55f;
-                _keyboardFrom = 0.55f;
-                _keyboardTarget = 0.55f;
                 LayoutContent();
             }));
             else if (_demo == "mousecollapsed") BeginInvoke(new Action(delegate
@@ -1984,7 +2444,7 @@ namespace CapsLockLite
             _uiDpi = dpi;
             Theme.SetDpi(dpi);
             ClientSize = StartupClientSize();
-            MinimumSize = new Size(Theme.S(880), Theme.S(680));
+            MinimumSize = new Size(Theme.S(960), Theme.S(680));
             RebuildUi();
             ShowStatus("已按 " + dpi + " DPI 重建界面", MInfoSeverity.Info);
         }
@@ -2119,6 +2579,18 @@ namespace CapsLockLite
             _tray.DoubleClick += delegate { ShowMainWindow(); };
         }
 
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                // Composite the window bottom-up so child controls moved during a
+                // transition never expose stale pixels of their previous layout.
+                cp.ExStyle |= 0x02000000;
+                return cp;
+            }
+        }
+
         protected override void WndProc(ref Message m)
         {
             if (Native.WM_ACTIVATE_INSTANCE != 0 && m.Msg == Native.WM_ACTIVATE_INSTANCE)
@@ -2149,6 +2621,10 @@ namespace CapsLockLite
         {
             if (disposing)
             {
+                FinishPageTransition();
+                FinishThemeTransition();
+                if (_settingsFade != null) { _settingsFade.Finish(); _settingsFade = null; }
+                if (_navIndicatorAnim != null) { _navIndicatorAnim.Cancel(); _navIndicatorAnim = null; }
                 DisposeKeyboardAnimation();
                 DisposeMouseAnimation();
                 if (_windowSaveTimer != null) { _windowSaveTimer.Dispose(); _windowSaveTimer = null; }

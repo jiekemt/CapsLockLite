@@ -1,12 +1,20 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
+using System.Runtime.CompilerServices;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
 namespace CapsLockLite
 {
+    /// <summary>Marks a control that caches theme colours and repaints itself.</summary>
+    internal interface IThemeAware
+    {
+        void ApplyPalette();
+    }
+
     /// <summary>
     /// Fluent / Windows 11 design tokens: one static palette, one metric scale.
     /// Everything visual is expressed here so a theme switch is a palette swap.
@@ -17,6 +25,24 @@ namespace CapsLockLite
 
         private static float _dpi = 1f;
         private static int _dpiValue = 96;
+        private sealed class Palette
+        {
+            public Color Background, Surface, SurfaceAlt, SurfaceHover, SurfacePressed, Layer;
+            public Color Stroke, StrokeStrong, TextPrimary, TextSecondary, TextTertiary, TextDisabled;
+            public Color Accent, AccentHover, AccentPressed, AccentSoft, OnAccent;
+            public Color Success, Warning, Danger, DangerSoft, ScrollThumb, ScrollThumbHover;
+            public Color Shadow, NavHover, TitleBarText;
+        }
+        private sealed class LabelToken
+        {
+            public Func<Color> Get;
+            public Color Applied;
+        }
+        private static readonly ConditionalWeakTable<Label, LabelToken> _labelTokens =
+            new ConditionalWeakTable<Label, LabelToken>();
+        private static readonly List<WeakReference> _labelRefs = new List<WeakReference>();
+        private static Palette _transitionFrom;
+        private static Palette _transitionTarget;
 
         /// <summary>Current scale in dots per inch (96 = 100%).</summary>
         public static int Dpi { get { return _dpiValue; } }
@@ -95,70 +121,223 @@ namespace CapsLockLite
         {
             IsDark = dark;
             Color accent = ReadSystemAccent();
-            if (dark) ApplyDark(accent);
-            else ApplyLight(accent);
+            ApplyPalette(dark ? BuildDark(accent) : BuildLight(accent));
+            RefreshLabelColors();
         }
 
-        private static void ApplyLight(Color accent)
+        private static Palette BuildLight(Color accent)
         {
-            Background = Color.FromArgb(243, 243, 243);
-            Surface = Color.FromArgb(255, 255, 255);
-            SurfaceAlt = Color.FromArgb(234, 234, 234);
-            SurfaceHover = Color.FromArgb(248, 248, 248);
-            SurfacePressed = Color.FromArgb(240, 240, 240);
-            Layer = Color.FromArgb(246, 246, 246);
-            Stroke = Color.FromArgb(229, 229, 229);
-            StrokeStrong = Color.FromArgb(209, 209, 209);
-            TextPrimary = Color.FromArgb(26, 26, 26);
-            TextSecondary = Color.FromArgb(93, 93, 93);
-            TextTertiary = Color.FromArgb(130, 130, 130);
-            TextDisabled = Color.FromArgb(170, 170, 170);
-            Accent = accent;
-            AccentHover = Blend(accent, Color.Black, 0.10f);
-            AccentPressed = Blend(accent, Color.Black, 0.22f);
-            AccentSoft = Blend(accent, Color.White, 0.86f);
-            OnAccent = Luminance(accent) > 0.62 ? Color.FromArgb(20, 20, 20) : Color.White;
-            Success = Color.FromArgb(15, 123, 15);
-            Warning = Color.FromArgb(157, 93, 0);
-            Danger = Color.FromArgb(196, 43, 28);
-            DangerSoft = Color.FromArgb(253, 240, 238);
-            ScrollThumb = Color.FromArgb(150, 150, 150);
-            ScrollThumbHover = Color.FromArgb(110, 110, 110);
-            Shadow = Color.FromArgb(18, 0, 0, 0);
-            NavHover = Color.FromArgb(238, 238, 238);
-            TitleBarText = Color.FromArgb(26, 26, 26);
+            Palette p = new Palette();
+            // Light pages need a clearly darker canvas so white cards and the
+            // inset wells separate from it at a glance; every page reads the same
+            // palette, so the contrast change lands on all of them together.
+            p.Background = Color.FromArgb(233, 233, 233);
+            p.Surface = Color.FromArgb(255, 255, 255);
+            p.SurfaceAlt = Color.FromArgb(222, 222, 222);
+            p.SurfaceHover = Color.FromArgb(245, 245, 245);
+            p.SurfacePressed = Color.FromArgb(235, 235, 235);
+            p.Layer = Color.FromArgb(242, 242, 242);
+            p.Stroke = Color.FromArgb(216, 216, 216);
+            p.StrokeStrong = Color.FromArgb(188, 188, 188);
+            p.TextPrimary = Color.FromArgb(26, 26, 26);
+            p.TextSecondary = Color.FromArgb(93, 93, 93);
+            p.TextTertiary = Color.FromArgb(130, 130, 130);
+            p.TextDisabled = Color.FromArgb(170, 170, 170);
+            p.Accent = accent;
+            p.AccentHover = Blend(accent, Color.Black, 0.10f);
+            p.AccentPressed = Blend(accent, Color.Black, 0.22f);
+            p.AccentSoft = Blend(accent, Color.White, 0.86f);
+            p.OnAccent = Luminance(accent) > 0.62 ? Color.FromArgb(20, 20, 20) : Color.White;
+            p.Success = Color.FromArgb(15, 123, 15);
+            p.Warning = Color.FromArgb(157, 93, 0);
+            p.Danger = Color.FromArgb(196, 43, 28);
+            p.DangerSoft = Color.FromArgb(253, 240, 238);
+            p.ScrollThumb = Color.FromArgb(150, 150, 150);
+            p.ScrollThumbHover = Color.FromArgb(110, 110, 110);
+            p.Shadow = Color.FromArgb(18, 0, 0, 0);
+            p.NavHover = Color.FromArgb(225, 225, 225);
+            p.TitleBarText = Color.FromArgb(26, 26, 26);
+            return p;
         }
 
-        private static void ApplyDark(Color accent)
+        private static Palette BuildDark(Color accent)
         {
             // Lift the accent so it stays readable on dark surfaces.
             accent = Blend(accent, Color.White, 0.28f);
-            Background = Color.FromArgb(32, 32, 32);
-            Surface = Color.FromArgb(43, 43, 43);
-            SurfaceAlt = Color.FromArgb(58, 58, 58);
-            SurfaceHover = Color.FromArgb(52, 52, 52);
-            SurfacePressed = Color.FromArgb(60, 60, 60);
-            Layer = Color.FromArgb(38, 38, 38);
-            Stroke = Color.FromArgb(64, 64, 64);
-            StrokeStrong = Color.FromArgb(82, 82, 82);
-            TextPrimary = Color.FromArgb(255, 255, 255);
-            TextSecondary = Color.FromArgb(200, 200, 200);
-            TextTertiary = Color.FromArgb(158, 158, 158);
-            TextDisabled = Color.FromArgb(120, 120, 120);
-            Accent = accent;
-            AccentHover = Blend(accent, Color.White, 0.12f);
-            AccentPressed = Blend(accent, Color.White, 0.24f);
-            AccentSoft = Blend(accent, Color.FromArgb(43, 43, 43), 0.78f);
-            OnAccent = Luminance(accent) > 0.62 ? Color.FromArgb(20, 20, 20) : Color.White;
-            Success = Color.FromArgb(108, 203, 95);
-            Warning = Color.FromArgb(252, 225, 0);
-            Danger = Color.FromArgb(255, 153, 164);
-            DangerSoft = Color.FromArgb(66, 34, 34);
-            ScrollThumb = Color.FromArgb(130, 130, 130);
-            ScrollThumbHover = Color.FromArgb(170, 170, 170);
-            Shadow = Color.FromArgb(40, 0, 0, 0);
-            NavHover = Color.FromArgb(48, 48, 48);
-            TitleBarText = Color.White;
+            Palette p = new Palette();
+            p.Background = Color.FromArgb(32, 32, 32);
+            p.Surface = Color.FromArgb(43, 43, 43);
+            p.SurfaceAlt = Color.FromArgb(58, 58, 58);
+            p.SurfaceHover = Color.FromArgb(52, 52, 52);
+            p.SurfacePressed = Color.FromArgb(60, 60, 60);
+            p.Layer = Color.FromArgb(38, 38, 38);
+            p.Stroke = Color.FromArgb(64, 64, 64);
+            p.StrokeStrong = Color.FromArgb(82, 82, 82);
+            p.TextPrimary = Color.FromArgb(255, 255, 255);
+            p.TextSecondary = Color.FromArgb(200, 200, 200);
+            p.TextTertiary = Color.FromArgb(158, 158, 158);
+            p.TextDisabled = Color.FromArgb(120, 120, 120);
+            p.Accent = accent;
+            p.AccentHover = Blend(accent, Color.White, 0.12f);
+            p.AccentPressed = Blend(accent, Color.White, 0.24f);
+            p.AccentSoft = Blend(accent, Color.FromArgb(43, 43, 43), 0.78f);
+            p.OnAccent = Luminance(accent) > 0.62 ? Color.FromArgb(20, 20, 20) : Color.White;
+            p.Success = Color.FromArgb(108, 203, 95);
+            p.Warning = Color.FromArgb(252, 225, 0);
+            p.Danger = Color.FromArgb(255, 153, 164);
+            p.DangerSoft = Color.FromArgb(66, 34, 34);
+            p.ScrollThumb = Color.FromArgb(130, 130, 130);
+            p.ScrollThumbHover = Color.FromArgb(170, 170, 170);
+            p.Shadow = Color.FromArgb(40, 0, 0, 0);
+            p.NavHover = Color.FromArgb(48, 48, 48);
+            p.TitleBarText = Color.White;
+            return p;
+        }
+
+        private static void ApplyPalette(Palette p)
+        {
+            Background = p.Background; Surface = p.Surface; SurfaceAlt = p.SurfaceAlt;
+            SurfaceHover = p.SurfaceHover; SurfacePressed = p.SurfacePressed; Layer = p.Layer;
+            Stroke = p.Stroke; StrokeStrong = p.StrokeStrong; TextPrimary = p.TextPrimary;
+            TextSecondary = p.TextSecondary; TextTertiary = p.TextTertiary; TextDisabled = p.TextDisabled;
+            Accent = p.Accent; AccentHover = p.AccentHover; AccentPressed = p.AccentPressed;
+            AccentSoft = p.AccentSoft; OnAccent = p.OnAccent; Success = p.Success; Warning = p.Warning;
+            Danger = p.Danger; DangerSoft = p.DangerSoft; ScrollThumb = p.ScrollThumb;
+            ScrollThumbHover = p.ScrollThumbHover; Shadow = p.Shadow; NavHover = p.NavHover;
+            TitleBarText = p.TitleBarText;
+        }
+
+        private static Palette CapturePalette()
+        {
+            Palette p = new Palette();
+            p.Background = Background; p.Surface = Surface; p.SurfaceAlt = SurfaceAlt;
+            p.SurfaceHover = SurfaceHover; p.SurfacePressed = SurfacePressed; p.Layer = Layer;
+            p.Stroke = Stroke; p.StrokeStrong = StrokeStrong; p.TextPrimary = TextPrimary;
+            p.TextSecondary = TextSecondary; p.TextTertiary = TextTertiary; p.TextDisabled = TextDisabled;
+            p.Accent = Accent; p.AccentHover = AccentHover; p.AccentPressed = AccentPressed;
+            p.AccentSoft = AccentSoft; p.OnAccent = OnAccent; p.Success = Success; p.Warning = Warning;
+            p.Danger = Danger; p.DangerSoft = DangerSoft; p.ScrollThumb = ScrollThumb;
+            p.ScrollThumbHover = ScrollThumbHover; p.Shadow = Shadow; p.NavHover = NavHover;
+            p.TitleBarText = TitleBarText;
+            return p;
+        }
+
+        /// <summary>Snapshot the current colours and resolve the target for a smooth theme switch.</summary>
+        public static void BeginTransition(bool dark)
+        {
+            _transitionFrom = CapturePalette();
+            Color accent = ReadSystemAccent();
+            _transitionTarget = dark ? BuildDark(accent) : BuildLight(accent);
+        }
+
+        /// <summary>Blend from the transition snapshot to the target; t runs 0..1.</summary>
+        public static void ApplyTransition(float t)
+        {
+            if (_transitionFrom == null || _transitionTarget == null) return;
+            if (t < 0f) t = 0f;
+            if (t > 1f) t = 1f;
+            Palette a = _transitionFrom;
+            Palette b = _transitionTarget;
+            Palette p = new Palette();
+            p.Background = Mix(a.Background, b.Background, t);
+            p.Surface = Mix(a.Surface, b.Surface, t);
+            p.SurfaceAlt = Mix(a.SurfaceAlt, b.SurfaceAlt, t);
+            p.SurfaceHover = Mix(a.SurfaceHover, b.SurfaceHover, t);
+            p.SurfacePressed = Mix(a.SurfacePressed, b.SurfacePressed, t);
+            p.Layer = Mix(a.Layer, b.Layer, t);
+            p.Stroke = Mix(a.Stroke, b.Stroke, t);
+            p.StrokeStrong = Mix(a.StrokeStrong, b.StrokeStrong, t);
+            p.TextPrimary = Mix(a.TextPrimary, b.TextPrimary, t);
+            p.TextSecondary = Mix(a.TextSecondary, b.TextSecondary, t);
+            p.TextTertiary = Mix(a.TextTertiary, b.TextTertiary, t);
+            p.TextDisabled = Mix(a.TextDisabled, b.TextDisabled, t);
+            p.Accent = Mix(a.Accent, b.Accent, t);
+            p.AccentHover = Mix(a.AccentHover, b.AccentHover, t);
+            p.AccentPressed = Mix(a.AccentPressed, b.AccentPressed, t);
+            p.AccentSoft = Mix(a.AccentSoft, b.AccentSoft, t);
+            p.OnAccent = Mix(a.OnAccent, b.OnAccent, t);
+            p.Success = Mix(a.Success, b.Success, t);
+            p.Warning = Mix(a.Warning, b.Warning, t);
+            p.Danger = Mix(a.Danger, b.Danger, t);
+            p.DangerSoft = Mix(a.DangerSoft, b.DangerSoft, t);
+            p.ScrollThumb = Mix(a.ScrollThumb, b.ScrollThumb, t);
+            p.ScrollThumbHover = Mix(a.ScrollThumbHover, b.ScrollThumbHover, t);
+            p.Shadow = Mix(a.Shadow, b.Shadow, t);
+            p.NavHover = Mix(a.NavHover, b.NavHover, t);
+            p.TitleBarText = Mix(a.TitleBarText, b.TitleBarText, t);
+            ApplyPalette(p);
+            IsDark = t >= 0.5f;
+        }
+
+        public static void EndTransition()
+        {
+            _transitionFrom = null;
+            _transitionTarget = null;
+        }
+
+        private static Color Mix(Color a, Color b, float t)
+        {
+            return Color.FromArgb(
+                (int)Math.Round(a.A + (b.A - a.A) * t),
+                (int)Math.Round(a.R + (b.R - a.R) * t),
+                (int)Math.Round(a.G + (b.G - a.G) * t),
+                (int)Math.Round(a.B + (b.B - a.B) * t));
+        }
+
+        private static Func<Color> TokenGetter(Color c)
+        {
+            int v = c.ToArgb();
+            if (Background.ToArgb() == v) return delegate { return Background; };
+            if (Surface.ToArgb() == v) return delegate { return Surface; };
+            if (SurfaceAlt.ToArgb() == v) return delegate { return SurfaceAlt; };
+            if (SurfaceHover.ToArgb() == v) return delegate { return SurfaceHover; };
+            if (SurfacePressed.ToArgb() == v) return delegate { return SurfacePressed; };
+            if (Layer.ToArgb() == v) return delegate { return Layer; };
+            if (Stroke.ToArgb() == v) return delegate { return Stroke; };
+            if (StrokeStrong.ToArgb() == v) return delegate { return StrokeStrong; };
+            if (TextPrimary.ToArgb() == v) return delegate { return TextPrimary; };
+            if (TextSecondary.ToArgb() == v) return delegate { return TextSecondary; };
+            if (TextTertiary.ToArgb() == v) return delegate { return TextTertiary; };
+            if (TextDisabled.ToArgb() == v) return delegate { return TextDisabled; };
+            if (Accent.ToArgb() == v) return delegate { return Accent; };
+            if (AccentHover.ToArgb() == v) return delegate { return AccentHover; };
+            if (AccentPressed.ToArgb() == v) return delegate { return AccentPressed; };
+            if (AccentSoft.ToArgb() == v) return delegate { return AccentSoft; };
+            if (OnAccent.ToArgb() == v) return delegate { return OnAccent; };
+            if (Success.ToArgb() == v) return delegate { return Success; };
+            if (Warning.ToArgb() == v) return delegate { return Warning; };
+            if (Danger.ToArgb() == v) return delegate { return Danger; };
+            if (DangerSoft.ToArgb() == v) return delegate { return DangerSoft; };
+            if (ScrollThumb.ToArgb() == v) return delegate { return ScrollThumb; };
+            if (ScrollThumbHover.ToArgb() == v) return delegate { return ScrollThumbHover; };
+            if (Shadow.ToArgb() == v) return delegate { return Shadow; };
+            if (NavHover.ToArgb() == v) return delegate { return NavHover; };
+            if (TitleBarText.ToArgb() == v) return delegate { return TitleBarText; };
+            return null;
+        }
+
+        /// <summary>Updates labels created by MakeLabel, unless their colour was overridden.</summary>
+        public static void RefreshLabelColors()
+        {
+            for (int i = _labelRefs.Count - 1; i >= 0; i--)
+            {
+                Label label = _labelRefs[i].Target as Label;
+                if (label == null)
+                {
+                    _labelRefs.RemoveAt(i);
+                    continue;
+                }
+                LabelToken token;
+                if (!_labelTokens.TryGetValue(label, out token) || token.Get == null) continue;
+                Color old = token.Applied;
+                if (label.ForeColor.ToArgb() != old.ToArgb()) continue;
+                Color now = token.Get();
+                if (now.ToArgb() != old.ToArgb())
+                {
+                    label.ForeColor = now;
+                    token.Applied = now;
+                }
+            }
         }
 
         /// <summary>Reads the Windows accent colour so the app follows the system.</summary>
@@ -299,6 +478,15 @@ namespace CapsLockLite
             label.Size = new Size(w, Math.Max(h, LineHeight(font)));
             label.AutoSize = false;
             label.UseMnemonic = false;
+            Func<Color> getter = TokenGetter(color);
+            if (getter != null)
+            {
+                LabelToken token = new LabelToken();
+                token.Get = getter;
+                token.Applied = color;
+                _labelTokens.Add(label, token);
+                _labelRefs.Add(new WeakReference(label));
+            }
             return label;
         }
 

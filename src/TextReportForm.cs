@@ -5,7 +5,7 @@ using System.Windows.Forms;
 namespace CapsLockLite
 {
     /// <summary>Read-only text report dialog (plugin details, load errors).</summary>
-    internal sealed class TextReportForm : Form
+    internal sealed class TextReportForm : MotionForm
     {
         public TextReportForm(string title, string subtitle, string body)
         {
