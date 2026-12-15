@@ -56,6 +56,7 @@ namespace CapsLockLite
         public const uint SWP_NOMOVE = 0x0002;
         public const uint SWP_NOZORDER = 0x0004;
         public const uint SWP_NOACTIVATE = 0x0010;
+        public const uint SWP_FRAMECHANGED = 0x0020;
         public static readonly IntPtr HWND_TOP = IntPtr.Zero;
         public static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
         public static readonly IntPtr HWND_NOTOPMOST = new IntPtr(-2);
@@ -365,6 +366,20 @@ namespace CapsLockLite
                 int value = dark ? 1 : 0;
                 if (DwmSetWindowAttribute(hwnd, 20, ref value, sizeof(int)) != 0)
                     DwmSetWindowAttribute(hwnd, 19, ref value, sizeof(int));
+                // DwmSetWindowAttribute updates the attribute but the non-client
+                // frame may keep its old colors until it is asked to recalculate,
+                // which is what SWP_FRAMECHANGED does. Without this the title bar
+                // can stay light (or dark) after switching themes.
+                SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+                // On Windows 10 (at least 19045) the attribute alone does not
+                // repaint the title bar after the window is visible. Asking the
+                // window to re-evaluate its non-client activation state forces
+                // the frame to redraw with the new color, while preserving whether
+                // the window was active or inactive.
+                bool active = GetForegroundWindow() == hwnd;
+                SendMessage(hwnd, 0x0086, IntPtr.Zero, IntPtr.Zero);
+                SendMessage(hwnd, 0x0086, active ? new IntPtr(1) : IntPtr.Zero, IntPtr.Zero);
             }
             catch { }
         }

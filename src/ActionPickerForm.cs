@@ -12,7 +12,6 @@ namespace CapsLockLite
         private readonly MSegmented _typeFilter;
         private readonly MListView _list;
         private readonly string _initialId;
-        private readonly ContentFade _contentFade;
 
         public ActionDef SelectedAction { get; private set; }
 
@@ -81,29 +80,9 @@ namespace CapsLockLite
             _list.EmptyText = "没有匹配的动作";
             _list.ItemActivated += delegate { Accept(); };
             card.Controls.Add(_list);
-            _contentFade = new ContentFade(card);
             _typeFilter.SelectedIndexChanged += delegate
             {
-                bool animate = Motion.AnimationsEnabled && IsHandleCreated && Visible &&
-                    card.Width > 0 && card.Height > 0;
-                if (animate)
-                {
-                    _contentFade.Finish();
-                    Bitmap oldBitmap = ContentFade.Capture(card);
-                    if (oldBitmap != null)
-                    {
-                        if (!_contentFade.Begin(oldBitmap)) animate = false;
-                    }
-                    else animate = false;
-                }
                 RefreshList(false);
-                if (animate)
-                {
-                    _list.SnapSelectionAnimations();
-                    Bitmap newBitmap = ContentFade.Capture(card);
-                    if (newBitmap != null) _contentFade.Animate(newBitmap, Motion.CrossfadeMs);
-                    else _contentFade.Finish();
-                }
                 // 换筛选后不预选第一行；把焦点交给列表，方便直接用方向键选。
                 if (_list.Items.Count > 0) _list.Focus();
             };
@@ -215,10 +194,5 @@ namespace CapsLockLite
             return base.ProcessCmdKey(ref msg, keyData);
         }
 
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing && _contentFade != null) _contentFade.Finish();
-            base.Dispose(disposing);
-        }
     }
 }

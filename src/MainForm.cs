@@ -58,10 +58,6 @@ namespace CapsLockLite
         private float _navIndicatorH;
         private bool _navIndicatorVisible;
         private MotionHandle _navIndicatorAnim;
-        private PageTransitionOverlay _pageOverlay;
-        private MotionHandle _pageAnim;
-        private MotionHandle _themeAnim;
-        private CrossfadeOverlay _themeOverlay;
         private string _currentPage = "keys";
         // True once LayoutShell has sized the shell; page switches before that
         // (the initial one in the constructor) must not lay out against the
@@ -325,8 +321,6 @@ namespace CapsLockLite
 
             PositionSidebarFooter();
             LayoutContent();
-            if (_themeOverlay != null)
-                _themeOverlay.Bounds = new Rectangle(0, 0, ClientSize.Width, ClientSize.Height);
             _shellReady = true;
         }
 
@@ -510,125 +504,6 @@ namespace CapsLockLite
             if (!handle.Cancelled) _navIndicatorAnim = handle;
         }
 
-        /// <summary>
-        /// Captures the content area (header, page and status line) back to front,
-        /// exactly as the window is showing it right now. Used as one half of a page
-        /// switch crossfade.
-        /// </summary>
-        private Bitmap CaptureContentBitmap()
-        {
-            if (IsDisposed || _content == null || _content.Width <= 0 || _content.Height <= 0)
-                return null;
-            Bitmap bitmap = null;
-            try
-            {
-                bitmap = new Bitmap(_content.Width, _content.Height);
-                using (Graphics g = Graphics.FromImage(bitmap))
-                {
-                    g.Clear(_content.BackColor);
-                    // Controls[0] is the front of the z-order, so paint back to front.
-                    for (int i = _content.Controls.Count - 1; i >= 0; i--)
-                    {
-                        Control child = _content.Controls[i];
-                        // Never bake the transition overlay itself into a snapshot.
-                        if (child == _pageOverlay) continue;
-                        if (!child.Visible || child.Width <= 0 || child.Height <= 0) continue;
-                        using (Bitmap part = new Bitmap(child.Width, child.Height))
-                        {
-                            child.DrawToBitmap(part, new Rectangle(0, 0, child.Width, child.Height));
-                            g.DrawImageUnscaled(part, child.Left, child.Top);
-                        }
-                    }
-                }
-                return bitmap;
-            }
-            catch
-            {
-                if (bitmap != null) bitmap.Dispose();
-                return null;
-            }
-        }
-
-        /// <summary>
-        /// Finishes row selection fades before a snapshot is taken, so the new page
-        /// captured for the switch already matches the state shown once it lands.
-        /// </summary>
-        private void SnapListSelectionAnimations()
-        {
-            if (_list != null) _list.SnapSelectionAnimations();
-            if (_macroList != null) _macroList.SnapSelectionAnimations();
-            if (_pluginList != null) _pluginList.SnapSelectionAnimations();
-        }
-
-        /// <summary>
-        /// Covers the content area with the pre-switch picture before any live state
-        /// changes, so the new page can never be presented for a frame while old
-        /// header or preset pieces are still on screen.
-        /// </summary>
-        private void BeginPageTransition(Bitmap oldBitmap)
-        {
-            if (oldBitmap == null || _content == null)
-            {
-                if (oldBitmap != null) oldBitmap.Dispose();
-                return;
-            }
-            if (_pageOverlay != null || _pageAnim != null) FinishPageTransition();
-            PageTransitionOverlay overlay = new PageTransitionOverlay();
-            overlay.Bounds = new Rectangle(0, 0, _content.ClientSize.Width, _content.ClientSize.Height);
-            overlay.SetFrames(oldBitmap, null);
-            _pageOverlay = overlay;
-            _content.Controls.Add(overlay);
-            overlay.BringToFront();
-        }
-
-        /// <summary>
-        /// Hands the post-switch picture to the overlay and crossfades from the
-        /// pre-switch one. The overlay already covers the content, so neither live
-        /// page is presented during the fade.
-        /// </summary>
-        private void AnimatePageTransition(Bitmap newBitmap)
-        {
-            PageTransitionOverlay overlay = _pageOverlay;
-            if (overlay == null || newBitmap == null || IsDisposed)
-            {
-                if (newBitmap != null) newBitmap.Dispose();
-                FinishPageTransition();
-                return;
-            }
-            if (_pageAnim != null)
-            {
-                _pageAnim.Cancel();
-                _pageAnim = null;
-            }
-            overlay.SetTarget(newBitmap);
-            MotionHandle handle = Motion.Animate(0f, 1f, Motion.CrossfadeMs, MotionEase.Standard,
-                delegate(float t) { if (_pageOverlay == overlay) overlay.SetProgress(t); },
-                delegate
-                {
-                    if (_pageOverlay != overlay) return;
-                    _pageAnim = null;
-                    FinishPageTransition();
-                });
-            if (!handle.Cancelled) _pageAnim = handle;
-        }
-
-        private void FinishPageTransition()
-        {
-            if (_pageAnim != null)
-            {
-                _pageAnim.Cancel();
-                _pageAnim = null;
-            }
-            if (_pageOverlay != null)
-            {
-                if (_content != null && _content.Controls.Contains(_pageOverlay))
-                    _content.Controls.Remove(_pageOverlay);
-                _pageOverlay.Dispose();
-                _pageOverlay = null;
-            }
-            if (_content != null && !_content.IsDisposed) _content.Invalidate(true);
-        }
-
         private void LayoutContent()
         {
             if (_content == null) return;
@@ -664,8 +539,6 @@ namespace CapsLockLite
             _pagePlugins.Bounds = inner;
             _pageAbout.Bounds = inner;
 
-            if (_pageOverlay != null)
-                _pageOverlay.Bounds = new Rectangle(0, 0, _content.ClientSize.Width, _content.ClientSize.Height);
 
             _infoBar.SetBounds(pad, h - Theme.S(40), Math.Max(Theme.S(120), w - pad * 2), Theme.S(40));
 
@@ -1267,18 +1140,6 @@ namespace CapsLockLite
         private void SwitchPage(string page)
         {
             if (page != "settings" && page != "about" && page != "plugins" && page != "macros") page = "keys";
-            string previousPage = _currentPage;
-            bool animate = _shellReady && IsHandleCreated && Visible && page != previousPage &&
-                _content != null && _content.Width > 0 && _content.Height > 0 &&
-                Motion.AnimationsEnabled;
-            FinishSettingsTransition();
-            if (_pageOverlay != null || _pageAnim != null) FinishPageTransition();
-            if (animate)
-            {
-                Bitmap oldBitmap = CaptureContentBitmap();
-                if (oldBitmap != null) BeginPageTransition(oldBitmap);
-                else animate = false;
-            }
             _currentPage = page;
             _pageKeys.Visible = page == "keys";
             _pageSettings.Visible = page == "settings";
@@ -1328,13 +1189,6 @@ namespace CapsLockLite
             // shell has real dimensions.
             UpdatePresetBarVisibility();
             if (_shellReady) LayoutContent();
-            if (animate)
-            {
-                SnapListSelectionAnimations();
-                Bitmap newBitmap = CaptureContentBitmap();
-                if (newBitmap != null) AnimatePageTransition(newBitmap);
-                else FinishPageTransition();
-            }
             if (_shellReady) AnimateNavIndicator(NavForPage(page));
         }
 
@@ -1648,106 +1502,11 @@ namespace CapsLockLite
         private void ApplyTheme()
         {
             if (IsDisposed) return;
-            FinishSettingsTransition();
-            FinishThemeTransition();
             bool dark = _settings.DarkMode;
-            if (!Motion.AnimationsEnabled)
-            {
-                Theme.Apply(dark);
-                RefreshThemeUi();
-                if (IsHandleCreated && !IsDisposed) Native.SetDarkTitleBar(Handle, dark);
-                ShowStatus(dark ? "已切换到深色模式" : "已切换到浅色模式", MInfoSeverity.Info);
-                return;
-            }
-
-            // Crossfade two complete snapshots instead of re-theming the live control
-            // tree on every frame: a per-frame palette swap repainted every window
-            // and produced visible tearing while the animation was running.
-            Bitmap before = CaptureClientBitmap();
             Theme.Apply(dark);
             RefreshThemeUi();
             if (IsHandleCreated && !IsDisposed) Native.SetDarkTitleBar(Handle, dark);
-            Bitmap after = CaptureClientBitmap();
-            if (before == null || after == null)
-            {
-                if (before != null) before.Dispose();
-                if (after != null) after.Dispose();
-                ShowStatus(dark ? "已切换到深色模式" : "已切换到浅色模式", MInfoSeverity.Info);
-                return;
-            }
-
-            CrossfadeOverlay overlay = new CrossfadeOverlay();
-            overlay.Bounds = new Rectangle(0, 0, ClientSize.Width, ClientSize.Height);
-            overlay.SetFrames(before, after);
-            _themeOverlay = overlay;
-            Controls.Add(overlay);
-            overlay.BringToFront();
-            MotionHandle handle = Motion.Animate(0f, 1f, Motion.CrossfadeMs, MotionEase.Standard,
-                delegate(float t)
-                {
-                    if (_themeOverlay == overlay) overlay.SetProgress(t);
-                },
-                delegate
-                {
-                    if (_themeOverlay == overlay)
-                    {
-                        _themeOverlay = null;
-                        if (Controls.Contains(overlay)) Controls.Remove(overlay);
-                        overlay.Dispose();
-                    }
-                    _themeAnim = null;
-                    if (!IsDisposed)
-                        ShowStatus(dark ? "已切换到深色模式" : "已切换到浅色模式", MInfoSeverity.Info);
-                });
-            if (!handle.Cancelled) _themeAnim = handle;
-        }
-
-        private Bitmap CaptureClientBitmap()
-        {
-            if (IsDisposed || ClientSize.Width <= 0 || ClientSize.Height <= 0) return null;
-            Bitmap bitmap = null;
-            try
-            {
-                bitmap = new Bitmap(ClientSize.Width, ClientSize.Height);
-                using (Graphics g = Graphics.FromImage(bitmap))
-                {
-                    g.Clear(BackColor);
-                    // Controls[0] is the front of the z-order, so paint back to front.
-                    for (int i = Controls.Count - 1; i >= 0; i--)
-                    {
-                        Control child = Controls[i];
-                        if (!child.Visible || child.Width <= 0 || child.Height <= 0) continue;
-                        using (Bitmap part = new Bitmap(child.Width, child.Height))
-                        {
-                            child.DrawToBitmap(part, new Rectangle(0, 0, child.Width, child.Height));
-                            g.DrawImageUnscaled(part, child.Left, child.Top);
-                        }
-                    }
-                }
-                return bitmap;
-            }
-            catch
-            {
-                if (bitmap != null) bitmap.Dispose();
-                return null;
-            }
-        }
-
-        private void FinishThemeTransition()
-        {
-            if (_themeAnim != null)
-            {
-                _themeAnim.Cancel();
-                _themeAnim = null;
-            }
-            if (_themeOverlay != null)
-            {
-                CrossfadeOverlay overlay = _themeOverlay;
-                _themeOverlay = null;
-                if (Controls.Contains(overlay)) Controls.Remove(overlay);
-                overlay.Dispose();
-            }
-            Theme.EndTransition();
+            ShowStatus(dark ? "已切换到深色模式" : "已切换到浅色模式", MInfoSeverity.Info);
         }
 
         private static void ApplyThemeAware(Control root)
@@ -1804,10 +1563,7 @@ namespace CapsLockLite
             if (IsDisposed) return;
             string page = _currentPage;
             int section = _settingsSection;
-            FinishSettingsTransition();
-            FinishThemeTransition();
             if (_navIndicatorAnim != null) { _navIndicatorAnim.Cancel(); _navIndicatorAnim = null; }
-            FinishPageTransition();
             Theme.Apply(_settings.DarkMode);
             SuspendLayout();
 
@@ -2584,8 +2340,8 @@ namespace CapsLockLite
             get
             {
                 CreateParams cp = base.CreateParams;
-                // Composite the window bottom-up so child controls moved during a
-                // transition never expose stale pixels of their previous layout.
+                // Composite the window bottom-up so child controls moved during the
+                // keyboard/mouse collapse animation never expose stale pixels.
                 cp.ExStyle |= 0x02000000;
                 return cp;
             }
@@ -2621,9 +2377,6 @@ namespace CapsLockLite
         {
             if (disposing)
             {
-                FinishPageTransition();
-                FinishThemeTransition();
-                if (_settingsFade != null) { _settingsFade.Finish(); _settingsFade = null; }
                 if (_navIndicatorAnim != null) { _navIndicatorAnim.Cancel(); _navIndicatorAnim = null; }
                 DisposeKeyboardAnimation();
                 DisposeMouseAnimation();

@@ -26,7 +26,6 @@ namespace CapsLockLite
         // multiple would have clipped it without any warning.
         private int _appearanceHeight;
         private int _behaviorHeight;
-        private ContentFade _settingsFade;
 
         // Safe distances: every vertical gap is explicit so nothing can overlap.
         private const int RowPadTop = 10;
@@ -68,7 +67,6 @@ namespace CapsLockLite
             _settingsHost.Controls.Add(_cardAppearance);
             _settingsHost.Controls.Add(_cardBehavior);
             _settingsHost.Controls.Add(_cardData);
-            _settingsFade = new ContentFade(_settingsHost);
 
             RebuildSettingsSection();
             return page;
@@ -594,40 +592,13 @@ namespace CapsLockLite
             LayoutSettingsPage();
         }
 
-        /// <summary>
-        /// Switches the card under the segment tabs. With animations enabled the old
-        /// card fades out while the new one fades in; a failed snapshot falls back to
-        /// an instant switch rather than showing a half-drawn frame.
-        /// </summary>
+        /// <summary>Switches the card under the segment tabs.</summary>
         private void SwitchSettingsSection(int section)
         {
             if (section < 0) section = 0;
             if (section == _settingsSection) return;
-            if (_settingsFade == null || !Motion.AnimationsEnabled || !IsHandleCreated || !Visible ||
-                _settingsHost == null || _settingsHost.Width <= 0 || _settingsHost.Height <= 0)
-            {
-                _settingsSection = section;
-                RebuildSettingsSection();
-                return;
-            }
-            _settingsFade.Finish();
-            Bitmap oldBitmap = ContentFade.Capture(_settingsHost);
-            if (oldBitmap == null || !_settingsFade.Begin(oldBitmap))
-            {
-                _settingsSection = section;
-                RebuildSettingsSection();
-                return;
-            }
             _settingsSection = section;
             RebuildSettingsSection();
-            Bitmap newBitmap = ContentFade.Capture(_settingsHost);
-            if (newBitmap != null) _settingsFade.Animate(newBitmap, Motion.CrossfadeMs);
-            else _settingsFade.Finish();
-        }
-
-        private void FinishSettingsTransition()
-        {
-            if (_settingsFade != null) _settingsFade.Finish();
         }
 
         private int CardHeightFor(int section)
@@ -649,7 +620,6 @@ namespace CapsLockLite
             int segWidth = Math.Min(Theme.S(360), Math.Max(Theme.S(240), w / 2));
             _segments.SetBounds(0, 0, segWidth, Theme.S(34));
             _settingsHost.SetBounds(0, Theme.S(46), w, Math.Max(Theme.S(80), h - Theme.S(46)));
-            if (_settingsFade != null) _settingsFade.UpdateBounds();
 
             MCard card = _settingsSection == 0 ? _cardAppearance
                 : _settingsSection == 1 ? _cardBehavior : _cardData;

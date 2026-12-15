@@ -41,8 +41,6 @@ namespace CapsLockLite
         private static readonly ConditionalWeakTable<Label, LabelToken> _labelTokens =
             new ConditionalWeakTable<Label, LabelToken>();
         private static readonly List<WeakReference> _labelRefs = new List<WeakReference>();
-        private static Palette _transitionFrom;
-        private static Palette _transitionTarget;
 
         /// <summary>Current scale in dots per inch (96 = 100%).</summary>
         public static int Dpi { get { return _dpiValue; } }
@@ -205,83 +203,6 @@ namespace CapsLockLite
             Danger = p.Danger; DangerSoft = p.DangerSoft; ScrollThumb = p.ScrollThumb;
             ScrollThumbHover = p.ScrollThumbHover; Shadow = p.Shadow; NavHover = p.NavHover;
             TitleBarText = p.TitleBarText;
-        }
-
-        private static Palette CapturePalette()
-        {
-            Palette p = new Palette();
-            p.Background = Background; p.Surface = Surface; p.SurfaceAlt = SurfaceAlt;
-            p.SurfaceHover = SurfaceHover; p.SurfacePressed = SurfacePressed; p.Layer = Layer;
-            p.Stroke = Stroke; p.StrokeStrong = StrokeStrong; p.TextPrimary = TextPrimary;
-            p.TextSecondary = TextSecondary; p.TextTertiary = TextTertiary; p.TextDisabled = TextDisabled;
-            p.Accent = Accent; p.AccentHover = AccentHover; p.AccentPressed = AccentPressed;
-            p.AccentSoft = AccentSoft; p.OnAccent = OnAccent; p.Success = Success; p.Warning = Warning;
-            p.Danger = Danger; p.DangerSoft = DangerSoft; p.ScrollThumb = ScrollThumb;
-            p.ScrollThumbHover = ScrollThumbHover; p.Shadow = Shadow; p.NavHover = NavHover;
-            p.TitleBarText = TitleBarText;
-            return p;
-        }
-
-        /// <summary>Snapshot the current colours and resolve the target for a smooth theme switch.</summary>
-        public static void BeginTransition(bool dark)
-        {
-            _transitionFrom = CapturePalette();
-            Color accent = ReadSystemAccent();
-            _transitionTarget = dark ? BuildDark(accent) : BuildLight(accent);
-        }
-
-        /// <summary>Blend from the transition snapshot to the target; t runs 0..1.</summary>
-        public static void ApplyTransition(float t)
-        {
-            if (_transitionFrom == null || _transitionTarget == null) return;
-            if (t < 0f) t = 0f;
-            if (t > 1f) t = 1f;
-            Palette a = _transitionFrom;
-            Palette b = _transitionTarget;
-            Palette p = new Palette();
-            p.Background = Mix(a.Background, b.Background, t);
-            p.Surface = Mix(a.Surface, b.Surface, t);
-            p.SurfaceAlt = Mix(a.SurfaceAlt, b.SurfaceAlt, t);
-            p.SurfaceHover = Mix(a.SurfaceHover, b.SurfaceHover, t);
-            p.SurfacePressed = Mix(a.SurfacePressed, b.SurfacePressed, t);
-            p.Layer = Mix(a.Layer, b.Layer, t);
-            p.Stroke = Mix(a.Stroke, b.Stroke, t);
-            p.StrokeStrong = Mix(a.StrokeStrong, b.StrokeStrong, t);
-            p.TextPrimary = Mix(a.TextPrimary, b.TextPrimary, t);
-            p.TextSecondary = Mix(a.TextSecondary, b.TextSecondary, t);
-            p.TextTertiary = Mix(a.TextTertiary, b.TextTertiary, t);
-            p.TextDisabled = Mix(a.TextDisabled, b.TextDisabled, t);
-            p.Accent = Mix(a.Accent, b.Accent, t);
-            p.AccentHover = Mix(a.AccentHover, b.AccentHover, t);
-            p.AccentPressed = Mix(a.AccentPressed, b.AccentPressed, t);
-            p.AccentSoft = Mix(a.AccentSoft, b.AccentSoft, t);
-            p.OnAccent = Mix(a.OnAccent, b.OnAccent, t);
-            p.Success = Mix(a.Success, b.Success, t);
-            p.Warning = Mix(a.Warning, b.Warning, t);
-            p.Danger = Mix(a.Danger, b.Danger, t);
-            p.DangerSoft = Mix(a.DangerSoft, b.DangerSoft, t);
-            p.ScrollThumb = Mix(a.ScrollThumb, b.ScrollThumb, t);
-            p.ScrollThumbHover = Mix(a.ScrollThumbHover, b.ScrollThumbHover, t);
-            p.Shadow = Mix(a.Shadow, b.Shadow, t);
-            p.NavHover = Mix(a.NavHover, b.NavHover, t);
-            p.TitleBarText = Mix(a.TitleBarText, b.TitleBarText, t);
-            ApplyPalette(p);
-            IsDark = t >= 0.5f;
-        }
-
-        public static void EndTransition()
-        {
-            _transitionFrom = null;
-            _transitionTarget = null;
-        }
-
-        private static Color Mix(Color a, Color b, float t)
-        {
-            return Color.FromArgb(
-                (int)Math.Round(a.A + (b.A - a.A) * t),
-                (int)Math.Round(a.R + (b.R - a.R) * t),
-                (int)Math.Round(a.G + (b.G - a.G) * t),
-                (int)Math.Round(a.B + (b.B - a.B) * t));
         }
 
         private static Func<Color> TokenGetter(Color c)

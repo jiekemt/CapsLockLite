@@ -43,8 +43,6 @@ namespace CapsLockLite
         private const float StandardX1 = 0.8f, StandardY1 = 0f, StandardX2 = 0.2f, StandardY2 = 1f;
         private const uint SPI_GETCLIENTAREAANIMATION = 0x1042;
         private const int TickMs = 15;
-        /// <summary>Duration shared by every content crossfade: pages, theme and sub-tabs.</summary>
-        public const int CrossfadeMs = 350;
 
         [DllImport("user32.dll")]
         private static extern bool SystemParametersInfo(uint action, uint param, ref int value, uint flags);
