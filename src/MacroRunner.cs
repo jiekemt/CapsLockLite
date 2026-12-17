@@ -36,6 +36,7 @@ namespace CapsLockLite
         private readonly ActionExecutor _executor;
         private readonly IAppHost _host;
         private readonly Func<IList<Macro>> _macros;
+        private readonly Func<bool> _macroLogEnabled;
         private readonly Timer _timer;
         private readonly List<Frame> _frames = new List<Frame>();
         private long _executed;
@@ -62,11 +63,13 @@ namespace CapsLockLite
 
         public event EventHandler StateChanged;
 
-        public MacroRunner(ActionExecutor executor, IAppHost host, Func<IList<Macro>> macros)
+        public MacroRunner(ActionExecutor executor, IAppHost host, Func<IList<Macro>> macros,
+            Func<bool> macroLogEnabled)
         {
             _executor = executor;
             _host = host;
             _macros = macros;
+            _macroLogEnabled = macroLogEnabled;
             _timer = new Timer();
             _timer.Interval = 15;
             _timer.Tick += OnTick;
@@ -142,7 +145,7 @@ namespace CapsLockLite
             _timer.Stop();
             if (wasRunning && _runStartedAt != 0)
             {
-                ConfigStore.Log(RunSummary(RunningName ?? "宏") + "（手动停止）");
+                LogRunSummary(RunningName ?? "宏", "（手动停止）");
                 _runStartedAt = 0;
             }
             _steps = 0;
@@ -223,7 +226,8 @@ namespace CapsLockLite
                         // worth a line of their own, the timings are summarised at the end.
                         if (took >= SlowStepMs)
                         {
-                            ConfigStore.Log("宏步骤 " + _stepLabel + " 用时 " + took + "ms（偏慢）");
+                            if (MacroLogEnabled)
+                                ConfigStore.Log("宏步骤 " + _stepLabel + " 用时 " + took + "ms（偏慢）");
                         }
                         _stepLabel = null;
                     }
@@ -255,7 +259,7 @@ namespace CapsLockLite
                         RaiseState();
                         if (_runStartedAt != 0)
                         {
-                            ConfigStore.Log(RunSummary(finishedName));
+                            LogRunSummary(finishedName, "");
                             _runStartedAt = 0;
                             _steps = 0;
                             _slowestMs = 0;
@@ -340,6 +344,17 @@ namespace CapsLockLite
         {
             long now = System.Diagnostics.Stopwatch.GetTimestamp();
             return (now - startedAt) * 1000 / System.Diagnostics.Stopwatch.Frequency;
+        }
+
+        private bool MacroLogEnabled
+        {
+            get { return _macroLogEnabled != null && _macroLogEnabled(); }
+        }
+
+        private void LogRunSummary(string name, string suffix)
+        {
+            if (!MacroLogEnabled) return;
+            ConfigStore.Log(RunSummary(name) + suffix);
         }
 
         /// <summary>Short param text for the log, never a whole coordinate list.</summary>

@@ -532,6 +532,16 @@ namespace CapsLockLite
             };
             y = AddRow(card, "启动时最小化", "启动后只显示托盘图标，不弹出窗口。", _minimizedToggle, y);
 
+            _macroLogToggle = new MToggle();
+            _macroLogToggle.Size = new Size(Theme.S(40), Theme.S(20));
+            _macroLogToggle.CheckedChanged += delegate
+            {
+                if (_syncing) return;
+                _settings.MacroRunLog = _macroLogToggle.Checked;
+                SaveQuiet();
+            };
+            y = AddRow(card, "记录宏运行日志", "将宏运行的耗时、慢步骤和点击统计写入日志；默认关闭。", _macroLogToggle, y);
+
             Label pathTitle = Theme.MakeLine("配置文件", Theme.BodyStrong, Theme.TextPrimary,
                 Theme.S(18), y + Theme.S(RowPadTop), Theme.S(300));
             card.Controls.Add(pathTitle);
@@ -660,6 +670,7 @@ namespace CapsLockLite
                 Motion.ReduceMotion = _settings.ReduceMotion;
                 if (_startupToggle != null) _startupToggle.Checked = _settings.RunAtStartup;
                 if (_minimizedToggle != null) _minimizedToggle.Checked = _settings.StartMinimized;
+                if (_macroLogToggle != null) _macroLogToggle.Checked = _settings.MacroRunLog;
                 if (_tapCombo != null)
                 {
                     if (_settings.TapAction == "esc") _tapCombo.SelectedIndex = 1;

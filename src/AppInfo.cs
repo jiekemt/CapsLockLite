@@ -8,15 +8,15 @@ namespace CapsLockLite
     /// </summary>
     internal static class AppInfo
     {
-        public const string Version = "1.27";
+        public const string Version = "1.27.1";
 
-        /// <summary>Sidebar / title bar style: "v1.27".</summary>
+        /// <summary>Sidebar / title bar style: "v1.27.1".</summary>
         public static string VersionText
         {
             get { return "v" + Version; }
         }
 
-        /// <summary>Sentence style used on the about page: "版本 1.27".</summary>
+        /// <summary>Sentence style used on the about page: "版本 1.27.1".</summary>
         public static string AboutVersion
         {
             get { return "版本 " + Version; }

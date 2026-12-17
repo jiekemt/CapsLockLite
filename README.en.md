@@ -8,7 +8,7 @@
 
 A lightweight Caps Lock enhancement tool for Windows, inspired by [Capslock+](https://capslox.com/capslock-plus/). Tap **Caps Lock** to toggle caps as usual; hold it and press other keys to move the cursor, select text, delete, copy and paste. Everything is configurable from a graphical UI.
 
-Version **1.27**. This is an independent implementation, **not an official Capslock+ release**. It does not include Qbar, WinBind or TabScript.
+Version **1.27.1**. This is an independent implementation, **not an official Capslock+ release**. It does not include Qbar, WinBind or TabScript.
 
 ![Shortcuts page](docs/images/shortcut-page.png)
 
@@ -30,7 +30,7 @@ Version **1.27**. This is an independent implementation, **not an official Capsl
 
 ## Install
 
-1. Download `CapsLockLite-v1.27-win64.zip` from [Releases](https://github.com/jiekemt/CapsLockLite/releases/latest).
+1. Download `CapsLockLite-v1.27.1-win64.zip` from [Releases](https://github.com/jiekemt/CapsLockLite/releases/latest).
 2. Extract and run `CapsLockLite.exe`. It is a single portable executable; no installer is required.
 3. Verify the download against `CapsLockLite-SHA256.txt` in the package if you like.
 4. If the original Capslock+ is also running, quit it first so only one program captures Caps Lock.

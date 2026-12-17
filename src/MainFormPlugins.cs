@@ -348,10 +348,6 @@ namespace CapsLockLite
                 if (lead < 0) lead = restore[0];
                 _pluginList.ApplySelection(restore, lead);
             }
-            else if (rows.Count > 0)
-            {
-                _pluginList.SelectedIndex = 0;
-            }
 
             UpdatePluginCount();
             _pluginDirLabel.Text = "插件目录："

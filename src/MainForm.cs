@@ -95,6 +95,7 @@ namespace CapsLockLite
         private MToggle _reduceMotionToggle;
         private MToggle _startupToggle;
         private MToggle _minimizedToggle;
+        private MToggle _macroLogToggle;
         private MComboBox _tapCombo;
         private MComboBox _inputBackend;
         // Driver install row: the app downloads and runs the Interception installer
@@ -558,16 +559,16 @@ namespace CapsLockLite
             // Lives in the content header (top right), not inside the page body.
             BuildPresetBar(_content);
 
-            _search = new MSearchBox();
-            _search.CueText = "搜索快捷键、功能或分类…";
-            _search.SearchTextChanged += delegate { RefreshList(); };
-            page.Controls.Add(_search);
-
             _addButton = new MButton();
             _addButton.Text = "新增";
             _addButton.Kind = MButtonKind.Primary;
             _addButton.Click += delegate { AddMapping(); };
             page.Controls.Add(_addButton);
+
+            _search = new MSearchBox();
+            _search.CueText = "搜索快捷键、功能或分类…";
+            _search.SearchTextChanged += delegate { RefreshList(); };
+            page.Controls.Add(_search);
 
             _moreButton = new MIconButton();
             _moreButton.Glyph = "\uE712";
@@ -643,9 +644,9 @@ namespace CapsLockLite
             int gap = Theme.S(8);
 
             int searchW = Math.Max(Theme.S(120), w - addW - moreW - gap * 2);
-            _search.SetBounds(0, 0, searchW, ctrl);
-            _addButton.SetBounds(searchW + gap, 0, addW, ctrl);
-            _moreButton.SetBounds(searchW + gap * 2 + addW, 0, moreW, ctrl);
+            _addButton.SetBounds(0, 0, addW, ctrl);
+            _search.SetBounds(addW + gap, 0, searchW, ctrl);
+            _moreButton.SetBounds(addW + gap + searchW + gap, 0, moreW, ctrl);
 
             // Keyboard first: it is the primary surface of this page.
             int headerTop = ctrl + Theme.S(14);
@@ -767,13 +768,10 @@ namespace CapsLockLite
                     if (lead < 0) lead = restore[0];
                     _list.ApplySelection(restore, lead);
                 }
-                else if (rows.Count > 0)
-                {
-                    _list.SelectedIndex = 0;
-                    _listSelectionFromUser = false;
-                }
                 else
                 {
+                    // Filtering, refreshing or returning to the page must leave
+                    // the list neutral rather than selecting the first row.
                     _listSelectionFromUser = false;
                 }
             }
@@ -1867,7 +1865,9 @@ namespace CapsLockLite
             input.Send(delegate
             {
                 createdExecutor = new ActionExecutor(_uiHost, input.Anchor);
-                createdRunner = new MacroRunner(createdExecutor, _uiHost, delegate { return _settings.Macros; });
+                createdRunner = new MacroRunner(createdExecutor, _uiHost,
+                    delegate { return _settings.Macros; },
+                    delegate { return _settings.MacroRunLog; });
                 createdRunner.StateChanged += delegate { OnMacroStateChanged(); };
                 createdExecutor.MacroStartHook = StartMacroFromAction;
                 // A deferred mouse action wakes the macro runner the moment it is done,

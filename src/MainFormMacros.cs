@@ -192,10 +192,9 @@ namespace CapsLockLite
             }
 
             _macroList.SetItems(rows);
-            if (rows.Count > 0)
+            if (restore.Count > 0)
             {
-                if (lead < 0) lead = 0;
-                if (restore.Count == 0) restore.Add(lead);
+                if (lead < 0) lead = restore[0];
                 _macroList.ApplySelection(restore, lead);
             }
             UpdateMacroCount();

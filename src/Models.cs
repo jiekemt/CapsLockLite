@@ -206,6 +206,7 @@ namespace CapsLockLite
         public bool Enabled { get; set; }
         public bool RunAtStartup { get; set; }
         public bool StartMinimized { get; set; }
+        public bool MacroRunLog { get; set; }
         public bool DarkMode { get; set; }
         public bool ReduceMotion { get; set; }
 
@@ -251,6 +252,7 @@ namespace CapsLockLite
             Enabled = true;
             RunAtStartup = false;
             StartMinimized = false;
+            MacroRunLog = false;
             DarkMode = false;
             ReduceMotion = false;
             TapAction = "caps";
