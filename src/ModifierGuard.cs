@@ -119,10 +119,21 @@ namespace CapsLockLite
 
                 if (believed)
                 {
-                    // We think we still hold it (or its up was already delivered): if the
-                    // system disagrees, just forget the record. Sending another down or
-                    // up here could only confuse a key that is not ours any more.
-                    if (!real) lock (_gate) _tracked[key] = false;
+                    // We think we still hold it. The system may simply not have applied
+                    // our just-sent down yet; forgetting it here would make the later
+                    // down look like a stuck key and trigger a false forced release that
+                    // interrupts the next chord. Only forget it once the stroke has had
+                    // time to settle.
+                    if (!real)
+                    {
+                        int ageDown = AgeOf(key);
+                        if (ageDown < SettleMs)
+                        {
+                            ScheduleVerify(SettleMs - ageDown + 5);
+                            continue;
+                        }
+                        lock (_gate) _tracked[key] = false;
+                    }
                     continue;
                 }
                 if (!real || held)

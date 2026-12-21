@@ -227,6 +227,11 @@ namespace CapsLockLite
         public bool ReduceMotion { get; set; }
 
         public string TapAction { get; set; }
+        /// <summary>
+        /// Maximum interval between two clean Caps Lock taps for the double-tap
+        /// action. The property keeps its old name so existing settings.json
+        /// files keep loading.
+        /// </summary>
         public int LongPressMs { get; set; }
 
         /// <summary>

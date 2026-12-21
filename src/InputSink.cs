@@ -310,6 +310,125 @@ namespace CapsLockLite
             return SendStrokes(strokes);
         }
 
+        private sealed class ComboHoldRequest
+        {
+            public Keys Key;
+            public bool Ctrl;
+            public bool Alt;
+            public bool Shift;
+            public bool Win;
+            public int HoldMs;
+        }
+
+        private static readonly object _comboHoldGate = new object();
+        private static readonly Queue<ComboHoldRequest> _comboHoldQueue = new Queue<ComboHoldRequest>();
+        private static bool _comboHoldWorkerRunning;
+        private static int _comboHoldSequence;
+        // A short gap after the release batch before the next queued chord starts,
+        // so the next Win down can never race ahead of this chord's Space/Win up.
+        private const int ComboHoldReleaseGapMs = 10;
+
+        /// <summary>
+        /// Presses key (with modifiers) and releases it after holdMs, so the caller
+        /// never blocks a hook callback. Used for Win+Space, where a zero-length tap
+        /// is too short for the Windows switcher to appear.
+        ///
+        /// Rapid taps are serialized: one chord runs completely (key up, then
+        /// modifiers up, in that order), then the next queued chord starts. Earlier
+        /// overlapping releases could lift Win/Space in the middle of the next chord
+        /// or leave Space down; never hold a chord across two taps.
+        /// </summary>
+        public static bool SendComboHold(Keys key, bool ctrl, bool alt, bool shift, bool win, int holdMs)
+        {
+            if (key == Keys.None) return true;
+            if (holdMs < 1) holdMs = 1;
+            ComboHoldRequest request = new ComboHoldRequest();
+            request.Key = key;
+            request.Ctrl = ctrl;
+            request.Alt = alt;
+            request.Shift = shift;
+            request.Win = win;
+            request.HoldMs = holdMs;
+            lock (_comboHoldGate)
+            {
+                _comboHoldQueue.Enqueue(request);
+                _comboHoldSequence++;
+                if (_comboHoldWorkerRunning)
+                {
+                    // A newer tap interrupts the current hold immediately; the
+                    // worker skips the rest of its wait and releases this chord.
+                    Monitor.PulseAll(_comboHoldGate);
+                    return true;
+                }
+                _comboHoldWorkerRunning = true;
+            }
+            ThreadPool.QueueUserWorkItem(ProcessComboHoldQueue);
+            return true;
+        }
+
+        private static void ProcessComboHoldQueue(object state)
+        {
+            while (true)
+            {
+                ComboHoldRequest request;
+                int sequence;
+                lock (_comboHoldGate)
+                {
+                    if (_comboHoldQueue.Count == 0)
+                    {
+                        _comboHoldWorkerRunning = false;
+                        return;
+                    }
+                    request = _comboHoldQueue.Dequeue();
+                    sequence = _comboHoldSequence;
+                }
+                try { RunComboHold(request, sequence); }
+                catch { }
+            }
+        }
+
+        private static void RunComboHold(ComboHoldRequest request, int sequence)
+        {
+            List<InputStroke> down = new List<InputStroke>();
+            if (request.Ctrl) down.Add(new InputStroke(Keys.LControlKey, true));
+            if (request.Alt) down.Add(new InputStroke(Keys.LMenu, true));
+            if (request.Shift) down.Add(new InputStroke(Keys.LShiftKey, true));
+            if (request.Win) down.Add(new InputStroke(Keys.LWin, true));
+            down.Add(new InputStroke(request.Key, true));
+
+            List<InputStroke> up = new List<InputStroke>();
+            up.Add(new InputStroke(request.Key, false));
+            if (request.Win) up.Add(new InputStroke(Keys.LWin, false));
+            if (request.Shift) up.Add(new InputStroke(Keys.LShiftKey, false));
+            if (request.Alt) up.Add(new InputStroke(Keys.LMenu, false));
+            if (request.Ctrl) up.Add(new InputStroke(Keys.LControlKey, false));
+
+            try
+            {
+                if (!SendStrokes(down)) return;
+                int start = Environment.TickCount;
+                lock (_comboHoldGate)
+                {
+                    while (true)
+                    {
+                        // Another tap arrived (or is already queued): do not wait
+                        // out the rest of this hold, release and move on at once.
+                        if (_comboHoldSequence != sequence || _comboHoldQueue.Count > 0) break;
+                        int remaining = request.HoldMs - unchecked(Environment.TickCount - start);
+                        if (remaining <= 0) break;
+                        Monitor.Wait(_comboHoldGate, remaining);
+                    }
+                }
+            }
+            finally
+            {
+                // Release the main key before Win/modifiers. Always run this even if
+                // the press failed halfway, so a chord can never leak into the next one.
+                try { SendStrokes(up); } catch { }
+                try { Thread.Sleep(ComboHoldReleaseGapMs); } catch { }
+            }
+        }
+
         public static bool SendText(string text)
         {
             if (string.IsNullOrEmpty(text)) return true;

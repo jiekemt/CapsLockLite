@@ -184,9 +184,9 @@ namespace CapsLockLite
                 else if (_tapCombo.SelectedIndex == 3) _settings.TapAction = "none";
                 else _settings.TapAction = "caps";
                 SaveQuiet();
-                ShowStatus("短按 Caps Lock 的行为已更新", MInfoSeverity.Info);
+                ShowStatus("双击 Caps Lock 的行为已更新", MInfoSeverity.Info);
             };
-            y = AddRow(card, "短按 Caps Lock", "轻按且没有按组合键时执行的动作。切换输入法发送系统默认的 Win + Space。", _tapCombo, y);
+            y = AddRow(card, "双击 Caps Lock", "连续轻按两次 Caps Lock 时执行的动作；单次轻按不执行。切换输入法发送系统默认的 Win + Space。", _tapCombo, y);
 
             Panel numericHost = new Panel();
             numericHost.BackColor = Color.Transparent;
@@ -209,12 +209,12 @@ namespace CapsLockLite
                 Theme.S(92), Theme.S(6), Theme.S(44));
             numericHost.Controls.Add(unit);
 
-            y = AddRow(card, "长按判定", "按住超过该时长且未按其它键，不触发短按动作。", numericHost, y);
+            y = AddRow(card, "双击判定", "两次轻按 Caps Lock 的间隔不超过该时长时触发双击动作；超时只算单次。", numericHost, y);
 
             // Wheel sensitivity: how many units one wheel-shortcut action needs.
             // Windows counts a standard notch as 120; smaller values make a wheel that
             // sends finer steps fire once per physical notch.
-            // Same footprint as the long-press row above, so both numbers sit on the
+            // Same footprint as the double-tap row above, so both numbers sit on the
             // same right edge; a wider host would push its contents further left.
             Panel wheelHost = new Panel();
             wheelHost.BackColor = Color.Transparent;
@@ -737,7 +737,7 @@ namespace CapsLockLite
             y = Math.Max(logo.Bottom, version.Bottom) + Theme.S(12);
 
             Label intro = Theme.MakeBlock(
-                "把 Caps Lock 当作组合键前缀：短按切换大小写，按住构成组合键调用任意动作。"
+                "把 Caps Lock 当作组合键前缀：双击切换大小写，按住构成组合键调用任意动作。"
                 + "支持图形化交互；支持海量插件；支持自定义宏。",
                 Theme.Body, Theme.TextSecondary, pad, y, contentWidth);
             _cardAbout.Controls.Add(intro);

@@ -6,15 +6,15 @@
 [![License](https://img.shields.io/github/license/jiekemt/CapsLockLite)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-0078d4)](#)
 
-A lightweight Caps Lock enhancement tool for Windows, inspired by [Capslock+](https://capslox.com/capslock-plus/). Tap **Caps Lock** to toggle caps as usual; hold it and press other keys to move the cursor, select text, delete, copy and paste. Everything is configurable from a graphical UI.
+A lightweight Caps Lock enhancement tool for Windows, inspired by [Capslock+](https://capslox.com/capslock-plus/). Double-tap **Caps Lock** to toggle caps as usual; hold it and press other keys to move the cursor, select text, delete, copy and paste. Everything is configurable from a graphical UI.
 
-Version **1.27.2**. This is an independent implementation, **not an official Capslock+ release**. It does not include Qbar, WinBind or TabScript.
+Version **1.28.0**. This is an independent implementation, **not an official Capslock+ release**. It does not include Qbar, WinBind or TabScript.
 
 ![Shortcuts page](docs/images/shortcut-page.png)
 
 ## Features
 
-- **Caps Lock as a modifier prefix** — tap to toggle caps; combinations only fire while Caps Lock is held.
+- **Caps Lock as a modifier prefix** — double-tap to toggle caps; combinations only fire while Caps Lock is held.
 - **Hold-to-repeat** — each shortcut can fire once or repeat at 30 Hz. "Send keys" keeps a real key held down: keydown stays pressed, repeat keydowns are sent, and a single keyup is sent on release.
 - **Familiar default keys** — arrows, selection, deletion, line start/end, clipboard and calculator, based on the classic Capslock+ layout.
 - **Keyboard as UI** — the shortcuts page renders a full 104-key keyboard. Click a modifier to filter, click a key to filter the list, drag a key to move its bindings, double-click to edit.
@@ -30,7 +30,7 @@ Version **1.27.2**. This is an independent implementation, **not an official Cap
 
 ## Install
 
-1. Download `CapsLockLite-v1.27.2-win64.zip` from [Releases](https://github.com/jiekemt/CapsLockLite/releases/latest).
+1. Download `CapsLockLite-v1.28.0-win64.zip` from [Releases](https://github.com/jiekemt/CapsLockLite/releases/latest).
 2. Extract and run `CapsLockLite.exe`. It is a single portable executable; no installer is required.
 3. Verify the download against `CapsLockLite-SHA256.txt` in the package if you like.
 4. If the original Capslock+ is also running, quit it first so only one program captures Caps Lock.

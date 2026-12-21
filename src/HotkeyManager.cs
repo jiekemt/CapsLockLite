@@ -145,11 +145,16 @@ namespace CapsLockLite
         private bool _repeatPhysical;
         private const int RepeatDelayMs = 450;
         private const int RepeatIntervalMs = 33;
+        // Win+Space needs a visible hold so the Windows input switcher shows up
+        // as confirmation that the double-tap action fired.
+        private const int ImeSwitchHoldMs = 300;
         private AppSettings _settings;
         private IntPtr _owner;
         private bool _capsDown;
         private bool _capsChordUsed;
-        private DateTime _capsDownAt;
+        // The first clean Caps tap waits for a second tap within LongPressMs
+        // (now the double-tap window) before it performs TapAction.
+        private DateTime _lastCapsTapAt = DateTime.MinValue;
         private bool _running;
         private bool _pausedForDialog;
         private string _lastIssueReport = "";
@@ -677,6 +682,7 @@ namespace CapsLockLite
             SyntheticLedger.MouseClaimsActive = false;
             _capsDown = false;
             _capsChordUsed = false;
+            _lastCapsTapAt = DateTime.MinValue;
             _physicalModifiers.Clear();
             _physicalModifierMask = 0;
             _swallowedModifiers.Clear();
@@ -790,7 +796,6 @@ namespace CapsLockLite
                         ReleaseAllChords();
                         _capsDown = true;
                         _capsChordUsed = false;
-                        _capsDownAt = DateTime.UtcNow;
                         _heldBeforeCaps.Clear();
                         foreach (Keys held in _downKeys) _heldBeforeCaps.Add(held);
                         SuppressHeldModifiers();
@@ -801,7 +806,27 @@ namespace CapsLockLite
                 if (e.IsUp)
                 {
                     if (!_capsDown) return false;
-                    bool tap = !_capsChordUsed && (DateTime.UtcNow - _capsDownAt).TotalMilliseconds <= _settings.LongPressMs;
+                    bool doubleTap = false;
+                    if (!_capsChordUsed)
+                    {
+                        DateTime now = DateTime.UtcNow;
+                        if (_lastCapsTapAt != DateTime.MinValue
+                            && (now - _lastCapsTapAt).TotalMilliseconds <= _settings.LongPressMs)
+                        {
+                            doubleTap = true;
+                            _lastCapsTapAt = DateTime.MinValue;
+                        }
+                        else
+                        {
+                            _lastCapsTapAt = now;
+                        }
+                    }
+                    else
+                    {
+                        // A chord ended the gesture; it cannot be half of a
+                        // double tap with a later press.
+                        _lastCapsTapAt = DateTime.MinValue;
+                    }
                     ReleaseAllChords();
                     _capsDown = false;
                     // The mouse hook stays installed: it is not only for Caps triggers,
@@ -811,7 +836,7 @@ namespace CapsLockLite
                     // Anything we pressed during the chord (or re-pressed on the
                     // target's behalf) must not outlive it.
                     ModifierGuard.ReconcileDeferred("Caps 松开");
-                    if (tap) PerformTapAction();
+                    if (doubleTap) PerformTapAction();
                     return true;
                 }
             }
@@ -877,6 +902,10 @@ namespace CapsLockLite
                 ChordEntry entry = FindChord(key);
                 bool wasRepeating = !_repeatGlobal && _repeatKey == key;
                 _downKeys.Remove(key);
+                // A key that was already held before Caps was pressed belongs to
+                // the target for this press. Once it is lifted, a fresh press
+                // while Caps stays down must be treated as a Caps chord again.
+                _heldBeforeCaps.Remove(key);
                 if (entry != null)
                 {
                     _chordEntries.Remove(entry);
@@ -1190,9 +1219,11 @@ namespace CapsLockLite
             }
             if (tap == "ime")
             {
-                // Win + Space is the Windows "next input method" chord; sending it
-                // from here keeps the caps layer usable while switching languages.
-                InputPipeline.SendCombo(Keys.Space, false, false, false, true, 1);
+                // Win + Space is the Windows "next input method" chord; hold it
+                // briefly instead of sending an instantaneous tap, otherwise the
+                // Windows input switcher never appears. Release is scheduled off
+                // the hook thread, so the hook callback stays non-blocking.
+                InputPipeline.SendComboHold(Keys.Space, false, false, false, true, ImeSwitchHoldMs);
                 return;
             }
             InputPipeline.Tap(Keys.CapsLock);

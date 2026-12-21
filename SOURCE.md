@@ -1,6 +1,6 @@
 # CapsLock Lite 源码说明
 
-版本：1.27.2
+版本：1.28.0
 目标框架：.NET Framework 4.8  
 界面：Windows Forms（全部自绘控件）  
 构建方式：系统自带 `csc.exe`，不依赖 Visual Studio / NuGet
@@ -234,13 +234,13 @@ public string TriggerMode { get; set; } // "once" 或 "hold"
 
 ### 注入方式与驱动后端
 
-- 所有合成输入只走 `InputPipeline`（`SendStrokes` / `SendCombo` / `SendKeyState` / `Tap` / `SendText` / `MouseButton` / `MouseWheel`），不再直接调 `Native.SendInput`：`ActionExecutor` 的每个动作、`HotkeyManager` 的短按与修饰键回收都经过它。新增发键路径时必须走这里，否则驱动后端会漏掉那条路径。
+- 所有合成输入只走 `InputPipeline`（`SendStrokes` / `SendCombo` / `SendKeyState` / `Tap` / `SendText` / `MouseButton` / `MouseWheel`），不再直接调 `Native.SendInput`：`ActionExecutor` 的每个动作、`HotkeyManager` 的双击动作与修饰键回收都经过它。新增发键路径时必须走这里，否则驱动后端会漏掉那条路径。
 - `InputPipeline.Apply` 按 `AppSettings.InputBackend` 选后端：`system` 恒用 `SendInput`；`driver` 每次强制探测驱动，失败时明确报错；`auto` 只在探测成功时切驱动，失败视为正常情况。`MainForm.RestartEngine` 在 `_engine.Stop()` 之后才切换后端，保证旧后端按住的键由旧后端松开；`EnsureRuntime` 在启动前应用一次。
 - 驱动后端拒绝一次发送（键没有扫描码、驱动被卸载）时，`InputPipeline` 会先 `SyntheticLedger.Forget` 掉这批声明，再回退到 `SendInput` 重发，快捷键不会因为驱动掉线而丢失。
-- 驱动按**扫描码**发送，扩展键必须带 `E0`（`Native.IsExtendedKey`，与 SendInput 的 `KEYEVENTF_EXTENDEDKEY` 共用一张表）。漏掉 E0 的后果不是报错而是**静默变成别的键或消失**：`Win` 键漏了 E0 时 `Win + Space`（短按切换输入法）直接失效，这就是一次真实回归。新增「发送按键」可用键时务必确认它是否需要 E0；`Pause` 需要 `E1`，此模型表达不了，`ToKeyStroke` 直接返回 false 让管线回退到 SendInput。
+- 驱动按**扫描码**发送，扩展键必须带 `E0`（`Native.IsExtendedKey`，与 SendInput 的 `KEYEVENTF_EXTENDEDKEY` 共用一张表）。漏掉 E0 的后果不是报错而是**静默变成别的键或消失**：`Win` 键漏了 E0 时 `Win + Space`（双击切换输入法）直接失效，这就是一次真实回归。新增「发送按键」可用键时务必确认它是否需要 E0；`Pause` 需要 `E1`，此模型表达不了，`ToKeyStroke` 直接返回 false 让管线回退到 SendInput。
 - `InterceptionSink` 只做「发送」，不做拦截：捕获始终由 `WH_KEYBOARD_LL` / `WH_MOUSE_LL` 负责，Caps 层状态机完全不受注入方式影响。它按扫描码发送（`MapVirtualKey(vk, 0)` + 扩展键的 `E0` 位），没有 Unicode 通道，所以文本仍由 `SendInput` 打；`interception.dll` 缺失、位数不符或驱动未安装时探测失败，错误文字显示在状态栏。
 - **驱动安装/卸载内置在设置页，但安装文件不进发布包**（`DriverInstaller.cs` + 「设置 → 行为 → 注入驱动」）：按钮按 `DriverInstaller.GetState` 的状态切换文案——未安装显示「安装驱动…」，已安装显示「卸载驱动…」，两者共用 `RunInstaller(bool uninstall, Action<string> progress)`：从 `DriverInstaller.ReleaseUrl` 下载固定版本（`Interception.zip`），用 `ReleaseSha256` 常量校验整包哈希，不符就丢弃且绝不执行；解压后找到 `install-interception.exe`，以 `runas` 提权运行 `/install` 或 `/uninstall` 并等待退出（UAC 取消时报 1223），临时目录无论成败都会删除。`GetState` **先查 `driver\keyboard.sys` + `mouse.sys` 是否存在**：卸载后已加载的上下文要重启才消失，只按探测结果会把「已卸载」误报成「已加载可用」。卸载流程会先 `PauseEngine()`，成功后 `InterceptionSink.ResetProbe()` 丢掉缓存上下文、必要时把 `InputBackend` 切回 `BackendAuto` 并 `RestartEngine()`。升级上游时 URL 与哈希必须一起改，`PACKAGING.md` 的「第三方组件」一节说明了为什么安装文件、驱动 `.sys` 一律不随包。
-- **三个线程各管一段**（`DispatcherThread.cs`：STA + 自己的消息循环 + 锚点 `Control`）：①**钩子线程**装 `WH_KEYBOARD_LL`/`WH_MOUSE_LL`，只跑 Caps 层状态机（回调运行在安装它的线程上，系统要等它返回才放行事件；以前装在 UI 线程，UI 一忙注入就被压住——实测 UI 忙 50ms 时按键要 65–78ms 才到目标）；钩子回调不发送输入也不等待，需要发键的（修饰键回收）改由 `ModifierGuard.ReconcileDeferred` 投递到线程池补抬，短按及滚轮等触发通过 `ActionTriggered` 交给 `ActionExecutor.Enqueue` 投递到输入线程；②**输入线程**（`CapsLockLite.Input`）跑 `ActionExecutor` 与 `MacroRunner`，串行注入、等送达、驱动步骤节奏，按住类事件经 `ActionExecutor.Post` 进入；③**UI 线程**只做展示，坐标抓取、状态栏与宏状态经 `HotkeyManager.UiPost` / `UiHost` 派回主窗。新增回调或动作时先问一句：它必须在哪条线程上跑？
+- **三个线程各管一段**（`DispatcherThread.cs`：STA + 自己的消息循环 + 锚点 `Control`）：①**钩子线程**装 `WH_KEYBOARD_LL`/`WH_MOUSE_LL`，只跑 Caps 层状态机（回调运行在安装它的线程上，系统要等它返回才放行事件；以前装在 UI 线程，UI 一忙注入就被压住——实测 UI 忙 50ms 时按键要 65–78ms 才到目标）；钩子回调不发送输入也不等待，需要发键的（修饰键回收）改由 `ModifierGuard.ReconcileDeferred` 投递到线程池补抬，双击动作及滚轮等触发通过 `ActionTriggered` 交给 `ActionExecutor.Enqueue` 投递到输入线程；②**输入线程**（`CapsLockLite.Input`）跑 `ActionExecutor` 与 `MacroRunner`，串行注入、等送达、驱动步骤节奏，按住类事件经 `ActionExecutor.Post` 进入；③**UI 线程**只做展示，坐标抓取、状态栏与宏状态经 `HotkeyManager.UiPost` / `UiHost` 派回主窗。新增回调或动作时先问一句：它必须在哪条线程上跑？
 
 - **桌面注入只剩一条线程干活，鼠标动作靠“等送达 + 下一拍”拆成两半**：驱动把键盘与鼠标写到两条独立的设备栈，跨设备顺序本来没有保证；另外本程序的低级键盘钩子若被 UI 线程的忙阻塞，也会把注入的键盘笔画压住（早期钩子装在 UI 线程时实测：UI 线程空闲时键盘 3.3 ms、鼠标 2.8 ms；UI 线程忙 50 ms 时键盘 65–78 ms、鼠标仍 1–3 ms）。现在捕获与注入已分属钩子线程和输入线程，下面这些约束仍然是输入线程内的规矩：
 - 因此**不要**把动作交给第二个线程执行（试过：修饰键顺序对了，但步骤之间互相超车，宏还会在自己的最后一次点击落地前就宣布结束、并先把光标还原）。现在的规矩是：

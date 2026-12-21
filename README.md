@@ -7,15 +7,15 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-0078d4)](#)
 [![.NET Framework](https://img.shields.io/badge/.NET%20Framework-4.8-512bd4)](#从源码构建)
 
-一个受 [Capslock+](https://capslox.com/capslock-plus/) 启发的 Windows 简化版工具：短按 **Caps Lock** 仍然切换大小写，按住它再按其他键则可以移动光标、选择文字、删除、复制粘贴，并且提供图形化界面来重新录制快捷键、修改动作和新增组合键。
+一个受 [Capslock+](https://capslox.com/capslock-plus/) 启发的 Windows 简化版工具：连续轻按两次 **Caps Lock** 仍然切换大小写，按住它再按其他键则可以移动光标、选择文字、删除、复制粘贴，并且提供图形化界面来重新录制快捷键、修改动作和新增组合键。
 
-当前版本 **1.27.2**。本程序是独立实现，**不是 Capslock+ 的官方版本**，也没有包含 Qbar、WinBind、TabScript 等高级功能。
+当前版本 **1.28.0**。本程序是独立实现，**不是 Capslock+ 的官方版本**，也没有包含 Qbar、WinBind、TabScript 等高级功能。
 
 ![CapsLock Lite 快捷键页](docs/images/shortcut-page.png)
 
 ## 特点
 
-- **Caps Lock 作为组合键前缀**：短按切换大小写，长按不操作。
+- **Caps Lock 作为组合键前缀**：连续轻按两次切换大小写，单次轻按不操作。
 - **按住连发**：在映射设置里可选“按下单发”或“按住连发”；连发为每秒 30 发，方向、选择、删除和“发送按键”等动作支持连发。“发送按键”的连发是真实键盘式长按：按下即保持 keydown，之后每 33ms 再发一次 keydown，松开才发唯一一次 keyup；其他动作是重复执行。
 - **保留 Capslock+ 的基础键位**：方向、选择、删除、行首行尾、复制粘贴、系统计算器等。
 - **图形化设置界面**：新增、编辑、删除、启用/停用、搜索、恢复默认；列表的「类型」列区分原生动作、插件动作和宏动作。
@@ -33,12 +33,12 @@
 
 ## 快速开始
 
-从 [Releases](https://github.com/jiekemt/CapsLockLite/releases/latest) 下载 `CapsLockLite-v1.27.2-win64.zip`，解压后运行 `CapsLockLite.exe`（单文件，无需安装）。下载后可对照包内的 `CapsLockLite-SHA256.txt` 校验文件。
+从 [Releases](https://github.com/jiekemt/CapsLockLite/releases/latest) 下载 `CapsLockLite-v1.28.0-win64.zip`，解压后运行 `CapsLockLite.exe`（单文件，无需安装）。下载后可对照包内的 `CapsLockLite-SHA256.txt` 校验文件。
 
 1. 运行 `CapsLockLite.exe`。
 2. 如果同时安装了原版 Capslock+，请先退出原版，避免两个程序同时拦截 Caps Lock。
 3. 在任意文本框里按住 `Caps Lock`，再按 `E / D / S / F` 试试移动光标。
-4. 短按 `Caps Lock` 切换大小写；按住超过 350 毫秒且没有按其他键，则不会触发短按动作。
+4. 连续轻按两次 `Caps Lock` 切换大小写；两次轻按的间隔超过 350 毫秒则只算单次，不会触发双击动作。
 5. 右键系统托盘图标可以暂停、重新加载或退出。
 
 > Windows 10/11 通常已经自带 .NET Framework 4.8，无需额外安装运行库。
@@ -77,7 +77,7 @@
 设置页用分段控件分为「外观 / 行为 / 启动与数据」，每段一屏可见，不需要滚动。
 
 - **外观**：深色模式；强调色跟随 Windows 系统设置。
-- **行为**：短按 Caps Lock 的动作（切换大小写 / 发送 Esc / 切换输入法（Win + Space）/ 不操作）、长按判定时间 50–2000 毫秒、注入方式（系统注入 / 可选驱动注入，见下文）。
+- **行为**：双击 Caps Lock 的动作（切换大小写 / 发送 Esc / 切换输入法（Win + Space）/ 不操作）、双击判定时间 50–2000 毫秒、注入方式（系统注入 / 可选驱动注入，见下文）。
 - **启动与数据**：开机自启动、启动时最小化、记录宏运行日志（默认关闭）、配置文件路径，以及配置文件 / 导出 / 导入 / 复制路径。
 
 ### 宏动作
@@ -325,7 +325,7 @@
 
 “配置文件…”使用内置的文件浏览器，不依赖 `explorer.exe`，可以直接查看/编辑 `settings.json`、查看日志或复制路径。
 
-- `settings.json` 保存所有快捷键、短按行为、启动选项。
+- `settings.json` 保存所有快捷键、双击行为、启动选项。
 - 设置页支持导出/导入 JSON。导入会先显示“外部程序/网址动作、插件动作”的数量，并要求确认；导入后快捷键保持暂停、开机启动关闭、插件保持禁用，需要手动检查后再启用。
 - 开机启动优先写入 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`，只影响当前用户；失败时回退到启动文件夹。
 - 日志位于同目录的 `error.log`。
