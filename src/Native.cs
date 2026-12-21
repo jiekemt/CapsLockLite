@@ -448,6 +448,8 @@ namespace CapsLockLite
                 case Keys.SelectMedia:
                 case Keys.LaunchApplication1:
                 case Keys.LaunchApplication2:
+                // Numpad Enter is VK_RETURN with the E0 prefix.
+                case Keys.LineFeed:
                     return true;
             }
             return false;
@@ -468,7 +470,10 @@ namespace CapsLockLite
 
         private static INPUT KeyInput(Keys key, bool up)
         {
-            ushort vk = (ushort)(key & Keys.KeyCode);
+            Keys baseKey = key & Keys.KeyCode;
+            // LineFeed is only the app-level marker for numpad Enter; Windows
+            // still expects VK_RETURN plus the extended flag for the key itself.
+            ushort vk = baseKey == Keys.LineFeed ? (ushort)0x0D : (ushort)baseKey;
             ushort scan = (ushort)MapVirtualKey(vk, 0);
             uint flags = up ? KEYEVENTF_KEYUP : 0;
             if (IsExtendedKey(key)) flags |= KEYEVENTF_EXTENDEDKEY;

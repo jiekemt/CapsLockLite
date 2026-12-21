@@ -9,6 +9,7 @@ namespace CapsLockLite
     internal enum MotionEase
     {
         Standard,
+        Soft,
         Decelerate,
         Accelerate,
         Linear
@@ -20,6 +21,8 @@ namespace CapsLockLite
         internal float From;
         internal float To;
         internal int DurationMs;
+        internal int FrameCount;
+        internal int FrameIndex;
         internal long Started;
         internal MotionEase Ease;
         internal Action<float> Apply;
@@ -104,6 +107,40 @@ namespace CapsLockLite
             return handle;
         }
 
+        /// <summary>
+        /// Frame-stepped transition: emits exactly <paramref name="frames"/> eased
+        /// updates (one per timer tick), regardless of how long a paint takes.
+        /// The final update carries the exact target value.
+        /// </summary>
+        public static MotionHandle AnimateFrames(float from, float to, int frames, MotionEase ease,
+            Action<float> apply, Action complete)
+        {
+            MotionHandle handle = new MotionHandle();
+            handle.From = from;
+            handle.To = to;
+            handle.DurationMs = frames * TickMs;
+            handle.FrameCount = Math.Max(1, frames);
+            handle.Ease = ease;
+            handle.Apply = apply;
+            handle.Complete = complete;
+            handle.Started = Stopwatch.GetTimestamp();
+
+            if (Math.Abs(to - from) < 0.0001f || !AnimationsEnabled)
+            {
+                handle.Cancelled = true;
+                SafeInvoke(apply, to);
+                SafeComplete(complete);
+                return handle;
+            }
+
+            lock (Sync)
+            {
+                Active.Add(handle);
+                EnsureTimer();
+            }
+            return handle;
+        }
+
         internal static void Remove(MotionHandle handle)
         {
             lock (Sync) { Active.Remove(handle); }
@@ -148,7 +185,16 @@ namespace CapsLockLite
             {
                 MotionHandle h = list[i];
                 if (h.Cancelled) continue;
-                float linear = (float)((now - h.Started) / frequency * 1000.0 / h.DurationMs);
+                float linear;
+                if (h.FrameCount > 0)
+                {
+                    h.FrameIndex++;
+                    linear = (float)h.FrameIndex / h.FrameCount;
+                }
+                else
+                {
+                    linear = (float)((now - h.Started) / frequency * 1000.0 / h.DurationMs);
+                }
                 if (linear >= 1f)
                 {
                     lock (Sync) { Active.Remove(h); }
@@ -187,6 +233,9 @@ namespace CapsLockLite
             if (t <= 0f) return 0f;
             if (t >= 1f) return 1f;
             if (ease == MotionEase.Linear) return t;
+            // Gentle sine in/out: softer at both ends than Standard, so discrete
+            // frame animations no longer lurch through the middle.
+            if (ease == MotionEase.Soft) return 0.5f - 0.5f * (float)Math.Cos(Math.PI * t);
             if (ease == MotionEase.Decelerate) return Bezier(t, 0f, 0f, 0f, 1f);
             if (ease == MotionEase.Accelerate) return Bezier(t, 1f, 0f, 1f, 0f);
             return Bezier(t, StandardX1, StandardY1, StandardX2, StandardY2);

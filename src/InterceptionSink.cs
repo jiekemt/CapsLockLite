@@ -189,7 +189,10 @@ namespace CapsLockLite
             // carries E0, and its scan code (0x45) would arrive as NumLock. Refusing
             // it makes the pipeline fall back to SendInput, which sends it properly.
             if (baseKey == Keys.Pause) return false;
-            uint scan = Native.MapVirtualKey((uint)baseKey, 0);
+            // Numpad Enter shares VK_RETURN; the E0 prefix below is what makes
+            // the driver deliver it as the numpad key instead of the main Enter.
+            uint vk = baseKey == Keys.LineFeed ? 0x0Du : (uint)baseKey;
+            uint scan = Native.MapVirtualKey(vk, 0);
             if (scan == 0) return false;
             code = (ushort)scan;
             if (Native.IsExtendedKey(baseKey)) state |= KeyStateE0;

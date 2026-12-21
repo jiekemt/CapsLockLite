@@ -1004,6 +1004,23 @@ namespace CapsLockLite
             CaptureKey(e.KeyCode & Keys.KeyCode);
         }
 
+        /// <summary>
+        /// The message parameters still carry the E0 bit that WinForms drops
+        /// from KeyEventArgs: without it the numpad Enter would be recorded as
+        /// the main Enter.
+        /// </summary>
+        protected override bool ProcessKeyMessage(ref Message m)
+        {
+            const int WM_KEYDOWN = 0x0100;
+            if (m.Msg == WM_KEYDOWN && (int)m.WParam == 0x0D
+                && (m.LParam.ToInt64() & (1L << 24)) != 0)
+            {
+                CaptureKey(Keys.LineFeed);
+                return true;
+            }
+            return base.ProcessKeyMessage(ref m);
+        }
+
         protected override void OnKeyUp(KeyEventArgs e)
         {
             if (e.KeyCode == Keys.CapsLock)

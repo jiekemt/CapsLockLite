@@ -317,7 +317,7 @@ namespace CapsLockLite
                 && settings.InputBackend != InputPipeline.BackendSystem
                 && settings.InputBackend != InputPipeline.BackendDriver)
                 settings.InputBackend = InputPipeline.BackendAuto;
-            if (settings.LongPressMs < 150) settings.LongPressMs = 150;
+            if (settings.LongPressMs < 50) settings.LongPressMs = 50;
             if (settings.LongPressMs > 2000) settings.LongPressMs = 2000;
             if (settings.WheelStep < 40) settings.WheelStep = 40;
             if (settings.WheelStep > 1200) settings.WheelStep = 1200;
@@ -394,7 +394,7 @@ namespace CapsLockLite
                     if (!ActionCatalog.IsRepeatable(m.Action) || MouseKeys.IsWheel((Keys)m.Key))
                         m.TriggerMode = "once";
                     else if (m.TriggerMode != "hold" && m.TriggerMode != "once")
-                        m.TriggerMode = "hold";
+                        m.TriggerMode = ActionCatalog.IsMacroActionId(m.Action) ? "once" : "hold";
                 }
                 m.Note = m.Note == null ? "" : m.Note.Trim();
                 if (m.Note.Length > 40) m.Note = m.Note.Substring(0, 40);
@@ -521,6 +521,8 @@ namespace CapsLockLite
                     if (step.DelayMs > 60000) step.DelayMs = 60000;
                     if (step.Count < 1) step.Count = 1;
                     if (step.Count > 999) step.Count = 999;
+                    if (step.HoldMs < -1) step.HoldMs = -1;
+                    if (step.HoldMs > 60000) step.HoldMs = 60000;
                     steps.Add(step);
                 }
                 macro.Steps = steps;

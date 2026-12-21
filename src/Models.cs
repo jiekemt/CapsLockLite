@@ -109,6 +109,18 @@ namespace CapsLockLite
         /// <summary>Times to run this step before the next one (1..999).</summary>
         public int Count { get; set; }
 
+        /// <summary>
+        /// How long the action stays pressed, in milliseconds. -1 means the
+        /// action's own default (10 ms for mouse clicks, 0 ms for keyboard keys).
+        /// </summary>
+        public int HoldMs { get; set; }
+
+        /// <summary>
+        /// For 发送按键: whether the main key is sent. When false the combo only
+        /// carries modifiers (the parameter is e.g. "Ctrl + Alt").
+        /// </summary>
+        public bool MainKeyEnabled { get; set; }
+
         public MacroStep()
         {
             Action = ActionCatalog.None;
@@ -116,6 +128,8 @@ namespace CapsLockLite
             Note = "";
             DelayMs = 50;
             Count = 1;
+            HoldMs = -1;
+            MainKeyEnabled = true;
         }
 
         [ScriptIgnore]
@@ -132,6 +146,8 @@ namespace CapsLockLite
             step.Note = Note;
             step.DelayMs = DelayMs;
             step.Count = Count;
+            step.HoldMs = HoldMs;
+            step.MainKeyEnabled = MainKeyEnabled;
             return step;
         }
     }

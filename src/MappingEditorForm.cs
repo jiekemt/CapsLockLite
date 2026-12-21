@@ -87,7 +87,8 @@ namespace CapsLockLite
             _def = ActionCatalog.Get(_mapping.Action);
             _actionSlot.DisplayText = _def.Category + " · " + _def.Name;
             bool hold = _mapping.TriggerMode == "hold" ||
-                (string.IsNullOrEmpty(_mapping.TriggerMode) && _def.Repeatable);
+                (string.IsNullOrEmpty(_mapping.TriggerMode) && _def.Repeatable
+                    && !ActionCatalog.IsMacroActionId(_def.Id));
             _mode.SelectedIndex = hold ? 1 : 0;
             UpdateModeState();
 
@@ -335,6 +336,13 @@ namespace CapsLockLite
                 ActionDef previous = _def;
                 string previousParam = ReadParam();
                 _def = picker.SelectedAction;
+                if ((previous == null || previous.Id != _def.Id)
+                    && ActionCatalog.IsMacroActionId(_def.Id))
+                {
+                    // A macro's repeat mode is opt-in: choosing a macro action
+                    // starts on 按下单发 even when the previous action was held.
+                    _mode.SelectedIndex = 0;
+                }
                 _actionSlot.DisplayText = _def.Category + " · " + _def.Name;
                 _actionSlot.Invalidate();
                 string value = previous != null && previous.Id == _def.Id

@@ -150,7 +150,7 @@ namespace CapsLockLite
         public static ActionDef ForMacro(string fullId, string name, int stepCount)
         {
             ActionDef def = new ActionDef(fullId, "宏动作", name,
-                "宏动作：" + Math.Max(0, stepCount) + " 个动作。", ActionParamKind.None, "", false);
+                "宏动作：" + Math.Max(0, stepCount) + " 个动作。", ActionParamKind.None, "", true);
             def.IsMacro = true;
             return def;
         }
@@ -422,7 +422,7 @@ namespace CapsLockLite
         {
             ActionDef def = Get(id);
             if (def.Id == None) return "不执行任何操作";
-            if (def.Missing) return def.IsMacro ? "宏动作不存在" : "插件动作未加载：" + Shorten(id, 40);
+            if (def.Missing) return def.IsMacro ? "宏动作不存在" : "插件动作未加载：" + Shorten(id, 80);
             int count = ParseCount(param, 1);
             string name = def.Name;
             switch (def.ParamKind)
@@ -431,16 +431,16 @@ namespace CapsLockLite
                     if (count > 1) return name + " ×" + count;
                     return name;
                 case ActionParamKind.Path:
-                    if (!string.IsNullOrEmpty(param)) return name + "：" + Shorten(param, 28);
+                    if (!string.IsNullOrEmpty(param)) return name + "：" + Shorten(param, 56);
                     return name;
                 case ActionParamKind.Folder:
-                    if (!string.IsNullOrEmpty(param)) return name + "：" + Shorten(param, 28);
+                    if (!string.IsNullOrEmpty(param)) return name + "：" + Shorten(param, 56);
                     return name;
                 case ActionParamKind.Url:
-                    if (!string.IsNullOrEmpty(param)) return name + "：" + Shorten(param, 34);
+                    if (!string.IsNullOrEmpty(param)) return name + "：" + Shorten(param, 68);
                     return name;
                 case ActionParamKind.Text:
-                    if (!string.IsNullOrEmpty(param)) return name + "：" + Shorten(param.Replace("\r", " ").Replace("\n", " "), 24);
+                    if (!string.IsNullOrEmpty(param)) return name + "：" + Shorten(param.Replace("\r", " ").Replace("\n", " "), 48);
                     return name;
                 case ActionParamKind.KeyCombo:
                     if (string.IsNullOrEmpty(param)) return name;
@@ -458,7 +458,7 @@ namespace CapsLockLite
                     return name + "：(" + target.X + ", " + target.Y + ")";
                 case ActionParamKind.Select:
                     if (string.IsNullOrEmpty(param)) return name;
-                    return name + "：" + Shorten(def.ChoiceLabelOf(param), 20);
+                    return name + "：" + Shorten(def.ChoiceLabelOf(param), 40);
             }
             return name;
         }

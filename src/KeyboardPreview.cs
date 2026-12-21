@@ -89,20 +89,20 @@ namespace CapsLockLite
                 Keys.Oemtilde, Keys.D1, Keys.D2, Keys.D3, Keys.D4, Keys.D5, Keys.D6,
                 Keys.D7, Keys.D8, Keys.D9, Keys.D0, Keys.OemMinus, Keys.Oemplus
             };
-            // The shift symbol sits to the left of the digit, separated by a space:
-            // one label string, so the normal centred label pass places the pair.
+            // The normal key sits to the left of the shift symbol, separated by a
+            // space: one label string, so the label pass places the pair.
             string[] digitLabels =
             {
-                "~ `", "! 1", "@ 2", "# 3", "$ 4", "% 5", "^ 6",
-                "& 7", "* 8", "( 9", ") 0", "_ -", "+ ="
+                "` ~", "1 !", "2 @", "3 #", "4 $", "5 %", "6 ^",
+                "7 &", "8 *", "9 (", "0 )", "- _", "= +"
             };
             for (int i = 0; i < digits.Length; i++)
                 keys.Add(new KeyCap(digits[i], digitLabels[i], i, 1f, 1f));
             keys.Add(new KeyCap(Keys.Back, "Backspace", 13f, 1f, 2f));
             keys.Add(new KeyCap(Keys.Insert, "Ins", 15.25f, 1f, 1f));
             keys.Add(new KeyCap(Keys.Home, "Home", 16.25f, 1f, 1f));
-            keys.Add(new KeyCap(Keys.PageUp, "Page Up", 17.25f, 1f, 1f));
-            keys.Add(new KeyCap(Keys.NumLock, "Num Lock", 18.5f, 1f, 1f));
+            keys.Add(new KeyCap(Keys.PageUp, "PgUp", 17.25f, 1f, 1f));
+            keys.Add(new KeyCap(Keys.NumLock, "Num", 18.5f, 1f, 1f));
             keys.Add(new KeyCap(Keys.Divide, "/", 19.5f, 1f, 1f));
             keys.Add(new KeyCap(Keys.Multiply, "*", 20.5f, 1f, 1f));
             keys.Add(new KeyCap(Keys.Subtract, "-", 21.5f, 1f, 1f));
@@ -114,17 +114,17 @@ namespace CapsLockLite
                 Keys.Q, Keys.W, Keys.E, Keys.R, Keys.T, Keys.Y, Keys.U, Keys.I, Keys.O, Keys.P,
                 Keys.OemOpenBrackets, Keys.OemCloseBrackets
             };
-            string[] topLabels = { "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "[", "]" };
+            string[] topLabels = { "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "[ {", "] }" };
             for (int i = 0; i < topRow.Length; i++)
                 keys.Add(new KeyCap(topRow[i], topLabels[i], 1.5f + i, 2f, 1f));
 
-            KeyCap backslash = new KeyCap(Keys.OemPipe, "\\", 13.5f, 2f, 1.5f);
+            KeyCap backslash = new KeyCap(Keys.OemPipe, "\\ |", 13.5f, 2f, 1.5f);
             // ISO keyboards report the same physical key as OemBackslash; accept both.
             backslash.AliasCode = Keys.OemBackslash;
             keys.Add(backslash);
             keys.Add(new KeyCap(Keys.Delete, "Del", 15.25f, 2f, 1f));
             keys.Add(new KeyCap(Keys.End, "End", 16.25f, 2f, 1f));
-            keys.Add(new KeyCap(Keys.PageDown, "Page Down", 17.25f, 2f, 1f));
+            keys.Add(new KeyCap(Keys.PageDown, "PgDn", 17.25f, 2f, 1f));
             keys.Add(new KeyCap(Keys.NumPad7, "7", 18.5f, 2f, 1f));
             keys.Add(new KeyCap(Keys.NumPad8, "8", 19.5f, 2f, 1f));
             keys.Add(new KeyCap(Keys.NumPad9, "9", 20.5f, 2f, 1f));
@@ -140,7 +140,7 @@ namespace CapsLockLite
                 Keys.A, Keys.S, Keys.D, Keys.F, Keys.G, Keys.H, Keys.J, Keys.K, Keys.L,
                 Keys.OemSemicolon, Keys.OemQuotes
             };
-            string[] homeLabels = { "A", "S", "D", "F", "G", "H", "J", "K", "L", ";", "'" };
+            string[] homeLabels = { "A", "S", "D", "F", "G", "H", "J", "K", "L", "; :", "' \"" };
             for (int i = 0; i < homeRow.Length; i++)
                 keys.Add(new KeyCap(homeRow[i], homeLabels[i], 1.75f + i, 3f, 1f));
 
@@ -159,7 +159,7 @@ namespace CapsLockLite
                 Keys.Z, Keys.X, Keys.C, Keys.V, Keys.B, Keys.N, Keys.M,
                 Keys.Oemcomma, Keys.OemPeriod, Keys.OemQuestion
             };
-            string[] bottomLabels = { "Z", "X", "C", "V", "B", "N", "M", ",", ".", "/" };
+            string[] bottomLabels = { "Z", "X", "C", "V", "B", "N", "M", ", <", ". >", "/ ?" };
             for (int i = 0; i < bottomRow.Length; i++)
                 keys.Add(new KeyCap(bottomRow[i], bottomLabels[i], 2.25f + i, 4f, 1f));
 
@@ -171,7 +171,10 @@ namespace CapsLockLite
             keys.Add(new KeyCap(Keys.NumPad1, "1", 18.5f, 4f, 1f));
             keys.Add(new KeyCap(Keys.NumPad2, "2", 19.5f, 4f, 1f));
             keys.Add(new KeyCap(Keys.NumPad3, "3", 20.5f, 4f, 1f));
-            keys.Add(new KeyCap(Keys.Return, "Enter", 21.5f, 4f, 1f, 2f));
+            // The numpad Enter is a different physical key: the hook reports the
+            // main Enter as Return (VK 0x0D, no E0 prefix) and the numpad one as
+            // LineFeed (VK 0x0D with E0), so they must not share one cap code.
+            keys.Add(new KeyCap(Keys.LineFeed, "Enter", 21.5f, 4f, 1f, 2f));
 
             // ---- row 5: bottom row -----------------------------------------
             KeyCap leftCtrl = new KeyCap(Keys.LControlKey, "Ctrl", 0f, 5f, 1.25f);
@@ -273,6 +276,24 @@ namespace CapsLockLite
         public string Second;
     }
 
+    /// <summary>The label fonts shared by one style of key legend.</summary>
+    internal sealed class KeyLabelFontSet : IDisposable
+    {
+        public Font Label;
+        public Font Small;
+        public Font Tiny;
+
+        public void Dispose()
+        {
+            if (Label != null) Label.Dispose();
+            if (Small != null) Small.Dispose();
+            if (Tiny != null) Tiny.Dispose();
+            Label = null;
+            Small = null;
+            Tiny = null;
+        }
+    }
+
     /// <summary>
     /// Key labels are drawn in the largest size that actually fits the cap. Sizes
     /// are in pixels and derived from the key size, because layout units are
@@ -285,6 +306,9 @@ namespace CapsLockLite
         public const float LabelRatio = 0.36f;
         public const float SmallRatio = 0.30f;
         public const float TinyRatio = 0.24f;
+        // A single glyph on a 1u cap gets this much more than the shared
+        // multi-character size, so letters do not look lost in a large cap.
+        public const float SingleCharScale = 1.18f;
 
         public static Font CreatePixelFont(float pixels)
         {
@@ -299,13 +323,69 @@ namespace CapsLockLite
             tiny = CreatePixelFont(unit * TinyRatio);
         }
 
+        /// <summary>
+        /// Shared legend size for multi-character labels: the largest size at
+        /// which every key label fits its own cap. Wide and 1u caps then use the
+        /// same face instead of wide keys looking heavier.
+        /// </summary>
+        public static KeyLabelFontSet CreateSet(float unit, IList<KeyCap> caps)
+        {
+            float gap = Math.Max(1f, unit * 0.03f);
+            float em = unit * LabelRatio;
+            float minEm = Math.Max(5f, unit * 0.18f);
+            while (true)
+            {
+                bool fits = true;
+                using (Font candidate = CreatePixelFont(em))
+                {
+                    for (int i = 0; i < caps.Count; i++)
+                    {
+                        KeyCap cap = caps[i];
+                        if (string.IsNullOrEmpty(cap.Label)) continue;
+                        int width = (int)(cap.Width * unit - gap * 2f) + 2;
+                        if (Theme.Measure(cap.Label, candidate).Width <= width) continue;
+                        fits = false;
+                        break;
+                    }
+                }
+                if (fits || em <= minEm) break;
+                em = Math.Max(minEm, em - 0.25f);
+            }
+            KeyLabelFontSet set = new KeyLabelFontSet();
+            set.Label = CreatePixelFont(em);
+            set.Small = CreatePixelFont(em * SmallRatio / LabelRatio);
+            set.Tiny = CreatePixelFont(em * TinyRatio / LabelRatio);
+            return set;
+        }
+
+        public static bool IsSingleChar(string label)
+        {
+            return !string.IsNullOrEmpty(label) && label.Length == 1;
+        }
+
+        /// <summary>
+        /// Single-character legends (letters, digits, punctuation and arrows)
+        /// use a slightly larger face than multi-character legends, capped at
+        /// the full label size so it still tracks the window scale.
+        /// </summary>
+        public static KeyLabelFontSet CreateSingleSet(float unit, KeyLabelFontSet sharedSet)
+        {
+            float em = Math.Min(unit * LabelRatio, sharedSet.Label.Size * SingleCharScale);
+            KeyLabelFontSet set = new KeyLabelFontSet();
+            set.Label = CreatePixelFont(em);
+            set.Small = CreatePixelFont(em * SmallRatio / LabelRatio);
+            set.Tiny = CreatePixelFont(em * TinyRatio / LabelRatio);
+            return set;
+        }
+
         public static KeyLabelPlan Plan(KeyCap cap, int width, float faceHeight,
             Font label, Font small, Font tiny)
         {
             KeyLabelPlan plan = new KeyLabelPlan();
             plan.First = cap.Label;
 
-            if (Theme.Measure(cap.Label, label).Width <= width)
+            float fullWidth = Theme.Measure(cap.Label, label).Width;
+            if (fullWidth <= width)
             {
                 plan.Kind = KeyLabelKind.Full;
                 plan.FirstFont = label;
@@ -355,6 +435,12 @@ namespace CapsLockLite
         public string[] RowText;
         public Font[] RowFont;
         public int[] RowHeight;
+        /// <summary>Top of the label rows, relative to the key face.</summary>
+        public int LabelTop;
+        /// <summary>Height reserved below the label rows for an action line.</summary>
+        public int ActionSlot;
+        /// <summary>Top of the action line, relative to the key face.</summary>
+        public int ActionTop;
 
         public bool HasAction
         {
@@ -433,80 +519,43 @@ namespace CapsLockLite
             KeyActionLayout layout = new KeyActionLayout();
             KeyLabelPlan plan = KeyLabel.Plan(cap, width, faceHeight, label, small, tiny);
 
-            string[] allText;
-            Font[] allFont;
+            string[] rowText;
+            Font[] rowFont;
             if (string.IsNullOrEmpty(cap.Label))
             {
                 // Space and other blank caps carry no label row at all.
-                allText = new string[0];
-                allFont = new Font[0];
+                rowText = new string[0];
+                rowFont = new Font[0];
             }
             else if (plan.Kind == KeyLabelKind.TwoLines)
             {
-                allText = new string[] { plan.First, plan.Second };
-                allFont = new Font[] { plan.FirstFont, plan.SecondFont };
-            }
-            else if (plan.Kind == KeyLabelKind.TwoLines)
-            {
-                allText = new string[] { plan.First, plan.Second };
-                allFont = new Font[] { plan.FirstFont, plan.SecondFont };
+                rowText = new string[] { plan.First, plan.Second };
+                rowFont = new Font[] { plan.FirstFont, plan.SecondFont };
             }
             else
             {
-                allText = new string[] { plan.First };
-                allFont = new Font[] { plan.FirstFont };
+                rowText = new string[] { plan.First };
+                rowFont = new Font[] { plan.FirstFont };
             }
 
-            if (string.IsNullOrEmpty(action) || actionFonts == null || actionFonts.Length == 0)
-                return layout;
-            if (faceHeight < MinLine + 2f) return layout;
-
+            int height = Math.Max(1, (int)faceHeight);
             float padY = Math.Max(1.5f, faceHeight * 0.05f);
             int available = (int)Math.Floor(faceHeight - padY * 2f);
-            int textWidth = TextWidth(width);
+            if (available < MinLine) available = Math.Max(1, height - 2);
             float maxEm = unit * (string.IsNullOrEmpty(cap.Label) ? EmptyLabelRatio : LabelRatio);
 
-            // The label keeps all of its rows; only when they leave no room for the
-            // action name does the fallback below shrink a split label.
-            int rowCount = allText.Length;
-            int labelHeight = 0;
-            for (int i = 0; i < rowCount; i++)
-                labelHeight += LineHeight(allFont[i]);
-            // No extra gap: the line boxes already carry leading, and on a 1u
-            // cap one spare pixel decides whether the name can be shown.
-            int budget = available - labelHeight;
+            // Reserve the action strip whether or not a shortcut sits on the cap
+            // right now. The label then never moves when an action appears or is
+            // moved away, and the lower part of the face is always its own row.
+            int labelHeight = RowsHeight(rowFont);
+            int slot = SlotHeight(actionFonts, actionLines, maxEm, available - labelHeight);
 
-            Font font;
-            string fitted;
-            int lineHeight;
-            if (budget >= MinLine
-                && Fit(actionFonts, actionLines, maxEm, textWidth, budget, action,
-                    out font, out fitted, out lineHeight))
-            {
-                layout.RowText = new string[rowCount];
-                layout.RowFont = new Font[rowCount];
-                layout.RowHeight = new int[rowCount];
-                for (int i = 0; i < rowCount; i++)
-                {
-                    Font rowFont = allFont[i];
-                    // Rows are drawn in a rectangle of the same width the label
-                    // plan measured, so the label may keep its 1 px spill.
-                    string rowText = Ellipsize(allText[i], rowFont, width);
-                    layout.RowText[i] = rowText ?? allText[i];
-                    layout.RowFont[i] = rowFont;
-                    layout.RowHeight[i] = LineHeight(rowFont);
-                }
-                layout.ActionText = fitted;
-                layout.ActionFont = font;
-                layout.ActionHeight = lineHeight;
-                return layout;
-            }
-
-            // "Page Up" is split over two rows on a 1u cap, which leaves no height
-            // for the action. Use a slightly smaller label face instead: first try
-            // the whole name on one row, then keep the split but shrink it. The
-            // action name is what this page exists to show.
-            if (plan.Kind == KeyLabelKind.TwoLines && !string.IsNullOrEmpty(cap.Label))
+            // A split label that leaves no room for even the smallest action name
+            // is changed to a smaller single-line or split label now, not only
+            // when an action happens to be attached, so the name cannot jump when
+            // the user drags a shortcut onto it.
+            if (slot < MinLine && plan.Kind == KeyLabelKind.TwoLines
+                && !string.IsNullOrEmpty(cap.Label) && actionFonts != null)
             {
                 int space = cap.Label.IndexOf(' ');
                 for (int i = 0; i < actionFonts.Length; i++)
@@ -518,23 +567,15 @@ namespace CapsLockLite
 
                     if (Theme.Measure(cap.Label, candidate).Width <= width - 2)
                     {
-                        int candidateBudget = available - candidateLine;
-                        if (candidateBudget >= MinLine)
+                        int candidateSlot = SlotHeight(actionFonts, actionLines, maxEm,
+                            available - candidateLine);
+                        if (candidateSlot >= MinLine)
                         {
-                            Font wholeFont;
-                            string wholeText;
-                            int wholeLine;
-                            if (Fit(actionFonts, actionLines, maxEm, textWidth, candidateBudget,
-                                action, out wholeFont, out wholeText, out wholeLine))
-                            {
-                                layout.RowText = new string[] { cap.Label };
-                                layout.RowFont = new Font[] { candidate };
-                                layout.RowHeight = new int[] { candidateLine };
-                                layout.ActionText = wholeText;
-                                layout.ActionFont = wholeFont;
-                                layout.ActionHeight = wholeLine;
-                                return layout;
-                            }
+                            rowText = new string[] { cap.Label };
+                            rowFont = new Font[] { candidate };
+                            labelHeight = candidateLine;
+                            slot = candidateSlot;
+                            break;
                         }
                     }
 
@@ -543,26 +584,81 @@ namespace CapsLockLite
                     string secondPart = cap.Label.Substring(space + 1);
                     if (Theme.Measure(firstPart, candidate).Width > width - 2) continue;
                     if (Theme.Measure(secondPart, candidate).Width > width - 2) continue;
-                    int twoRowHeight = candidateLine * 2;
-                    int twoRowBudget = available - twoRowHeight;
-                    if (twoRowBudget < MinLine) continue;
+                    int candidateSplitSlot = SlotHeight(actionFonts, actionLines, maxEm,
+                        available - candidateLine * 2);
+                    if (candidateSplitSlot < MinLine) continue;
+                            rowText = new string[] { firstPart, secondPart };
+                            rowFont = new Font[] { candidate, candidate };
+                            labelHeight = candidateLine * 2;
+                    slot = candidateSplitSlot;
+                    break;
+                }
+            }
 
-                    Font splitFont;
-                    string splitText;
-                    int splitLine;
-                    if (!Fit(actionFonts, actionLines, maxEm, textWidth, twoRowBudget, action,
-                        out splitFont, out splitText, out splitLine)) continue;
+            int rowCount = rowText.Length;
+            layout.RowText = new string[rowCount];
+            layout.RowFont = new Font[rowCount];
+            layout.RowHeight = new int[rowCount];
+            for (int i = 0; i < rowCount; i++)
+            {
+                layout.RowFont[i] = rowFont[i];
+                layout.RowHeight[i] = LineHeight(rowFont[i]);
+                string fittedRow = Ellipsize(rowText[i], rowFont[i], width);
+                layout.RowText[i] = fittedRow ?? rowText[i];
+            }
+            labelHeight = RowsHeight(layout.RowFont);
 
-                    layout.RowText = new string[] { firstPart, secondPart };
-                    layout.RowFont = new Font[] { candidate, candidate };
-                    layout.RowHeight = new int[] { candidateLine, candidateLine };
-                    layout.ActionText = splitText;
-                    layout.ActionFont = splitFont;
-                    layout.ActionHeight = splitLine;
-                    return layout;
+            if (slot < MinLine) slot = 0;
+            int total = labelHeight + slot;
+            if (total > height) total = height;
+            int top = (int)Math.Round((height - total) / 2f);
+            if (top < 1) top = 1;
+            if (top + total > height) top = Math.Max(0, height - total);
+            layout.LabelTop = top;
+            layout.ActionSlot = slot;
+
+            if (!string.IsNullOrEmpty(action) && actionFonts != null && actionFonts.Length > 0
+                && slot >= MinLine)
+            {
+                Font font;
+                string fitted;
+                int lineHeight;
+                if (Fit(actionFonts, actionLines, maxEm, TextWidth(width), slot, action,
+                    out font, out fitted, out lineHeight))
+                {
+                    layout.ActionText = fitted;
+                    layout.ActionFont = font;
+                    layout.ActionHeight = lineHeight;
+                    int free = slot - lineHeight;
+                    if (free < 0) free = 0;
+                    layout.ActionTop = top + labelHeight + free / 2;
                 }
             }
             return layout;
+        }
+
+        private static int RowsHeight(Font[] fonts)
+        {
+            int total = 0;
+            for (int i = 0; i < fonts.Length; i++) total += LineHeight(fonts[i]);
+            return total;
+        }
+
+        /// <summary>
+        /// Height of the largest action face that can ever be used on this cap:
+        /// it both reserves the action strip and bounds the actual fit, so the
+        /// label rows above it have one fixed position.
+        /// </summary>
+        private static int SlotHeight(Font[] fonts, int[] lines, float maxEm, int budget)
+        {
+            if (fonts == null || lines == null || budget < MinLine) return 0;
+            for (int i = 0; i < fonts.Length; i++)
+            {
+                if (fonts[i].Size > maxEm + 0.01f) continue;
+                if (lines[i] > budget) continue;
+                return lines[i];
+            }
+            return 0;
         }
 
         /// <summary>
@@ -637,13 +733,11 @@ namespace CapsLockLite
             float unit = Math.Max(4f, pageWidth - Theme.S(2) * 2) / KeyboardLayout.TotalWidth;
             float gap = Math.Max(1f, unit * 0.03f);
 
-            Font label = null;
-            Font small = null;
-            Font tiny = null;
-            KeyLabel.CreateFonts(unit, out label, out small, out tiny);
+            List<KeyCap> caps = KeyboardLayout.Create();
+            KeyLabelFontSet set = KeyLabel.CreateSet(unit, caps);
+            KeyLabelFontSet singleSet = KeyLabel.CreateSingleSet(unit, set);
             try
             {
-                List<KeyCap> caps = KeyboardLayout.Create();
                 for (int i = 0; i < caps.Count; i++)
                 {
                     KeyCap cap = caps[i];
@@ -656,7 +750,9 @@ namespace CapsLockLite
                     float depth = Math.Min(faceHeight * 0.10f, Math.Max(1.5f, unit * 0.06f));
                     float topHeight = faceHeight - depth;
 
-                    KeyLabelPlan plan = KeyLabel.Plan(cap, width, topHeight, label, small, tiny);
+                    KeyLabelFontSet capSet = KeyLabel.IsSingleChar(cap.Label) ? singleSet : set;
+                    KeyLabelPlan plan = KeyLabel.Plan(cap, width, topHeight,
+                        capSet.Label, capSet.Small, capSet.Tiny);
                     bool bad = plan.Kind == KeyLabelKind.Truncated;
                     if (!bad && plan.Kind == KeyLabelKind.TwoLines)
                     {
@@ -668,9 +764,8 @@ namespace CapsLockLite
             }
             finally
             {
-                label.Dispose();
-                small.Dispose();
-                tiny.Dispose();
+                set.Dispose();
+                singleSet.Dispose();
             }
             return problems;
         }
@@ -688,16 +783,14 @@ namespace CapsLockLite
             float unit = Math.Max(4f, pageWidth - Theme.S(2) * 2) / KeyboardLayout.TotalWidth;
             float gap = Math.Max(1f, unit * 0.03f);
 
-            Font label = null;
-            Font small = null;
-            Font tiny = null;
             Font[] actionFonts = null;
             int[] actionLines = null;
-            KeyLabel.CreateFonts(unit, out label, out small, out tiny);
+            List<KeyCap> caps = KeyboardLayout.Create();
+            KeyLabelFontSet set = KeyLabel.CreateSet(unit, caps);
+            KeyLabelFontSet singleSet = KeyLabel.CreateSingleSet(unit, set);
             KeyActionText.BuildLadder(unit, out actionFonts, out actionLines);
             try
             {
-                List<KeyCap> caps = KeyboardLayout.Create();
                 for (int i = 0; i < caps.Count; i++)
                 {
                     KeyCap cap = caps[i];
@@ -707,8 +800,9 @@ namespace CapsLockLite
                     float depth = Math.Min(faceHeight * 0.10f, Math.Max(1.5f, unit * 0.06f));
                     float topHeight = faceHeight - depth;
 
+                    KeyLabelFontSet capSet = KeyLabel.IsSingleChar(cap.Label) ? singleSet : set;
                     KeyActionLayout layout = KeyActionText.Layout(cap, width, topHeight, unit,
-                        label, small, tiny, actionFonts, actionLines, action);
+                        capSet.Label, capSet.Small, capSet.Tiny, actionFonts, actionLines, action);
                     if (!layout.HasAction)
                     {
                         if (require) problems.Add(name + ":missing");
@@ -730,9 +824,8 @@ namespace CapsLockLite
             }
             finally
             {
-                label.Dispose();
-                small.Dispose();
-                tiny.Dispose();
+                set.Dispose();
+                singleSet.Dispose();
                 if (actionFonts != null)
                     for (int i = 0; i < actionFonts.Length; i++) actionFonts[i].Dispose();
             }
@@ -871,6 +964,9 @@ namespace CapsLockLite
         private const float KeyGapUnit = 0.03f;
 
         private readonly List<KeyCap> _caps = KeyboardLayout.Create();
+        private float _revealHeight = float.MaxValue;
+        private float _layoutHeight = -1f;
+        private float _verticalOffset;
         private readonly List<KeyMapping> _mappings = new List<KeyMapping>();
         private readonly int[] _capCounts;      // exact matches under the selected chord
         private readonly int[] _capAllCounts;   // every mapping on the key, any chord
@@ -879,9 +975,8 @@ namespace CapsLockLite
         private readonly bool[] _capDisabled;   // exact matches exist, none enabled
         private readonly KeyActionLayout[] _capLayouts;
         private readonly RectangleF[] _rects;
-        private Font _labelFont;
-        private Font _subFont;
-        private Font _tinyFont;
+        private KeyLabelFontSet _labelSet;
+        private KeyLabelFontSet _singleLabelSet;
         private Font _countFont;
         private Font[] _actionFonts;
         private int[] _actionLines;
@@ -899,6 +994,7 @@ namespace CapsLockLite
         private bool _winFilter;
         private int _hover = -1;
         private int _selected = -1;
+        private readonly HashSet<int> _selectedSet = new HashSet<int>();
         private int _lastClickIndex = -1;
         private int _lastClickTick;
 
@@ -984,9 +1080,78 @@ namespace CapsLockLite
             get { return _caps; }
         }
 
+        /// <summary>
+        /// Full board height used for key geometry while the control window is
+        /// shortened to the visible slice during a collapse/expand animation.
+        /// Negative means use the control height (the normal, fully visible case).
+        /// </summary>
+        internal float LayoutHeight
+        {
+            get { return _layoutHeight; }
+            set
+            {
+                if (Math.Abs(_layoutHeight - value) < 0.01f) return;
+                _layoutHeight = value;
+                _layoutsDirty = true;
+                Invalidate();
+            }
+        }
+
+        /// <summary>
+        /// Vertical shift of the whole board while the page animates the keyboard.
+        /// The board slides up behind the header on collapse and back down on
+        /// expand, so the keys travel with the clip instead of sitting still while
+        /// rows are cut away underneath them.
+        /// </summary>
+        internal float VerticalOffset
+        {
+            get { return _verticalOffset; }
+            set
+            {
+                if (Math.Abs(_verticalOffset - value) < 0.01f) return;
+                _verticalOffset = value;
+                Invalidate();
+            }
+        }
+
+        /// <summary>
+        /// Height of the visible slice while the page animates the keyboard.
+        /// A cap whose 3D bottom edge falls below this line drops its shadow, so
+        /// the clip never exposes a dark horizontal cut through the key row.
+        /// </summary>
+        internal float RevealHeight
+        {
+            get { return _revealHeight; }
+            set
+            {
+                if (Math.Abs(_revealHeight - value) < 0.01f) return;
+                _revealHeight = value;
+                Invalidate();
+            }
+        }
+
         public Keys SelectedKey
         {
             get { return _selected < 0 ? Keys.None : _caps[_selected].Code; }
+        }
+
+        /// <summary>Every highlighted main key, in board order.</summary>
+        public IList<Keys> SelectedKeys
+        {
+            get
+            {
+                List<Keys> keys = new List<Keys>();
+                for (int i = 0; i < _caps.Count; i++)
+                {
+                    if (_selectedSet.Contains(i)) keys.Add(_caps[i].Code);
+                }
+                return keys;
+            }
+        }
+
+        public bool IsMultiSelection
+        {
+            get { return _selectedSet.Count > 1; }
         }
 
         public bool HasSelection
@@ -1075,14 +1240,49 @@ namespace CapsLockLite
         public void SetSelectedKey(Keys key)
         {
             int index = IndexOfKey(key);
-            if (index == _selected) return;
+            bool same = index < 0
+                ? _selectedSet.Count == 0 && _selected < 0
+                : _selectedSet.Count == 1 && _selectedSet.Contains(index) && _selected == index;
+            if (same) return;
+            _selectedSet.Clear();
             _selected = index;
+            if (index >= 0) _selectedSet.Add(index);
+            Invalidate();
+        }
+
+        /// <summary>Highlights a whole set of keys; external state changes do not raise SelectionChanged.</summary>
+        public void SetSelectedKeys(IList<Keys> keys)
+        {
+            HashSet<int> next = new HashSet<int>();
+            int lead = -1;
+            if (keys != null)
+            {
+                for (int i = 0; i < keys.Count; i++)
+                {
+                    int index = IndexOfKey(keys[i]);
+                    if (index < 0) continue;
+                    if (next.Add(index) && lead < 0) lead = index;
+                }
+            }
+            bool same = next.Count == _selectedSet.Count && lead == _selected;
+            if (same)
+            {
+                foreach (int index in next)
+                {
+                    if (!_selectedSet.Contains(index)) { same = false; break; }
+                }
+            }
+            if (same) return;
+            _selectedSet.Clear();
+            foreach (int index in next) _selectedSet.Add(index);
+            _selected = lead;
             Invalidate();
         }
 
         public void ClearSelection()
         {
-            if (_selected < 0) return;
+            if (_selectedSet.Count == 0 && _selected < 0) return;
+            _selectedSet.Clear();
             _selected = -1;
             Invalidate();
             RaiseSelectionChanged();
@@ -1156,15 +1356,17 @@ namespace CapsLockLite
         {
             int padX = Theme.S(2);
             int padY = Theme.S(2);
+            float layoutHeight = _layoutHeight > 0f ? _layoutHeight : Height;
             float availableWidth = Math.Max(1f, Width - padX * 2);
-            float availableHeight = Math.Max(1f, Height - padY * 2);
+            float availableHeight = Math.Max(1f, layoutHeight - padY * 2);
             float previous = _unit;
             _unit = Math.Min(availableWidth / KeyboardLayout.TotalWidth,
                 availableHeight / KeyboardLayout.TotalHeight);
             if (_unit <= 0.1f) _unit = 0.1f;
             if (Math.Abs(previous - _unit) > 0.0001f) _layoutsDirty = true;
             _originX = padX + (availableWidth - _unit * KeyboardLayout.TotalWidth) / 2f;
-            _originY = padY + (availableHeight - _unit * KeyboardLayout.TotalHeight) / 2f;
+            _originY = padY + (availableHeight - _unit * KeyboardLayout.TotalHeight) / 2f
+                + _verticalOffset;
 
             for (int i = 0; i < _caps.Count; i++)
             {
@@ -1325,17 +1527,14 @@ namespace CapsLockLite
         /// </summary>
         private void EnsureFonts()
         {
-            if (_labelFont != null && Math.Abs(_fontUnit - _unit) < 0.4f) return;
+            if (_labelSet != null && Math.Abs(_fontUnit - _unit) < 0.4f) return;
             _fontUnit = _unit;
-            if (_labelFont != null)
-            {
-                _labelFont.Dispose();
-                _subFont.Dispose();
-                _tinyFont.Dispose();
-                _countFont.Dispose();
-            }
+            if (_labelSet != null) _labelSet.Dispose();
+            if (_singleLabelSet != null) _singleLabelSet.Dispose();
+            if (_countFont != null) _countFont.Dispose();
             DisposeActionFonts();
-            KeyLabel.CreateFonts(_unit, out _labelFont, out _subFont, out _tinyFont);
+            _labelSet = KeyLabel.CreateSet(_unit, _caps);
+            _singleLabelSet = KeyLabel.CreateSingleSet(_unit, _labelSet);
             _countFont = new Font(Theme.Body.FontFamily, Math.Max(5.5f, _unit * 0.155f),
                 FontStyle.Bold, GraphicsUnit.Pixel);
             KeyActionText.BuildLadder(_unit, out _actionFonts, out _actionLines);
@@ -1352,13 +1551,14 @@ namespace CapsLockLite
             if (!_layoutsDirty && Math.Abs(_layoutUnit - _unit) < 0.01f) return;
             _layoutUnit = _unit;
             _layoutsDirty = false;
-            if (_labelFont == null || _actionFonts == null) return;
+            if (_labelSet == null || _singleLabelSet == null || _actionFonts == null) return;
 
             for (int i = 0; i < _caps.Count; i++)
             {
                 RectangleF face = TopFace(i);
+                KeyLabelFontSet set = KeyLabel.IsSingleChar(_caps[i].Label) ? _singleLabelSet : _labelSet;
                 _capLayouts[i] = KeyActionText.Layout(_caps[i], (int)face.Width + 2,
-                    face.Height, _unit, _labelFont, _subFont, _tinyFont,
+                    face.Height, _unit, set.Label, set.Small, set.Tiny,
                     _actionFonts, _actionLines,
                     _caps[i].Modifier == KeyModifier.None ? _capActions[i] : null);
             }
@@ -1431,7 +1631,7 @@ namespace CapsLockLite
             bool disabledOnly = filtered && _capCounts[index] > 0 && _capEnabled[index] == 0;
             bool usedNeutral = !filtered && _capAllCounts[index] > 0;
             bool hovered = index == _hover;
-            bool selected = index == _selected;
+            bool selected = _selectedSet.Contains(index);
 
             // A selected modifier is a filter switch, not a bound key: it keeps the
             // normal cap and gets a diagonal mask instead of the accent fill used
@@ -1446,7 +1646,13 @@ namespace CapsLockLite
                 ? Theme.Blend(faceColor, Color.Black, 0.55f)
                 : Theme.Blend(faceColor, Theme.StrokeStrong, 0.55f);
 
-            Theme.FillRound(g, bottom, radius, shadow);
+            // The host clips the board at an arbitrary height while collapsing.
+            // Hiding the whole 3D shadow of a cap whose bottom is below the clip
+            // keeps a sliver of dark shadow from reading as a black line across
+            // the keyboard; the face itself is still cut cleanly by the host.
+            float faceBottom = cell.Bottom - gap;
+            if (faceBottom <= _revealHeight + 0.01f)
+                Theme.FillRound(g, bottom, radius, shadow);
             Theme.FillRound(g, top, radius, faceColor);
             if (modifierOn) DrawModifierMask(g, top, radius);
             else if (disabledOnly) DrawDisabledMask(g, top, radius);
@@ -1540,12 +1746,13 @@ namespace CapsLockLite
         private void DrawKeyText(Graphics g, KeyCap cap, RectangleF face, Color color,
             KeyActionLayout layout)
         {
-            if (layout != null && layout.HasAction)
+            if (layout != null)
             {
-                DrawActionKey(g, cap, face, color, layout);
+                KeyVisual.DrawActionLayout(g, face, layout, color, false);
                 return;
             }
-            KeyVisual.DrawLabel(g, cap.Label, face, color, _labelFont, _subFont, _tinyFont);
+            KeyLabelFontSet set = KeyLabel.IsSingleChar(cap.Label) ? _singleLabelSet : _labelSet;
+            KeyVisual.DrawLabel(g, cap.Label, face, color, set.Label, set.Small, set.Tiny);
         }
 
         /// <summary>
@@ -1633,14 +1840,20 @@ namespace CapsLockLite
                 _dragRender = _dragPoint;
                 bool inside = ClientRectangle.Contains(e.Location);
                 Keys external = Keys.None;
+                Point screen = Point.Empty;
+                if (!inside) screen = PointToScreen(e.Location);
                 if (!inside && ExternalDropTarget != null)
-                    external = ExternalDropTarget(PointToScreen(e.Location));
+                    external = ExternalDropTarget(screen);
                 SetExternalDrop(external);
                 _dragTo = external == Keys.None ? DropTargetAt(e.Location) : -1;
                 if (DragPointerMoved != null)
                 {
-                    Point screen = PointToScreen(e.Location);
-                    DragPointerMoved(GhostCardFor(_dragFrom), screen, !inside);
+                    // The board draws its own card. Only a card that has left the
+                    // board needs to be built for the surface underneath; while
+                    // the pointer is inside, a null card clears any stale one
+                    // without allocating a ghost on every mouse move.
+                    if (inside) DragPointerMoved(null, Point.Empty, false);
+                    else DragPointerMoved(GhostCardFor(_dragFrom), screen, true);
                 }
                 InvalidateDrag();
                 return;
@@ -1689,12 +1902,25 @@ namespace CapsLockLite
                 // press without movement is still an ordinary click.
                 if (HasSelection)
                 {
+                    bool ctrl = (Control.ModifierKeys & Keys.Control) == Keys.Control;
+                    if (ctrl)
+                    {
+                        ApplyLeftClick(index, Environment.TickCount, true);
+                        return;
+                    }
+                    // With several main keys picked only deletion is available, so a
+                    // plain press narrows the selection instead of lifting a card.
+                    if (_selectedSet.Count > 1)
+                    {
+                        ApplyLeftClick(index, Environment.TickCount, false);
+                        return;
+                    }
                     ArmDrag(index, e.Location);
                     return;
                 }
                 // A main key is selectable in both modes: in the neutral overview it
                 // only narrows the list (editing still waits for a chord).
-                ApplyLeftClick(index, Environment.TickCount);
+                ApplyLeftClick(index, Environment.TickCount, false);
                 return;
             }
 
@@ -1703,9 +1929,9 @@ namespace CapsLockLite
                 // Modifier caps only have a menu inside a chord; a main key always
                 // offers "新增到 <键>" — that is the neutral overview's way in.
                 if (cap.Modifier != KeyModifier.None && !HasSelection) return;
-                if (cap.Modifier == KeyModifier.None && _selected != index)
+                if (cap.Modifier == KeyModifier.None && !_selectedSet.Contains(index))
                 {
-                    _selected = index;
+                    SelectOnly(index);
                     Invalidate();
                     RaiseSelectionChanged();
                 }
@@ -1737,7 +1963,7 @@ namespace CapsLockLite
             }
 
             // A press without movement is still an ordinary click.
-            if (from >= 0) ApplyLeftClick(from, Environment.TickCount);
+            if (from >= 0) ApplyLeftClick(from, Environment.TickCount, false);
         }
 
         protected override void OnMouseCaptureChanged(EventArgs e)
@@ -1781,6 +2007,10 @@ namespace CapsLockLite
             Cursor = Cursors.SizeAll;
             _dragDirtyValid = false;
             InvalidateDrag();
+            // The source cap fades back when the drag starts and stays faded
+            // while the card travels. Repaint it once here; the per-move band
+            // deliberately leaves it out so every step is not a board-wide paint.
+            InvalidateCaps(_dragFrom, -1);
         }
 
         /// <summary>Repaints only the band the drag visuals occupy (old ∪ new).</summary>
@@ -1792,10 +2022,10 @@ namespace CapsLockLite
                 return;
             }
             Rectangle now = DragDirtyBounds();
-            // While the card is being drawn by the other surface nothing on the
-            // board changes between two moves: repainting the same band again would
-            // only cost frame time.
-            if (_dragDirtyValid && now == _dragDirty) return;
+            // Always repaint the band from the previous move. Comparing the union
+            // with the new union is not enough: while the card moves inside a wide
+            // target cap the union equals the cap rect both times, so the card would
+            // stop being redrawn until it left the key.
             Rectangle band = _dragDirtyValid ? Rectangle.Union(_dragDirty, now) : now;
             band.Inflate(4, 4);
             if (band.Width > 0 && band.Height > 0) Invalidate(band);
@@ -1806,12 +2036,12 @@ namespace CapsLockLite
         private Rectangle DragDirtyBounds()
         {
             Rectangle band = Rectangle.Empty;
-            if (_dragFrom >= 0 && _dragFrom < _rects.Length)
-                band = Rectangle.Round(_rects[_dragFrom]);
+            // The source cap itself does not change while dragging: its card is
+            // part of the ghost, which is below. Baking the source into every
+            // band made each move repaint from the source key to the pointer,
+            // which is what made the card stutter whenever it passed a key.
             if (_dragTo >= 0 && _dragTo < _rects.Length)
-                band = band.IsEmpty
-                    ? Rectangle.Round(_rects[_dragTo])
-                    : Rectangle.Union(band, Rectangle.Round(_rects[_dragTo]));
+                band = Rectangle.Round(_rects[_dragTo]);
             // Past the edge the other surface paints the card, so this one has
             // nothing to erase there; including a clamped ghost rect would repaint
             // a wide band of the board on every move.
@@ -1964,6 +2194,7 @@ namespace CapsLockLite
         private void EndDrag()
         {
             Rectangle band = _dragDirtyValid ? _dragDirty : Rectangle.Empty;
+            int sourceIndex = _dragFrom;
             SetExternalDrop(Keys.None);
             _dragArmed = false;
             _dragActive = false;
@@ -1982,6 +2213,8 @@ namespace CapsLockLite
             {
                 Invalidate();
             }
+            // The source cap gets its normal face back once the card is gone.
+            if (sourceIndex >= 0) InvalidateCaps(sourceIndex, -1);
         }
 
         /// <summary>The main key under the pointer that could receive the drop.</summary>
@@ -2073,9 +2306,23 @@ namespace CapsLockLite
         /// selects and deselects, rather than swallowing its second half and
         /// leaving the user with no reaction at all.
         /// </summary>
-        private void ApplyLeftClick(int index, int tick)
+        private void ApplyLeftClick(int index, int tick, bool add)
         {
             bool chord = HasSelection;
+            if (add && chord)
+            {
+                // Ctrl+click toggles one cap in the marked chord without disturbing
+                // the other selected caps. It never starts a double-click pair.
+                if (_selectedSet.Contains(index)) _selectedSet.Remove(index);
+                else _selectedSet.Add(index);
+                if (_selectedSet.Count == 0) _selected = -1;
+                else if (_selected < 0 || !_selectedSet.Contains(_selected)) _selected = FirstSelectedIndex();
+                _lastClickIndex = -1;
+                _lastClickTick = 0;
+                Invalidate();
+                RaiseSelectionChanged();
+                return;
+            }
             int elapsed = tick - _lastClickTick;
             bool secondClick = chord && index == _lastClickIndex
                 && elapsed >= 0 && elapsed <= QuickDoubleClickMs;
@@ -2087,18 +2334,43 @@ namespace CapsLockLite
 
             if (secondClick)
             {
-                if (_selected != index)
+                if (!(_selectedSet.Count == 1 && _selectedSet.Contains(index) && _selected == index))
                 {
-                    _selected = index;
+                    SelectOnly(index);
                     Invalidate();
                     RaiseSelectionChanged();
                 }
                 return;
             }
 
-            _selected = _selected == index ? -1 : index;
+            bool wasOnlySelected = _selectedSet.Count == 1 && _selectedSet.Contains(index);
+            if (wasOnlySelected)
+            {
+                _selectedSet.Clear();
+                _selected = -1;
+            }
+            else
+            {
+                SelectOnly(index);
+            }
             Invalidate();
             RaiseSelectionChanged();
+        }
+
+        private void SelectOnly(int index)
+        {
+            _selectedSet.Clear();
+            _selected = index;
+            if (index >= 0) _selectedSet.Add(index);
+        }
+
+        private int FirstSelectedIndex()
+        {
+            for (int i = 0; i < _caps.Count; i++)
+            {
+                if (_selectedSet.Contains(i)) return i;
+            }
+            return -1;
         }
 
         /// <summary>
@@ -2109,7 +2381,7 @@ namespace CapsLockLite
         {
             int index = IndexOfKey(key);
             if (index < 0) return Keys.None;
-            ApplyLeftClick(index, tick);
+            ApplyLeftClick(index, tick, false);
             return SelectedKey;
         }
 
@@ -2161,6 +2433,7 @@ namespace CapsLockLite
 
             int index = IndexAt(e.Location);
             if (index < 0 || _caps[index].Modifier != KeyModifier.None) return;
+            if (_selectedSet.Count > 1) return;
 
             // The system still reports a double-click for pairs up to ~500 ms apart;
             // only a genuinely quick pair opens an editor. The first click may have
@@ -2177,9 +2450,9 @@ namespace CapsLockLite
         /// </summary>
         private void ActivateCap(int index, int tick)
         {
-            if (_selected != index)
+            if (!(_selectedSet.Count == 1 && _selectedSet.Contains(index) && _selected == index))
             {
-                _selected = index;
+                SelectOnly(index);
                 Invalidate();
                 RaiseSelectionChanged();
             }
@@ -2207,11 +2480,15 @@ namespace CapsLockLite
         {
             if (disposing)
             {
-                if (_labelFont != null)
+                if (_labelSet != null)
                 {
-                    _labelFont.Dispose();
-                    _subFont.Dispose();
-                    _tinyFont.Dispose();
+                    _labelSet.Dispose();
+                    _labelSet = null;
+                }
+                if (_singleLabelSet != null)
+                {
+                    _singleLabelSet.Dispose();
+                    _singleLabelSet = null;
                 }
                 if (_countFont != null) _countFont.Dispose();
                 DisposeActionFonts();
@@ -2220,5 +2497,3 @@ namespace CapsLockLite
         }
     }
 }
-
-

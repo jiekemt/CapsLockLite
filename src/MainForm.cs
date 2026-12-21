@@ -672,11 +672,12 @@ namespace CapsLockLite
                 + keyUnit * KeyboardLayout.TotalWidth);
             int railWidth = Theme.S(30);
             int openWidth = Math.Max(Theme.S(120), (int)Math.Round(keyUnit * 4f));
-            // The card width follows the collapse animation, so the list keeps
-            // growing into the space the card gives up frame by frame.
-            int mouseWidth = (int)Math.Round(railWidth + (openWidth - railWidth)
-                * (1f - _mouseProgress));
-            if (mouseWidth < railWidth) mouseWidth = railWidth;
+            // The card collapses to zero width and the rail then extends in a
+            // second phase, so the list first grows into the released space and
+            // then steps back only as much as the rail actually occupies.
+            int mouseWidth = (int)Math.Round(openWidth * (1f - _mouseProgress)
+                + railWidth * _mouseRailProgress);
+            if (mouseWidth < 0) mouseWidth = 0;
             if (mouseWidth > openWidth) mouseWidth = openWidth;
             bool showMouse = _mousePad != null && w >= Theme.S(860);
             if (_mousePad != null)
@@ -715,7 +716,7 @@ namespace CapsLockLite
         {
             if (_list == null) return;
             string query = _search == null ? "" : _search.Text.Trim();
-            bool keyFilter = _selectedKey != Keys.None;
+            bool keyFilter = _selectedKeys.Count > 0;
 
             // Remember what was selected by identity, not row index: filtering,
             // editing and reordering all change the row positions underneath.
@@ -736,8 +737,7 @@ namespace CapsLockLite
                 if (mapping == null) continue;
                 if (!KeyboardFilter.Matches(mapping, _filterCaps, _filterCtrl,
                     _filterAlt, _filterShift, _filterWin)) continue;
-                if (keyFilter
-                    && (mapping.Key & (int)Keys.KeyCode) != ((int)_selectedKey & (int)Keys.KeyCode)) continue;
+                if (keyFilter && !IsSelectedMappingKey(mapping.Key)) continue;
                 if (query.Length > 0)
                 {
                     bool match = mapping.TriggerText.IndexOf(query, StringComparison.CurrentCultureIgnoreCase) >= 0
@@ -1679,7 +1679,7 @@ namespace CapsLockLite
                             else PasteRows();
                             return true;
                         }
-                        if (HasKeyboardFilter && _selectedKey != Keys.None)
+                        if (HasKeyboardFilter && _selectedKeys.Count > 0)
                         {
                             if (key == Keys.X) CutKeyBindings();
                             else if (key == Keys.C) CopyKeyBindings();
@@ -1722,12 +1722,20 @@ namespace CapsLockLite
                 bool typing = _search != null && _search.ContainsFocus;
                 if (_currentPage == "keys" && !typing)
                 {
+                    // With several main keys picked on the board, deletion is
+                    // the only keyboard action the user still has; it must win
+                    // over any row that happened to stay selected in the list.
+                    if (IsMultiKeySelection)
+                    {
+                        DeleteKeyBindings();
+                        return true;
+                    }
                     if (_list != null && _list.SelectedCount > 0)
                     {
                         DeleteSelected();
                         return true;
                     }
-                    if (HasBindingTarget)
+                    if (HasKeyboardBindingSelection)
                     {
                         DeleteKeyBindings();
                         return true;
@@ -1758,7 +1766,7 @@ namespace CapsLockLite
                     return true;
                 }
                 // Esc unwinds the filters first, then the search box.
-                if (_selectedKey != Keys.None)
+                if (_selectedKeys.Count > 0 || _selectedKey != Keys.None)
                 {
                     ClearKeyboardSelection();
                     return true;
@@ -2108,6 +2116,8 @@ namespace CapsLockLite
             else if (_demo == "keykey") BeginInvoke(new Action(delegate
             {
                 _selectedKey = Keys.E;
+                _selectedKeys.Clear();
+                _selectedKeys.Add(Keys.E);
                 RefreshList();
             }));
             else if (_demo == "keycollapsed") BeginInvoke(new Action(delegate
@@ -2124,14 +2134,24 @@ namespace CapsLockLite
             else if (_demo == "mousecollapsed") BeginInvoke(new Action(delegate
             {
                 _mouseProgress = 1f;
-                if (_mousePad != null) _mousePad.CollapseProgress = 1f;
+                _mouseRailProgress = 1f;
+                if (_mousePad != null)
+                {
+                    _mousePad.CollapseProgress = 1f;
+                    _mousePad.RailProgress = 1f;
+                }
                 _mousePadCollapsed = true;
                 LayoutContent();
             }));
             else if (_demo == "mousemid") BeginInvoke(new Action(delegate
             {
                 _mouseProgress = 0.55f;
-                if (_mousePad != null) _mousePad.CollapseProgress = 0.55f;
+                _mouseRailProgress = 0f;
+                if (_mousePad != null)
+                {
+                    _mousePad.CollapseProgress = 0.55f;
+                    _mousePad.RailProgress = 0f;
+                }
                 LayoutContent();
             }));
             else if (_demo == "mousetoggle") BeginInvoke(new Action(delegate

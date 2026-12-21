@@ -75,7 +75,13 @@ namespace CapsLockLite
                         int msg = wParam.ToInt32();
                         bool down = msg == Native.WM_KEYDOWN || msg == Native.WM_SYSKEYDOWN;
                         bool up = msg == Native.WM_KEYUP || msg == Native.WM_SYSKEYUP;
-                        KeyboardEventArgs args = new KeyboardEventArgs((Keys)data.vkCode, down, up, injected, data.scanCode);
+                        Keys key = (Keys)data.vkCode;
+                        // Numpad Enter arrives as VK_RETURN too; only the E0 flag
+                        // separates it from the main Enter. Give it LineFeed (10) so
+                        // the two physical keys can carry different shortcuts.
+                        if (data.vkCode == 0x0D && (data.flags & Native.LLKHF_EXTENDED) != 0)
+                            key = Keys.LineFeed;
+                        KeyboardEventArgs args = new KeyboardEventArgs(key, down, up, injected, data.scanCode);
                         if (KeyEvent(args))
                             return new IntPtr(1);
                     }
@@ -894,9 +900,9 @@ namespace CapsLockLite
 
         /// <summary>
         /// Mouse triggers only exist inside the Caps layer: apart from Caps the
-        /// mouse behaves exactly as before. A button with no binding is passed
-        /// through instead of being swallowed, so holding Caps does not make the
-        /// mouse dead in a program that has no mouse shortcut.
+        /// mouse behaves exactly as before. Inside the layer every main mouse
+        /// trigger is consumed, bound or not, just like an unbound keyboard key:
+        /// an unset shortcut must not leak a click or a scroll to the target.
         /// </summary>
         private bool OnHookMouse(MouseButtonEventArgs e)
         {
@@ -920,6 +926,16 @@ namespace CapsLockLite
             Keys key = e.Key & Keys.KeyCode;
             if (!_capsDown)
             {
+                if (e.IsWheel) return false;
+                if (!e.IsDown)
+                {
+                    // A press swallowed by the layer owns its release even if Caps
+                    // was lifted first; releasing it into the target without the
+                    // matching press would be a stray click.
+                    _downKeys.Remove(key);
+                    return _swallowedMouseButtons.Remove(key);
+                }
+                // A stale swallow mark cannot outlive a new physical press.
                 _swallowedMouseButtons.Remove(key);
                 return false;
             }
@@ -929,7 +945,16 @@ namespace CapsLockLite
             if (e.IsDown)
             {
                 KeyMapping mapping = FindCapsMapping(key);
-                if (mapping == null) return false;
+                _capsChordUsed = true;
+                if (mapping == null)
+                {
+                    _downKeys.Add(key);
+                    _swallowedMouseButtons.Add(key);
+                    // Like an unbound keyboard key: no output, and any auto-repeat
+                    // owned by the previous chord stops.
+                    StopRepeatOnly();
+                    return true;
+                }
                 if (SyntheticLedger.MouseClickRecent(400))
                 {
                     // The click was ours but its ledger entry was gone (claimed by
@@ -939,7 +964,6 @@ namespace CapsLockLite
                         + "（账本未认领），这次点击不会到达目标窗口。");
                 }
                 _downKeys.Add(key);
-                _capsChordUsed = true;
                 _swallowedMouseButtons.Add(key);
                 DeliverChord(key, mapping);
                 return true;
@@ -985,9 +1009,14 @@ namespace CapsLockLite
             int sign = key == (Keys)MouseKeys.WheelUp ? 1 : -1;
             KeyMapping mapping = FindCapsMapping(sign > 0
                 ? (Keys)MouseKeys.WheelUp : (Keys)MouseKeys.WheelDown);
-            // The other direction is not bound: let it scroll normally instead of
-            // swallowing it for nothing.
-            if (mapping == null) return false;
+            // The other direction is not bound: consume the notch inside the Caps
+            // layer, exactly like an unbound keyboard key, so it cannot leak a
+            // scroll to the target while the layer is held.
+            if (mapping == null)
+            {
+                _capsChordUsed = true;
+                return true;
+            }
 
             DateTime now = DateTime.UtcNow;
             // A pause or a direction change starts a fresh accumulation, so an old

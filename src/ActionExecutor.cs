@@ -86,6 +86,8 @@ namespace CapsLockLite
         private const int StandalonePinMs = 300;
         /// <summary>Set by the macro runner while a macro is running.</summary>
         internal bool MacroActive;
+        // -1 uses the action's own default press duration (macro steps pass a value).
+        private int _overrideHoldMs = -1;
 
         // Click statistics for the one summary line the macro runner writes. A line per
         // click is what made the log grow (and, once it was large, what made logging slow
@@ -176,6 +178,8 @@ namespace CapsLockLite
             public int PinGeneration;
             /// <summary>When the modifiers were sent, for the click log line.</summary>
             public int PressedAt;
+            /// <summary>Press duration in ms; -1 uses the action default.</summary>
+            public int HoldMs = -1;
         }
 
         private readonly List<PendingMouse> _pending = new List<PendingMouse>();
@@ -244,6 +248,11 @@ namespace CapsLockLite
         public void Enqueue(KeyMapping mapping)
         {
             if (mapping == null) return;
+            // A held macro shortcut repeats the macro trigger; while the macro is
+            // already running those repeats are meaningless and must not pile up in
+            // the queue. The next repeat tick after it finishes starts it again.
+            if (MacroActive && ActionCatalog.IsMacroActionId(mapping.Action)
+                && mapping.TriggerMode == "hold") return;
             DateTime last;
             // A wheel notch is one deliberate action: two of them 10 ms apart are two
             // scrolls, not a repeated trigger, so the double-fire guard must not eat
@@ -453,13 +462,13 @@ namespace CapsLockLite
                     RunOnStaThread(delegate { InputPipeline.SendText(m.Param); });
                     break;
                 case "input.keys":
-                    SendCustomKeys(m.Param);
+                    SendCustomKeys(m.Param, _overrideHoldMs);
                     break;
                 case "mouse.move":
                     MoveTo(m.Param);
                     break;
                 case "mouse.click":
-                    ClickAt(m.Param);
+                    ClickAt(m.Param, _overrideHoldMs);
                     break;
                 case "none":
                     break;
@@ -488,10 +497,40 @@ namespace CapsLockLite
         /// </summary>
         internal void ExecuteAction(string action, string param)
         {
+            ExecuteAction(action, param, -1);
+        }
+
+        internal void ExecuteAction(string action, string param, int holdMs)
+        {
             KeyMapping mapping = new KeyMapping();
             mapping.Action = string.IsNullOrEmpty(action) ? ActionCatalog.None : action;
             mapping.Param = param == null ? "" : param;
-            Execute(mapping);
+            int previous = _overrideHoldMs;
+            _overrideHoldMs = holdMs;
+            try
+            {
+                Execute(mapping);
+            }
+            finally
+            {
+                _overrideHoldMs = previous;
+            }
+        }
+
+        /// <summary>The press duration (ms) a step uses when HoldMs is -1.</summary>
+        internal static int DefaultHoldMs(string action, string param)
+        {
+            if (action == "mouse.click") return ClickHoldMs;
+            if (action == "input.keys")
+            {
+                bool ctrl, alt, shift, win;
+                Keys key;
+                if (KeyText.TryParseCombo(param == null ? "" : param,
+                    out ctrl, out alt, out shift, out win, out key)
+                    && MouseKeys.IsMouseKey(key))
+                    return ClickHoldMs;
+            }
+            return 0;
         }
 
         /// <summary>Set by the form so a bound macro action can start the runner.</summary>
@@ -536,23 +575,57 @@ namespace CapsLockLite
             if (ctrl) strokes.Add(new InputStroke(Keys.LControlKey, false));
         }
 
-        private void SendCustomKeys(string param)
+        private void SendCustomKeys(string param, int holdMs)
         {
             bool ctrl, alt, shift, win;
             Keys key;
-            if (!KeyText.TryParseCombo(param, out ctrl, out alt, out shift, out win, out key))
+            // 启用主键 unchecked: the parameter is a modifiers-only combo. Check
+            // this first because "Ctrl + Alt" also parses as a key combo whose
+            // "key" is the Alt modifier flag, which must never be sent as a key.
+            if (KeyText.TryParseModifiersOnly(param, out ctrl, out alt, out shift, out win))
             {
-                if (_host != null) _host.ShowStatus("自定义按键格式无效：" + param, MInfoSeverity.Error);
+                int hold = holdMs < 0 ? 0 : holdMs;
+                bool mods = PressModifiers(ctrl, alt, shift, win);
+                try
+                {
+                    if (mods && hold > 0) Thread.Sleep(hold);
+                }
+                finally
+                {
+                    if (mods) ReleaseModifiers(ctrl, alt, shift, win);
+                }
                 return;
             }
-            // A mouse key is not a virtual key: it goes out as a real click or wheel
-            // notch, with the combination's modifiers held around it.
-            if (MouseKeys.IsMouseKey(key))
+            if (KeyText.TryParseCombo(param, out ctrl, out alt, out shift, out win, out key))
             {
-                SendMouseKeyClick(key, ctrl, alt, shift, win);
+                // A mouse key is not a virtual key: it goes out as a real click or wheel
+                // notch, with the combination's modifiers held around it.
+                if (MouseKeys.IsMouseKey(key))
+                {
+                    SendMouseKeyClick(key, ctrl, alt, shift, win, holdMs);
+                    return;
+                }
+                int hold = holdMs < 0 ? 0 : holdMs;
+                if (hold <= 0)
+                {
+                    InputPipeline.SendCombo(key, ctrl, alt, shift, win, 1);
+                    return;
+                }
+                bool mods = PressModifiers(ctrl, alt, shift, win);
+                if (mods) Thread.Sleep(ModifierSettleMs);
+                try
+                {
+                    InputPipeline.SendKeyState(key, false);
+                    Thread.Sleep(hold);
+                    InputPipeline.SendKeyState(key, true);
+                }
+                finally
+                {
+                    if (mods) ReleaseModifiers(ctrl, alt, shift, win);
+                }
                 return;
             }
-            InputPipeline.SendCombo(key, ctrl, alt, shift, win, 1);
+            if (_host != null) _host.ShowStatus("自定义按键格式无效：" + param, MInfoSeverity.Error);
         }
 
         /// <summary>
@@ -596,13 +669,14 @@ namespace CapsLockLite
         /// button up, modifiers up. Same shape the 鼠标点击 action uses, minus the
         /// cursor move — this one clicks wherever the pointer already is.
         /// </summary>
-        private void SendMouseKeyClick(Keys key, bool ctrl, bool alt, bool shift, bool win)
+        private void SendMouseKeyClick(Keys key, bool ctrl, bool alt, bool shift, bool win,
+            int holdMs)
         {
             // Without modifiers the click has nothing to wait for, so it stays in
             // this turn and keeps its old, immediate timing.
             if (!(ctrl || alt || shift || win) || !CanDefer())
             {
-                RunKeyClick(key, ctrl, alt, shift, win, false);
+                RunKeyClick(key, ctrl, alt, shift, win, false, holdMs);
                 return;
             }
             PressModifiers(ctrl, alt, shift, win);
@@ -613,6 +687,7 @@ namespace CapsLockLite
             item.Alt = alt;
             item.Shift = shift;
             item.Win = win;
+            item.HoldMs = holdMs;
             QueuePending(item);
             QueueReleaseModifiers(ctrl, alt, shift, win, key, false, 0);
         }
@@ -623,14 +698,14 @@ namespace CapsLockLite
         /// them in the previous message-loop turn.
         /// </summary>
         private void RunKeyClick(Keys key, bool ctrl, bool alt, bool shift, bool win,
-            bool modifiersDown)
+            bool modifiersDown, int holdMs)
         {
             bool pressing = !modifiersDown && (ctrl || alt || shift || win)
                 && PressModifiers(ctrl, alt, shift, win);
             if (pressing) Thread.Sleep(ModifierSettleMs);
             try
             {
-                ClickButton(key);
+                ClickButton(key, holdMs);
             }
             finally
             {
@@ -643,11 +718,11 @@ namespace CapsLockLite
         /// Returns false when the sink refused a stroke, which is the only failure
         /// this layer can still observe after the click was sent.
         /// </summary>
-        private static bool ClickButton(Keys key)
+        private static bool ClickButton(Keys key, int holdMs)
         {
             Point ignoredDown;
             Point ignoredUp;
-            return ClickButton(key, out ignoredDown, out ignoredUp);
+            return ClickButton(key, out ignoredDown, out ignoredUp, holdMs);
         }
 
         /// <summary>
@@ -655,13 +730,13 @@ namespace CapsLockLite
         /// press and the release went out. Those two points are what the target ends up
         /// acting on, so a wrong click can be read from the log instead of guessed at.
         /// </summary>
-        private static bool ClickButton(Keys key, out Point downAt, out Point upAt)
+        private static bool ClickButton(Keys key, out Point downAt, out Point upAt, int holdMs)
         {
             downAt = Cursor.Position;
             upAt = downAt;
             bool down = SendMouseState(key, false);
             if (MouseKeys.IsWheel(key)) return down;
-            Thread.Sleep(ClickHoldMs);
+            Thread.Sleep(holdMs < 0 ? ClickHoldMs : holdMs);
             upAt = Cursor.Position;
             bool up = SendMouseState(key, true);
             // Hold back the next step for a beat: the release has only been *sent*.
@@ -724,7 +799,7 @@ namespace CapsLockLite
             {
                 if (MouseKeys.IsWheel(key))
                 {
-                    SendMouseKeyClick(key, ctrl, alt, shift, win);
+                    SendMouseKeyClick(key, ctrl, alt, shift, win, -1);
                     return false;
                 }
                 HeldKey mouse = new HeldKey();
@@ -871,12 +946,12 @@ namespace CapsLockLite
         /// turn, so this thread's own low-level keyboard hook has a chance to hand
         /// them to the target first.
         /// </summary>
-        private void ClickAt(string param)
+        private void ClickAt(string param, int holdMs)
         {
             MouseClickPoint point = MouseClickPoint.Parse(param);
             if (!point.HasModifiers)
             {
-                DoClickAt(point);
+                DoClickAt(point, holdMs);
                 return;
             }
             if (!CanDefer())
@@ -887,7 +962,7 @@ namespace CapsLockLite
                 Thread.Sleep(ModifierSettleMs);
                 try
                 {
-                    DoClickAt(point);
+                    DoClickAt(point, holdMs);
                 }
                 finally
                 {
@@ -917,6 +992,7 @@ namespace CapsLockLite
             item.Shift = point.Shift;
             item.Win = point.Win;
             item.Key = MouseClickKey(point.Button);
+            item.HoldMs = holdMs;
             QueuePending(item);
             QueueReleaseModifiers(point.Ctrl, point.Alt, point.Shift, point.Win, item.Key, true, pin);
         }
@@ -942,9 +1018,9 @@ namespace CapsLockLite
             QueuePending(release);
         }
 
-        private void DoClickAt(MouseClickPoint point)
+        private void DoClickAt(MouseClickPoint point, int holdMs)
         {
-            DoClickAt(point, 0, false);
+            DoClickAt(point, 0, false, holdMs);
         }
 
         /// <summary>
@@ -959,7 +1035,7 @@ namespace CapsLockLite
         /// target. A macro that needs a hover should move first (a separate step) and
         /// click afterwards, which also makes the hover time explicit.
         /// </summary>
-        private void DoClickAt(MouseClickPoint point, int pressedAt, bool moved)
+        private void DoClickAt(MouseClickPoint point, int pressedAt, bool moved, int holdMs)
         {
             int pin = 0;
             int corrections = 0;
@@ -989,7 +1065,7 @@ namespace CapsLockLite
             {
                 // The active sink tags the click (or books it) so the low-level mouse
                 // hook never turns it back into a Caps+鼠标 trigger.
-                sent = ClickButton(MouseClickKey(point.Button), out downAt, out upAt);
+                sent = ClickButton(MouseClickKey(point.Button), out downAt, out upAt, holdMs);
             }
             catch
             {
@@ -1388,11 +1464,11 @@ namespace CapsLockLite
             switch (item.Kind)
             {
                 case PendingKind.ClickAt:
-                    DoClickAt(item.Point, item.PressedAt, item.Moved);
+                    DoClickAt(item.Point, item.PressedAt, item.Moved, item.HoldMs);
                     _lastClickAt = Environment.TickCount;
                     break;
                 case PendingKind.KeyClick:
-                    ClickButton(item.Key);
+                    ClickButton(item.Key, item.HoldMs);
                     _lastClickAt = Environment.TickCount;
                     break;
                 case PendingKind.ReleaseMods:

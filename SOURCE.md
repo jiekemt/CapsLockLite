@@ -1,6 +1,6 @@
 # CapsLock Lite 源码说明
 
-版本：1.27.1
+版本：1.27.2
 目标框架：.NET Framework 4.8  
 界面：Windows Forms（全部自绘控件）  
 构建方式：系统自带 `csc.exe`，不依赖 Visual Studio / NuGet

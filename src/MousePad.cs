@@ -80,6 +80,7 @@ namespace CapsLockLite
         private Keys _hover = Keys.None;
         private Keys _dropTarget = Keys.None;
         private float _collapse;
+        private float _rail;
         private int _expandedWidth;
         private bool _hoverChevron;
         private float _unit = 1f;
@@ -164,9 +165,8 @@ namespace CapsLockLite
         }
 
         /// <summary>
-        /// 0 = fully open, 1 = collapsed to the rail. Animated by the page the same
-        /// way the board is: the card narrows while the mouse slides out to the right
-        /// (it never squashes) and the rail chevron/title fade in.
+        /// 0 = fully open, 1 = card fully collapsed (the control has zero width).
+        /// The rail is a second, independent stage driven by <see cref="RailProgress"/>.
         /// </summary>
         public float CollapseProgress
         {
@@ -176,6 +176,23 @@ namespace CapsLockLite
                 float next = value < 0f ? 0f : (value > 1f ? 1f : value);
                 if (Math.Abs(_collapse - next) < 0.0005f) return;
                 _collapse = next;
+                Invalidate();
+            }
+        }
+
+        /// <summary>
+        /// 0 = rail hidden, 1 = rail fully extended. The page animates this only
+        /// after <see cref="CollapseProgress"/> has reached 1, so the rail never
+        /// overpaints a card that is still narrowing.
+        /// </summary>
+        public float RailProgress
+        {
+            get { return _rail; }
+            set
+            {
+                float next = value < 0f ? 0f : (value > 1f ? 1f : value);
+                if (Math.Abs(_rail - next) < 0.0005f) return;
+                _rail = next;
                 Invalidate();
             }
         }
@@ -798,6 +815,7 @@ namespace CapsLockLite
             Graphics g = e.Graphics;
             Theme.Prepare(g);
             g.Clear(Theme.Background);
+            if (Width <= 0 || Height <= 0) return;
             EnsureGeometry();
 
             RectangleF card = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
@@ -813,8 +831,12 @@ namespace CapsLockLite
 
             if (t >= 0.999f)
             {
+                // Rail reveal stage: the control itself grows from zero to the
+                // rail width, so the bar slides out from the right edge and the
+                // title is uncovered as it widens.
+                if (_rail <= 0.001f) return;
                 DrawChevron(g, Width / 2f, 90f);
-                DrawRailTitle(g, 1f);
+                DrawRailTitle(g, Math.Min(1f, _rail * 1.25f));
                 return;
             }
 
@@ -832,20 +854,6 @@ namespace CapsLockLite
                 TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
 
             DrawBody(g);
-
-            // The rail is an opaque strip: the mouse slides underneath it as the card
-            // narrows, so the last frame is exactly the collapsed rail (no jump).
-            if (t > 0.001f)
-            {
-                RectangleF strip = new RectangleF(-cardRadius, 0.5f,
-                    Theme.S(30) + cardRadius, Height - 1f);
-                using (GraphicsPath path = Theme.Rounded(strip, cardRadius))
-                {
-                    using (SolidBrush b = new SolidBrush(Theme.Surface)) g.FillPath(b, path);
-                    using (Pen pen = new Pen(Theme.Blend(Theme.Surface, Theme.Stroke,
-                        0.4f + 0.6f * t), 1f)) g.DrawPath(pen, path);
-                }
-            }
 
             if (_dragActive)
             {
@@ -872,7 +880,9 @@ namespace CapsLockLite
             float railCenter = Theme.S(15);
             float openX = openWidth - pad - Theme.S(7);
             DrawChevron(g, openX + (railCenter - openX) * t, -90f + 180f * t);
-            if (t > 0.001f) DrawRailTitle(g, t);
+            // The rail title belongs to the fully collapsed card. Showing it while
+            // the body is still narrowing makes a half rail half card, which reads
+            // as a broken paint; it appears only in the collapsed branch above.
         }
 
         private void DrawChevron(Graphics g, float cx, float rotation)
@@ -900,7 +910,7 @@ namespace CapsLockLite
         /// Title of the collapsed rail. A rotated label cannot go through
         /// TextRenderer (GDI ignores the Graphics transform), so the rail stacks the
         /// two characters instead of painting a rotated string in the wrong place.
-        /// <paramref name="strength"/> fades it in while the card collapses.
+        /// <paramref name="strength"/> blends it from the surface colour (1 = visible).
         /// </summary>
         private void DrawRailTitle(Graphics g, float strength)
         {
@@ -1034,7 +1044,7 @@ namespace CapsLockLite
         private void DrawZoneText(Graphics g, Keys key, RectangleF bounds, ZoneState state, Color color)
         {
             KeyActionLayout layout = ZoneLayout(key);
-            if (layout != null && layout.HasAction)
+            if (layout != null)
             {
                 KeyVisual.DrawActionLayout(g, bounds, layout, color, false);
                 return;
@@ -1069,7 +1079,6 @@ namespace CapsLockLite
             if (index < 0 || _faceBounds[index].IsEmpty) return null;
             ZoneState state = ComputeState(key);
             string action = HasFilter ? state.Action : null;
-            if (string.IsNullOrEmpty(action)) return null;
             EnsureTextFonts();
             RectangleF bounds = _faceBounds[index];
             KeyCap cap = new KeyCap(key, ZoneName(key), 0f, 0f, 1f);

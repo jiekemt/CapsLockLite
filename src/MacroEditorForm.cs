@@ -695,6 +695,13 @@ namespace CapsLockLite
         private MMousePointField _point;
         private MNumberBox _delay;
         private MNumberBox _count;
+        private Label _holdLabel;
+        private MNumberBox _hold;
+        private Label _holdUnit;
+        private Label _mainKeyLabel;
+        private MToggle _mainKeyToggle;
+        private bool _holdTouched;
+        private bool _suspendHold;
         private Label _noteLabel;
         private MTextBox _noteBox;
         private Label _actionLabel;
@@ -771,7 +778,11 @@ namespace CapsLockLite
             _choice = new MComboBox();
             _card.Controls.Add(_choice);
             _comboField = new MKeyComboField();
-            _comboField.ComboChanged += delegate { if (_error != null) _error.Text = ""; };
+            _comboField.ComboChanged += delegate
+            {
+                if (_error != null) _error.Text = "";
+                if (_hold != null && !_holdTouched && !_suspendHold) ApplyHoldDefault();
+            };
             _card.Controls.Add(_comboField);
             _point = new MMousePointField();
             _point.Visible = false;
@@ -805,6 +816,27 @@ namespace CapsLockLite
             _card.Controls.Add(_count);
             _countUnit = Theme.MakeLabel("次", Theme.Caption, Theme.TextTertiary, 0, 0, Theme.S(30), Theme.S(28));
             _card.Controls.Add(_countUnit);
+
+            _holdLabel = Theme.MakeLabel("按下时长", Theme.Body, Theme.TextSecondary, 0, 0, Theme.S(90), Theme.S(28));
+            _card.Controls.Add(_holdLabel);
+            _hold = new MNumberBox();
+            _hold.Minimum = 0;
+            _hold.Maximum = 60000;
+            _hold.Increment = 25;
+            _hold.ValueChanged += delegate { if (!_suspendHold) _holdTouched = true; };
+            _card.Controls.Add(_hold);
+            _holdUnit = Theme.MakeLabel("毫秒", Theme.Caption, Theme.TextTertiary, 0, 0, Theme.S(40), Theme.S(28));
+            _card.Controls.Add(_holdUnit);
+
+            _mainKeyLabel = Theme.MakeLabel("启用主键", Theme.Body, Theme.TextSecondary, 0, 0, Theme.S(82), Theme.S(28));
+            _card.Controls.Add(_mainKeyLabel);
+            _mainKeyToggle = new MToggle();
+            _mainKeyToggle.CheckedChanged += delegate
+            {
+                if (_comboField != null) _comboField.MainKeyEnabled = _mainKeyToggle.Checked;
+                if (_error != null) _error.Text = "";
+            };
+            _card.Controls.Add(_mainKeyToggle);
 
             _error = Theme.MakeLabel("", Theme.Caption, Theme.Danger, 0, 0, Theme.S(200), Theme.S(30));
             Controls.Add(_error);
@@ -893,6 +925,17 @@ namespace CapsLockLite
             _paramHint.SetBounds(fieldLeft, descTop, descWidth, descHeight + Theme.S(2));
 
             int rowY = descTop + descHeight + Theme.S(14);
+            bool hasHold = _def.ParamKind == ActionParamKind.KeyCombo
+                || _def.ParamKind == ActionParamKind.MouseClick;
+            if (hasHold)
+            {
+                _holdLabel.SetBounds(Theme.S(16), rowY, Theme.S(90), Theme.S(30));
+                _hold.SetBounds(Theme.S(110), rowY, Theme.S(90), Theme.S(30));
+                _holdUnit.SetBounds(Theme.S(208), rowY, Theme.S(40), Theme.S(30));
+                _mainKeyLabel.SetBounds(Theme.S(270), rowY, Theme.S(82), Theme.S(28));
+                _mainKeyToggle.SetBounds(Theme.S(356), rowY + Theme.S(2), Theme.S(40), Theme.S(20));
+                rowY += Theme.S(42);
+            }
             int cardHeight = rowY + Theme.S(30) + Theme.S(16);
             ClientSize = new Size(ClientSize.Width,
                 top + cardHeight + Theme.S(16) + footer + pad);
@@ -920,8 +963,22 @@ namespace CapsLockLite
             _actionName.Text = _def.Category + " · " + _def.Name;
             _error.Text = "";
             _step.Param = ActionCatalog.NormalizeParam(_def.Id, ActionCatalog.DefaultParamFor(_def));
+            _step.HoldMs = -1;
+            _step.MainKeyEnabled = true;
+            _holdTouched = false;
             BindParamEditor(_def);
             LayoutRows(_headerTop, _cardPad, ClientSize.Width - _cardPad * 2);
+        }
+
+        private void ApplyHoldDefault()
+        {
+            if (_hold == null) return;
+            int value = ActionExecutor.DefaultHoldMs(_def == null ? "" : _def.Id,
+                _def != null && _def.ParamKind == ActionParamKind.KeyCombo
+                    ? (_comboField.ComboText ?? "") : "");
+            _suspendHold = true;
+            _hold.Value = Math.Max(0, Math.Min(60000, value));
+            _suspendHold = false;
         }
 
         private void BindParamEditor(ActionDef def)
@@ -933,6 +990,11 @@ namespace CapsLockLite
             _comboField.Visible = false;
             _point.Visible = false;
             _choice.Visible = false;
+            _holdLabel.Visible = false;
+            _hold.Visible = false;
+            _holdUnit.Visible = false;
+            _mainKeyLabel.Visible = false;
+            _mainKeyToggle.Visible = false;
             switch (def.ParamKind)
             {
                 case ActionParamKind.Count:
@@ -958,6 +1020,14 @@ namespace CapsLockLite
                     _point.Visible = true;
                     _point.Value = _step.Param;
                     _paramLabel.Text = "点击设置";
+                    _holdLabel.Visible = true;
+                    _hold.Visible = true;
+                    _holdUnit.Visible = true;
+                    _holdTouched = _step.HoldMs >= 0;
+                    _suspendHold = true;
+                    if (_holdTouched) _hold.Value = Math.Max(0, Math.Min(60000, _step.HoldMs));
+                    else ApplyHoldDefault();
+                    _suspendHold = false;
                     break;
                 case ActionParamKind.MousePoint:
                     _point.ClickOptions = false;
@@ -967,7 +1037,19 @@ namespace CapsLockLite
                     break;
                 case ActionParamKind.KeyCombo:
                     _comboField.Visible = true;
+                    _holdLabel.Visible = true;
+                    _hold.Visible = true;
+                    _holdUnit.Visible = true;
+                    _mainKeyLabel.Visible = true;
+                    _mainKeyToggle.Visible = true;
+                    _holdTouched = _step.HoldMs >= 0;
+                    _suspendHold = true;
+                    _comboField.MainKeyEnabled = _step.MainKeyEnabled;
                     _comboField.ComboText = _step.Param ?? "";
+                    _mainKeyToggle.Checked = _comboField.MainKeyEnabled;
+                    if (_holdTouched) _hold.Value = Math.Max(0, Math.Min(60000, _step.HoldMs));
+                    else ApplyHoldDefault();
+                    _suspendHold = false;
                     _paramLabel.Text = "组合键";
                     break;
                 case ActionParamKind.None:
@@ -1017,7 +1099,16 @@ namespace CapsLockLite
             if (_def.ParamKind == ActionParamKind.KeyCombo)
             {
                 combo = _comboField.ComboText == null ? "" : _comboField.ComboText.Trim();
-                if (combo.Length == 0)
+                if (!_comboField.MainKeyEnabled)
+                {
+                    bool mc, ma, ms, mw;
+                    if (combo.Length == 0 || !KeyText.TryParseModifiersOnly(combo, out mc, out ma, out ms, out mw))
+                    {
+                        _error.Text = "未启用主键时，请至少勾选一个修饰键。";
+                        return;
+                    }
+                }
+                else if (combo.Length == 0)
                 {
                     _error.Text = "请设置一个有效的组合键。";
                     return;
@@ -1056,6 +1147,12 @@ namespace CapsLockLite
             }
             _step.DelayMs = _delay.Value;
             _step.Count = _count.Value;
+            if (_def.ParamKind == ActionParamKind.KeyCombo || _def.ParamKind == ActionParamKind.MouseClick)
+                _step.HoldMs = Math.Max(0, Math.Min(60000, _hold.Value));
+            else
+                _step.HoldMs = -1;
+            _step.MainKeyEnabled = _def.ParamKind == ActionParamKind.KeyCombo
+                ? _comboField.MainKeyEnabled : true;
             string note = _noteBox.Text == null ? "" : _noteBox.Text.Trim();
             _step.Note = note.Length > 60 ? note.Substring(0, 60) : note;
             _step.Action = _def.Id;

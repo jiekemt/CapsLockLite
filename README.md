@@ -9,7 +9,7 @@
 
 一个受 [Capslock+](https://capslox.com/capslock-plus/) 启发的 Windows 简化版工具：短按 **Caps Lock** 仍然切换大小写，按住它再按其他键则可以移动光标、选择文字、删除、复制粘贴，并且提供图形化界面来重新录制快捷键、修改动作和新增组合键。
 
-当前版本 **1.27.1**。本程序是独立实现，**不是 Capslock+ 的官方版本**，也没有包含 Qbar、WinBind、TabScript 等高级功能。
+当前版本 **1.27.2**。本程序是独立实现，**不是 Capslock+ 的官方版本**，也没有包含 Qbar、WinBind、TabScript 等高级功能。
 
 ![CapsLock Lite 快捷键页](docs/images/shortcut-page.png)
 
@@ -33,7 +33,7 @@
 
 ## 快速开始
 
-从 [Releases](https://github.com/jiekemt/CapsLockLite/releases/latest) 下载 `CapsLockLite-v1.27.1-win64.zip`，解压后运行 `CapsLockLite.exe`（单文件，无需安装）。下载后可对照包内的 `CapsLockLite-SHA256.txt` 校验文件。
+从 [Releases](https://github.com/jiekemt/CapsLockLite/releases/latest) 下载 `CapsLockLite-v1.27.2-win64.zip`，解压后运行 `CapsLockLite.exe`（单文件，无需安装）。下载后可对照包内的 `CapsLockLite-SHA256.txt` 校验文件。
 
 1. 运行 `CapsLockLite.exe`。
 2. 如果同时安装了原版 Capslock+，请先退出原版，避免两个程序同时拦截 Caps Lock。
@@ -77,7 +77,7 @@
 设置页用分段控件分为「外观 / 行为 / 启动与数据」，每段一屏可见，不需要滚动。
 
 - **外观**：深色模式；强调色跟随 Windows 系统设置。
-- **行为**：短按 Caps Lock 的动作（切换大小写 / 发送 Esc / 切换输入法（Win + Space）/ 不操作）、长按判定时间 150–2000 毫秒、注入方式（系统注入 / 可选驱动注入，见下文）。
+- **行为**：短按 Caps Lock 的动作（切换大小写 / 发送 Esc / 切换输入法（Win + Space）/ 不操作）、长按判定时间 50–2000 毫秒、注入方式（系统注入 / 可选驱动注入，见下文）。
 - **启动与数据**：开机自启动、启动时最小化、记录宏运行日志（默认关闭）、配置文件路径，以及配置文件 / 导出 / 导入 / 复制路径。
 
 ### 宏动作

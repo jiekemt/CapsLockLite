@@ -8,9 +8,9 @@ namespace CapsLockLite
     /// </summary>
     internal static class AppInfo
     {
-        public const string Version = "1.27.1";
+        public const string Version = "1.27.2";
 
-        /// <summary>Sidebar / title bar style: "v1.27.1".</summary>
+        /// <summary>Sidebar / title bar style: "v1.27.2".</summary>
         public static string VersionText
         {
             get { return "v" + Version; }

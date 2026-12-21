@@ -189,53 +189,48 @@ namespace CapsLockLite
         }
 
         /// <summary>
-        /// Where the action line of a face lands. The rows are centred as one block
-        /// and the action row follows them, so hiding the name rows keeps the action
-        /// line exactly where it was — both the normal paint and the drag card use
-        /// this one rule, which is what makes a lifted key look like the same key.
+        /// Where the action line of a face lands. The layout reserves the lower
+        /// strip of the face whether or not an action is attached, so this is the
+        /// same rectangle before and after a shortcut is added or removed.
         /// </summary>
         public static Rectangle ActionRowRect(RectangleF face, KeyActionLayout layout)
         {
             if (layout == null || !layout.HasAction) return Rectangle.Empty;
             int height = Math.Max(1, (int)face.Height);
-            int total = layout.Height;
-            int y = (int)Math.Round(face.Y + (height - total) / 2f);
-            if (y < face.Y + 1f) y = (int)face.Y + 1;
-            if (y + total > face.Y + height) y = (int)face.Y + height - total;
-            if (layout.RowHeight != null)
-            {
-                for (int i = 0; i < layout.RowHeight.Length; i++) y += layout.RowHeight[i];
-            }
+            int y = (int)face.Y + layout.ActionTop;
+            int minY = (int)face.Y + 1;
+            int maxY = (int)face.Y + height - Math.Max(1, layout.ActionHeight);
+            if (y < minY) y = minY;
+            if (y > maxY) y = maxY;
             return new Rectangle((int)face.X + 1, y, Math.Max(1, (int)face.Width - 2),
                 Math.Max(1, layout.ActionHeight));
         }
 
         /// <summary>
-        /// Key-name rows plus the action row, centred as one block. The name is
-        /// already fitted by the plan, so no GDI ellipsis cuts a glyph.
+        /// Key-name rows anchored in the reserved upper area, plus the action row in
+        /// its reserved lower strip. The name is already fitted by the plan, so no
+        /// GDI ellipsis cuts a glyph, and it stays motionless when an action comes
+        /// or goes.
         /// </summary>
         public static void DrawActionLayout(Graphics g, RectangleF face, KeyActionLayout layout,
             Color color, bool hideSymbol)
         {
             if (layout == null) return;
             int width = Math.Max(1, (int)face.Width + 2);
-            int height = Math.Max(1, (int)face.Height);
-            int total = layout.Height;
-            int y = (int)Math.Round(face.Y + (height - total) / 2f);
-            if (y < face.Y + 1f) y = (int)face.Y + 1;
-            if (y + total > face.Y + height) y = (int)face.Y + height - total;
+            int y = (int)face.Y + layout.LabelTop;
 
             for (int i = 0; i < layout.RowText.Length; i++)
             {
                 Rectangle row = new Rectangle((int)face.X - 1, y, width, layout.RowHeight[i]);
                 if (!hideSymbol)
                 {
-                    TextRenderer.DrawText(g, layout.RowText[i], layout.RowFont[i], row, color,
-                        LineFlags);
+                    TextRenderer.DrawText(g, layout.RowText[i], layout.RowFont[i], row,
+                        color, LineFlags);
                 }
                 y += layout.RowHeight[i];
             }
 
+            if (!layout.HasAction) return;
             Rectangle action = ActionRowRect(face, layout);
             TextRenderer.DrawText(g, layout.ActionText, layout.ActionFont, action,
                 Theme.Alpha(color, 205), ActionFlags);

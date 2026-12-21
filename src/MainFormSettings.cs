@@ -193,7 +193,7 @@ namespace CapsLockLite
             numericHost.Size = new Size(Theme.S(140), Theme.S(32));
 
             _longPress = new MNumberBox();
-            _longPress.Minimum = 150;
+            _longPress.Minimum = 50;
             _longPress.Maximum = 2000;
             _longPress.Increment = 50;
             _longPress.SetBounds(0, 0, Theme.S(84), Theme.S(28));

@@ -327,7 +327,7 @@ namespace CapsLockLite
                 _stepStartedAt = System.Diagnostics.Stopwatch.GetTimestamp();
                 _stepLabel = (frame.Index + 1) + "/" + frame.Macro.Steps.Count + " "
                     + step.Action + DescribeParam(step.Param);
-                if (_executor != null) _executor.ExecuteAction(step.Action, step.Param);
+                if (_executor != null) _executor.ExecuteAction(step.Action, step.Param, step.HoldMs);
                 frame.WaitingStep = true;
                 frame.PendingDelay = Math.Max(0, step.DelayMs);
                 frame.Remaining--;

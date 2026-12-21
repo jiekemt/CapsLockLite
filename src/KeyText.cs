@@ -46,6 +46,7 @@ namespace CapsLockLite
                 case Keys.Oemtilde: return "`";
                 case Keys.Back: return "Backspace";
                 case Keys.Return: return "Enter";
+                case Keys.LineFeed: return "Num Enter";
                 case Keys.Escape: return "Esc";
                 case Keys.Space: return "Space";
                 case Keys.Tab: return "Tab";
@@ -212,6 +213,27 @@ namespace CapsLockLite
             return key != Keys.None;
         }
 
+        /// <summary>Parses a modifiers-only combo such as "Ctrl + Alt".</summary>
+        public static bool TryParseModifiersOnly(string text, out bool ctrl, out bool alt, out bool shift, out bool win)
+        {
+            ctrl = alt = shift = win = false;
+            if (string.IsNullOrWhiteSpace(text)) return false;
+            string[] pieces = text.Trim().Split('+');
+            int count = 0;
+            foreach (string raw in pieces)
+            {
+                string p = raw.Trim();
+                if (p.Length == 0) return false;
+                if (p.Equals("Ctrl", StringComparison.OrdinalIgnoreCase) || p.Equals("Control", StringComparison.OrdinalIgnoreCase)) ctrl = true;
+                else if (p.Equals("Alt", StringComparison.OrdinalIgnoreCase)) alt = true;
+                else if (p.Equals("Shift", StringComparison.OrdinalIgnoreCase)) shift = true;
+                else if (p.Equals("Win", StringComparison.OrdinalIgnoreCase) || p.Equals("Windows", StringComparison.OrdinalIgnoreCase)) win = true;
+                else return false;
+                count++;
+            }
+            return count > 0;
+        }
+
         public static Keys ParseKeyName(string name)
         {
             if (string.IsNullOrEmpty(name)) return Keys.None;
@@ -266,6 +288,8 @@ namespace CapsLockLite
                 case "DELETE": case "DEL": return Keys.Delete;
                 case "BACKSPACE": case "BACK": return Keys.Back;
                 case "ENTER": case "RETURN": return Keys.Return;
+                case "NUM ENTER": case "NUMENTER": case "NUMPADENTER":
+                case "NUMPAD ENTER": return Keys.LineFeed;
                 case "ESC": case "ESCAPE": return Keys.Escape;
                 case "SPACE": return Keys.Space;
                 case "TAB": return Keys.Tab;

@@ -1196,6 +1196,7 @@ namespace CapsLockLite
         private readonly MChipToggle _win;
         private readonly MKeyCapture _key;
         private readonly Label _preview;
+        private bool _mainKeyEnabled = true;
 
         public event EventHandler ComboChanged;
 
@@ -1234,6 +1235,8 @@ namespace CapsLockLite
         {
             get
             {
+                if (!_mainKeyEnabled)
+                    return KeyText.FormatModifiers(false, _ctrl.Checked, _alt.Checked, _shift.Checked, _win.Checked);
                 if (_key.KeyCode == Keys.None) return "";
                 return KeyText.BuildComboParam(_ctrl.Checked, _alt.Checked, _shift.Checked,
                     _win.Checked, _key.KeyCode);
@@ -1242,7 +1245,21 @@ namespace CapsLockLite
             {
                 bool c, a, s, w;
                 Keys k;
-                if (!KeyText.TryParseCombo(value, out c, out a, out s, out w, out k))
+                // Check modifiers-only first: "Ctrl + Alt" is also a parseable
+                // key combo because Keys.Alt exists as a modifier flag, but a
+                // standalone modifier is never meant to be the main key.
+                bool modsOnly = KeyText.TryParseModifiersOnly(value, out c, out a, out s, out w);
+                bool parsed;
+                if (modsOnly)
+                {
+                    k = Keys.None;
+                    parsed = true;
+                }
+                else
+                {
+                    parsed = KeyText.TryParseCombo(value, out c, out a, out s, out w, out k);
+                }
+                if (!parsed)
                 {
                     // An empty (or unreadable) combo means "nothing chosen yet":
                     // do not pre-check Ctrl, which used to silently turn a blank
@@ -1250,12 +1267,31 @@ namespace CapsLockLite
                     c = a = s = w = false;
                     k = Keys.None;
                 }
+                if (parsed) _mainKeyEnabled = !modsOnly;
                 _ctrl.Checked = c;
                 _alt.Checked = a;
                 _shift.Checked = s;
                 _win.Checked = w;
                 _key.KeyCode = k;
+                _key.Enabled = _mainKeyEnabled;
                 UpdatePreview();
+            }
+        }
+
+        /// <summary>
+        /// When false the field represents a modifiers-only combo: the main key
+        /// capture is disabled and ComboText is e.g. "Ctrl + Alt".
+        /// </summary>
+        public bool MainKeyEnabled
+        {
+            get { return _mainKeyEnabled; }
+            set
+            {
+                if (_mainKeyEnabled == value) return;
+                _mainKeyEnabled = value;
+                _key.Enabled = value;
+                UpdatePreview();
+                RaiseChanged();
             }
         }
 
@@ -1289,6 +1325,12 @@ namespace CapsLockLite
         {
             string mods = KeyText.FormatModifiers(false, _ctrl.Checked, _alt.Checked,
                 _shift.Checked, _win.Checked);
+            if (!_mainKeyEnabled)
+            {
+                _preview.Text = mods.Length == 0 ? "请勾选修饰键" : mods;
+                _preview.ForeColor = mods.Length == 0 ? Theme.TextTertiary : Theme.Accent;
+                return;
+            }
             string keyName = _key.KeyCode == Keys.None ? "请按主键" : KeyText.FormatKey(_key.KeyCode);
             _preview.Text = mods.Length == 0 ? keyName : mods + " + " + keyName;
             _preview.ForeColor = _key.KeyCode == Keys.None ? Theme.TextTertiary : Theme.Accent;

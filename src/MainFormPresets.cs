@@ -197,6 +197,7 @@ namespace CapsLockLite
             // would let 撤回 restore rows the user is not looking at.
             ClearMappingHistory();
             _selectedKey = Keys.None;
+            _selectedKeys.Clear();
             RefreshList();
             RefreshKeyboard();
             UpdatePresetBar();
@@ -226,6 +227,7 @@ namespace CapsLockLite
             _activePreset = preset;
             ClearMappingHistory();
             _selectedKey = Keys.None;
+            _selectedKeys.Clear();
 
             using (ProgramPickerForm picker = new ProgramPickerForm(_settings, preset.Id))
             {
