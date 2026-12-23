@@ -113,6 +113,44 @@ namespace CapsLockLite
     }
 
     /// <summary>
+    /// Optional companion interface for an action whose host-rendered copy needs
+    /// to describe the parameter in the plugin's own terms. Implement it **in
+    /// addition to** <see cref="IPluginAction"/>. For ParamLabel and FormatSummary,
+    /// null or whitespace keeps the host default; ParamUnit uses null for the
+    /// default unit and whitespace to request no unit. Presentation only changes
+    /// labels and summaries: the stored parameter, its default value and the
+    /// argument passed to <see cref="IPluginAction.Execute"/> do not change.
+    /// </summary>
+    public interface IPluginActionPresentation
+    {
+        /// <summary>
+        /// Caption shown beside the parameter editor, e.g. "每行字数". Applies to
+        /// every parameterised action. Null or whitespace uses the default caption
+        /// for <see cref="IPluginAction.ParamKind"/> (such as "次数" for Count).
+        /// </summary>
+        string ParamLabel { get; }
+
+        /// <summary>
+        /// Suffix shown beside a <see cref="ActionParamKind.Count"/> number box.
+        /// Null uses the host default "次". An empty or whitespace string asks the
+        /// host to show no unit; a non-empty value replaces "次". Other parameter
+        /// kinds ignore this member.
+        /// </summary>
+        string ParamUnit { get; }
+
+        /// <summary>
+        /// Optional complete, single-line row text for a shortcut or macro step
+        /// bound to this action, e.g. "一键字幕排版 · 每行约 24 字". The host passes
+        /// the normalised parameter (for Count, the clamped decimal value 1–100).
+        /// Return null or whitespace to use the host default, including its "×N"
+        /// count format. Keep this fast and side-effect free: it may be called
+        /// from the UI/redraw thread, and the host caches results and falls back
+        /// to the default if it throws.
+        /// </summary>
+        string FormatSummary(string param);
+    }
+
+    /// <summary>
     /// Optional companion interface for plugins that need a dedicated settings
     /// page. Implement it **in addition to** <see cref="IPlugin"/>; plugins that
     /// do not implement it keep working unchanged.
@@ -220,8 +258,11 @@ namespace CapsLockLite
         /// <summary>True when the host is in dark mode.</summary>
         public bool DarkMode { get; private set; }
 
-        /// <summary>The host accent colour.</summary>
+        /// <summary>The host accent colour (legacy shorthand; prefer Theme.Palette).</summary>
         public Color AccentColor { get; private set; }
+
+        /// <summary>Immutable snapshot of the active named theme for plugin-drawn previews.</summary>
+        public PluginThemePalette Theme { get; private set; }
 
         internal PluginHostInfo(string pluginId, string pluginFile, string dataDirectory,
             string pluginsRoot, int dpi, bool darkMode, Color accentColor)
@@ -233,6 +274,7 @@ namespace CapsLockLite
             Dpi = dpi;
             DarkMode = darkMode;
             AccentColor = accentColor;
+            Theme = PluginThemePalette.Capture();
         }
     }
 

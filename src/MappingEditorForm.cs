@@ -11,6 +11,7 @@ namespace CapsLockLite
     {
         private readonly KeyMapping _mapping;
         private readonly bool _isNew;
+        private readonly bool _lockTrigger;
 
         private MChipToggle _caps;
         private MChipToggle _ctrl;
@@ -55,6 +56,9 @@ namespace CapsLockLite
         {
             _mapping = mapping.Clone();
             _isNew = isNew;
+            // An existing favourite keeps its trigger; the host service checks this
+            // again when applying the candidate, so the lock is not only visual.
+            _lockTrigger = !isNew && _mapping.Favorite;
 
             AutoScaleMode = AutoScaleMode.None;
             Font = Theme.Body;
@@ -84,6 +88,14 @@ namespace CapsLockLite
             _win.Checked = _mapping.Win;
             _key.KeyCode = (Keys)_mapping.Key;
 
+            if (_lockTrigger)
+            {
+                MChipToggle[] lockedChips = { _caps, _ctrl, _alt, _shift, _win };
+                foreach (MChipToggle chip in lockedChips) { chip.Enabled = false; chip.TabStop = false; }
+                _key.AllowMouse = false; _key.Enabled = false; _key.TabStop = false;
+                _hint.Text = "已锁定：若要改绑触发键，请先取消收藏。";
+                _hint.ForeColor = Theme.Warning;
+            }
             _def = ActionCatalog.Get(_mapping.Action);
             _actionSlot.DisplayText = _def.Category + " · " + _def.Name;
             bool hold = _mapping.TriggerMode == "hold" ||
@@ -375,35 +387,33 @@ namespace CapsLockLite
             _paramUnit = null;
             if (def == null || def.ParamKind == ActionParamKind.None) return;
 
-            string label = "参数";
-            if (def.ParamKind == ActionParamKind.Count) label = "次数";
-            else if (def.ParamKind == ActionParamKind.Path) label = "路径";
-            else if (def.ParamKind == ActionParamKind.Folder) label = "文件夹";
-            else if (def.ParamKind == ActionParamKind.Url) label = "网址";
-            else if (def.ParamKind == ActionParamKind.Text) label = "文本";
-            else if (def.ParamKind == ActionParamKind.KeyCombo) label = "组合键";
-            else if (def.ParamKind == ActionParamKind.MouseClick) label = "点击设置";
-            else if (def.ParamKind == ActionParamKind.MousePoint) label = "目标坐标";
-            else if (def.ParamKind == ActionParamKind.Select) label = "选项";
+            string label = def.ParamLabel;
 
             _paramCaption = Theme.MakeLabel(label, Theme.Body, Theme.TextSecondary,
                 0, Theme.S(6), Theme.S(70), Theme.S(22));
-            // Names are at most four characters (点击设置); let the label size itself
-            // instead of clipping at a fixed width when the DPI scales the font.
+            // Native captions are at most four characters, and plugin overrides can
+            // be longer: let the label size itself instead of clipping at a fixed
+            // width when the DPI scales the font. LayoutParamFields moves the field
+            // right when the measured caption needs more room.
             _paramCaption.AutoSize = true;
             _paramHost.Controls.Add(_paramCaption);
 
             if (def.ParamKind == ActionParamKind.Count)
             {
                 _count = new MNumberBox();
-                _count.Minimum = 1;
-                _count.Maximum = 100;
+                _count.Minimum = ActionCatalog.CountMinimum;
+                _count.Maximum = ActionCatalog.CountMaximum;
                 _count.Value = ActionCatalog.ParseCount(value, 1);
                 _paramHost.Controls.Add(_count);
 
-                _paramUnit = Theme.MakeLabel("次", Theme.Caption, Theme.TextTertiary,
-                    0, Theme.S(6), Theme.S(30), Theme.S(22));
-                _paramHost.Controls.Add(_paramUnit);
+                string unit = def.ParamUnit;
+                if (unit.Length > 0)
+                {
+                    _paramUnit = Theme.MakeLabel(unit, Theme.Caption, Theme.TextTertiary,
+                        0, Theme.S(6), Theme.S(30), Theme.S(22));
+                    _paramUnit.AutoSize = true;
+                    _paramHost.Controls.Add(_paramUnit);
+                }
             }
             else if (def.ParamKind == ActionParamKind.Path || def.ParamKind == ActionParamKind.Folder)
             {

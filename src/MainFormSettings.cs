@@ -101,17 +101,16 @@ namespace CapsLockLite
                 card.Controls.Add(descLabel);
             }
 
-            if (right != null)
-            {
-                card.Controls.Add(right);
-                SettingRow row = new SettingRow();
-                row.Right = right;
-                row.Title = titleLabel;
-                row.Desc = descLabel;
-                row.Y = y;
-                row.Height = _rowHeight;
-                _rowInfos.Add(row);
-            }
+            if (right != null) card.Controls.Add(right);
+            // Also remember label-only rows (the theme chooser's heading): their
+            // text still has to reflow to the card width after a resize.
+            SettingRow rowInfo = new SettingRow();
+            rowInfo.Right = right;
+            rowInfo.Title = titleLabel;
+            rowInfo.Desc = descLabel;
+            rowInfo.Y = y;
+            rowInfo.Height = _rowHeight;
+            _rowInfos.Add(rowInfo);
 
             // Separator is painted by the card itself, so no sibling window can
             // ever erase it.
@@ -124,16 +123,19 @@ namespace CapsLockLite
             MCard card = NewCard();
             int y = 0;
 
-            _darkToggle = new MToggle();
-            _darkToggle.Size = new Size(Theme.S(40), Theme.S(20));
-            _darkToggle.CheckedChanged += delegate
+            y = AddRow(card, "主题", "六套完整配色，点选后立即应用；按 Ctrl+D 也可依次切换。", null, y);
+
+            _themePicker = new MThemePicker();
+            _themePicker.SelectedId = Theme.NormalizeId(_settings.ThemeId, _settings.DarkMode);
+            _themePicker.Location = new Point(Theme.S(18), y + Theme.S(10));
+            _themePicker.Size = new Size(Theme.S(600), Theme.S(MThemePicker.LogicalHeight));
+            _themePicker.ThemeSelected += delegate
             {
                 if (_syncing) return;
-                _settings.DarkMode = _darkToggle.Checked;
-                SaveQuiet();
-                BeginInvoke(new Action(ApplyTheme));
+                SelectTheme(_themePicker.SelectedId);
             };
-            y = AddRow(card, "深色模式", "使用深色背景与浅色文字，切换后立即生效。", _darkToggle, y);
+            card.Controls.Add(_themePicker);
+            y = _themePicker.Bottom + Theme.S(10);
 
             _reduceMotionToggle = new MToggle();
             _reduceMotionToggle.Size = new Size(Theme.S(40), Theme.S(20));
@@ -147,11 +149,6 @@ namespace CapsLockLite
                 ShowStatus(_settings.ReduceMotion ? "已减少界面动画" : "已恢复界面动画", MInfoSeverity.Info);
             };
             y = AddRow(card, "减少动画", "减少或关闭界面过渡动画，遵循系统设置。", _reduceMotionToggle, y);
-
-            _accentSwatch = new Label();
-            _accentSwatch.Size = new Size(Theme.S(22), Theme.S(22));
-            _accentSwatch.BackColor = Theme.Accent;
-            y = AddRow(card, "强调色", "跟随 Windows 系统强调色，用于按钮与选中状态。", _accentSwatch, y);
 
             _appearanceHeight = y;
             return card;
@@ -497,37 +494,52 @@ namespace CapsLockLite
             {
                 if (_syncing) return;
                 bool enabled = _startupToggle.Checked;
+                bool previous = _settings.RunAtStartup;
                 bool applied;
                 PauseEngine();
                 try { applied = StartupManager.Apply(enabled, _settings.StartMinimized); }
                 finally { ResumeEngine(); }
                 if (!applied)
                 {
-                    _settings.RunAtStartup = false;
+                    // Failure changes nothing: turning off must not uncheck a task
+                    // that is still registered, and enabling must stay unchecked.
+                    _settings.RunAtStartup = previous;
                     _syncing = true;
-                    _startupToggle.Checked = false;
+                    _startupToggle.Checked = previous;
                     _syncing = false;
                     SaveQuiet();
-                    ShowStatus("系统拒绝写入开机启动项：" + StartupManager.LastError, MInfoSeverity.Error);
+                    ShowStatus("无法" + (enabled ? "创建" : "关闭") + "计划任务开机启动：" + StartupManager.LastError, MInfoSeverity.Error);
                     return;
                 }
                 _settings.RunAtStartup = enabled;
                 SaveQuiet();
             };
-            y = AddRow(card, "开机自动启动", "登录 Windows 后自动运行，仅写入当前用户。", _startupToggle, y);
+            y = AddRow(card, "开机自动启动", "登录 Windows 后由计划任务自动运行，只影响当前用户，使用普通权限。", _startupToggle, y);
 
             _minimizedToggle = new MToggle();
             _minimizedToggle.Size = new Size(Theme.S(40), Theme.S(20));
             _minimizedToggle.CheckedChanged += delegate
             {
                 if (_syncing) return;
-                _settings.StartMinimized = _minimizedToggle.Checked;
+                bool next = _minimizedToggle.Checked;
+                bool previous = _settings.StartMinimized;
+                if (next == previous) return;
                 if (_settings.RunAtStartup)
                 {
+                    bool applied;
                     PauseEngine();
-                    try { StartupManager.Apply(true, _settings.StartMinimized); }
+                    try { applied = StartupManager.Apply(true, next); }
                     finally { ResumeEngine(); }
+                    if (!applied)
+                    {
+                        _syncing = true;
+                        _minimizedToggle.Checked = previous;
+                        _syncing = false;
+                        ShowStatus("无法更新计划任务的启动参数：" + StartupManager.LastError, MInfoSeverity.Error);
+                        return;
+                    }
                 }
+                _settings.StartMinimized = next;
                 SaveQuiet();
             };
             y = AddRow(card, "启动时最小化", "启动后只显示托盘图标，不弹出窗口。", _minimizedToggle, y);
@@ -641,20 +653,24 @@ namespace CapsLockLite
             int padX = Theme.S(18);
             foreach (SettingRow row in _rowInfos)
             {
-                if (row.Right == null) continue;
-
                 // Right control keeps a fixed margin from the card edge; text gets
                 // the remaining width so it can never run underneath it.
-                int x = card.ClientSize.Width - padX - row.Right.Width;
-                row.Right.Location = new Point(
-                    Math.Max(padX + Theme.S(80), x),
-                    row.Y + row.Height / 2 - row.Right.Height / 2);
-
-                int textWidth = Math.Max(Theme.S(80),
-                    row.Right.Left - padX - Theme.S(16));
+                int textWidth = Math.Max(Theme.S(80), card.ClientSize.Width - padX * 2);
+                if (row.Right != null)
+                {
+                    int x = card.ClientSize.Width - padX - row.Right.Width;
+                    row.Right.Location = new Point(
+                        Math.Max(padX + Theme.S(80), x),
+                        row.Y + row.Height / 2 - row.Right.Height / 2);
+                    textWidth = Math.Max(Theme.S(80), row.Right.Left - padX - Theme.S(16));
+                }
                 if (row.Title != null) row.Title.Width = textWidth;
                 if (row.Desc != null) row.Desc.Width = textWidth;
             }
+
+            if (_themePicker != null)
+                _themePicker.SetBounds(padX, _themePicker.Top,
+                    Math.Max(Theme.S(200), card.ClientSize.Width - padX * 2), Theme.S(MThemePicker.LogicalHeight));
 
             if (_configPath != null)
                 _configPath.Width = Math.Max(Theme.S(120), card.ClientSize.Width - padX * 2);
@@ -665,7 +681,7 @@ namespace CapsLockLite
             _syncing = true;
             try
             {
-                if (_darkToggle != null) _darkToggle.Checked = _settings.DarkMode;
+                if (_themePicker != null) _themePicker.SelectedId = Theme.NormalizeId(_settings.ThemeId, _settings.DarkMode);
                 if (_reduceMotionToggle != null) _reduceMotionToggle.Checked = _settings.ReduceMotion;
                 Motion.ReduceMotion = _settings.ReduceMotion;
                 if (_startupToggle != null) _startupToggle.Checked = _settings.RunAtStartup;
@@ -700,8 +716,6 @@ namespace CapsLockLite
                 }
                 if (_configPath != null)
                     _configPath.Text = PathDisplay.Friendly(ConfigStore.DisplayConfigPath);
-                if (_accentSwatch != null)
-                    _accentSwatch.BackColor = Theme.Accent;
             }
             finally { _syncing = false; }
         }
@@ -752,7 +766,7 @@ namespace CapsLockLite
             string[,] shortcuts = new string[,]
             {
                 { "Ctrl + N", "新增快捷键",   "Esc",      "清空筛选" },
-                { "Ctrl + F", "搜索",         "Ctrl + D", "切换深色模式" },
+                { "Ctrl + F", "搜索",         "Ctrl + D", "切换下一套主题" },
                 { "Enter",    "编辑选中",     "Space",    "启用 / 停用" },
                 { "Del",      "删除选中",     "F5",       "重新加载配置" },
                 { "Ctrl/Shift", "点选 / 连选", "Ctrl + A", "全选" },

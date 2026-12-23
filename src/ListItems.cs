@@ -24,7 +24,7 @@ namespace CapsLockLite
             float knob = track.Height - Theme.SF(4f);
             float x = on ? track.Right - knob - Theme.SF(2f) : track.Left + Theme.SF(2f);
             Color knobColor = !enabled ? Theme.TextDisabled
-                : on ? Theme.OnAccent : Theme.TextSecondary;
+                : on ? Theme.ToggleKnob : Theme.TextSecondary;
             using (SolidBrush b = new SolidBrush(knobColor))
                 g.FillEllipse(b, new RectangleF(x, track.Top + Theme.SF(2f), knob, knob));
         }
@@ -43,18 +43,28 @@ namespace CapsLockLite
         public static void Selection(Graphics g, Rectangle bounds, bool hovered, float progress, int inset, bool indicator)
         {
             float t = Math.Max(0f, Math.Min(1f, progress));
-            if (t > 0.001f || hovered)
+            // Dense lists stay calm: resting rows have no separate plate at all,
+            // so they read as one continuous surface. Hover is only a quiet
+            // transient wash. Selection is the one state that gets a frame: a
+            // glass wash plus a crisp outline (and the rail marker where the row
+            // type supports it). Resting, hovered and selected are unambiguous.
+            if (hovered || t > 0.001f)
             {
                 RectangleF fill = new RectangleF(bounds.X + Theme.SF(inset), bounds.Y + Theme.SF(2f),
                     bounds.Width - Theme.SF(inset * 2), bounds.Height - Theme.SF(4f));
-                Color baseFill = hovered ? Theme.SurfaceHover : Theme.Surface;
-                Color fillColor = t > 0.001f ? Theme.Blend(baseFill, Theme.SurfaceAlt, t) : baseFill;
-                Theme.FillRound(g, fill, Theme.SF(Theme.RadiusChip), fillColor);
+                Color resting = hovered ? Theme.RowHover : Theme.Surface;
+                Color fillColor = t > 0.001f ? Theme.Blend(resting, Theme.RowSelected, t) : resting;
+                Theme.FillRound(g, fill, Theme.SF(Theme.RadiusRow), fillColor);
+                if (t > 0.001f)
+                {
+                    Theme.StrokeRound(g, fill, Theme.SF(Theme.RadiusRow),
+                        Theme.Alpha(Theme.RowSelectedBorder, (int)Math.Round(255f * t)), 1f);
+                }
             }
             if (indicator && t > 0.001f)
             {
-                RectangleF bar = new RectangleF(bounds.X + Theme.SF(3f),
-                    bounds.Y + (bounds.Height - Theme.SF(18f)) / 2f, Theme.SF(3f), Theme.SF(18f));
+                RectangleF bar = new RectangleF(bounds.X + Theme.SF(inset + 4f),
+                    bounds.Y + (bounds.Height - Theme.SF(20f)) / 2f, Theme.SF(3f), Theme.SF(20f));
                 Theme.FillRound(g, bar, Theme.SF(1.5f), Theme.Alpha(Theme.Accent, (int)Math.Round(255f * t)));
             }
         }
@@ -92,11 +102,13 @@ namespace CapsLockLite
     {
         private readonly KeyMapping _mapping;
         private readonly bool _shadowed;
+        private readonly bool _favorite;
 
-        public MappingListItem(KeyMapping mapping, bool shadowed)
+        public MappingListItem(KeyMapping mapping, bool shadowed, bool favorite)
         {
             _mapping = mapping;
             _shadowed = shadowed;
+            _favorite = favorite;
         }
 
         public KeyMapping Mapping { get { return _mapping; } }
@@ -170,10 +182,14 @@ namespace CapsLockLite
             int typeHeight = Theme.S(20);
             Rectangle typeRect = new Rectangle(toggle.X - Theme.S(12) - typeWidth,
                 bounds.Y + (bounds.Height - typeHeight) / 2, typeWidth, typeHeight);
+            // Native shortcuts use a quiet neutral tag; actions that come from a
+            // macro or plugin use the theme's glass wash so their origin is
+            // recognizable without introducing a second loud accent colour.
+            bool isExtension = actionType == "宏" || actionType == "插件";
             RowPaint.Chip(g, typeRect, actionType, Theme.Caption,
-                isMacro ? Theme.AccentSoft : Color.Transparent,
-                isMacro ? Theme.Alpha(Theme.Accent, 90) : Theme.Stroke,
-                !on ? Theme.TextDisabled : (isMacro ? Theme.Accent : Theme.TextSecondary));
+                isExtension ? Theme.AccentSoft : Theme.SurfaceAlt,
+                isExtension ? Theme.Alpha(Theme.Accent, 90) : Color.Empty,
+                !on ? Theme.TextDisabled : (isExtension ? Theme.Accent : Theme.TextSecondary));
 
             // A row that repeats an earlier trigger can never fire (the Caps layer
             // takes the first match, the OS rejects the second global hotkey), so
@@ -202,12 +218,18 @@ namespace CapsLockLite
             Rectangle chipRect = new Rectangle(chipX, chipY, chipWidth, chipHeight);
 
             RowPaint.Chip(g, chipRect, trigger, Theme.KeyCap,
-                on ? Theme.Layer : Theme.Surface,
+                on ? Theme.SurfaceAlt : Theme.Row,
                 on ? Theme.Stroke : Theme.Stroke,
                 on ? Theme.TextPrimary : Theme.TextDisabled,
                 chipFits ? ChipTextFlags : ChipTextFlagsTrimmed);
 
             int textX = chipRect.Right + Theme.S(14);
+            if (_favorite)
+            {
+                FavoriteVisual.DrawSmallStar(g, textX + Theme.S(6), bounds.Y + bounds.Height / 2f,
+                    Theme.SF(6f), on ? FavoriteVisual.StarFill : FavoriteVisual.Outline);
+                textX += Theme.S(19);
+            }
             int textWidth = Math.Max(Theme.S(40), rightEdge - Theme.S(10) - textX);
             Rectangle textRect = new Rectangle(textX, bounds.Y, textWidth, bounds.Height);
             TextRenderer.DrawText(g, _mapping.ActionText, on ? Theme.Body : Theme.Body, textRect,
@@ -259,7 +281,7 @@ namespace CapsLockLite
                 int w = size.Width + Theme.S(12);
                 Rectangle keyRect = new Rectangle(bounds.Right - padding - w,
                     bounds.Y + (bounds.Height - Theme.S(22)) / 2, w, Theme.S(22));
-                RowPaint.Chip(g, keyRect, _shortcut, Theme.Caption, Theme.Layer, Theme.Stroke,
+                RowPaint.Chip(g, keyRect, _shortcut, Theme.Caption, Theme.SurfaceAlt, Color.Empty,
                     Theme.TextSecondary);
                 rightReserve = w + Theme.S(12);
             }
@@ -331,10 +353,29 @@ namespace CapsLockLite
             int textX = bounds.X + Theme.S(16);
             int textWidth = Math.Max(Theme.S(60), countRect.X - Theme.S(12) - textX);
 
+            // Capability tag in the same glass-wash bubble family as the extension
+            // type tags in the shortcut list. Only plugins that actually expose a
+            // settings page get it; it hugs the measured name and reserves its own
+            // width so a long name ellipsizes before it can ever cover the tag.
+            bool configurable = _plugin.IsLoaded && _plugin.HasSettings;
+            const string capability = "设置";
+            int tagWidth = Theme.Measure(capability, Theme.Caption).Width + Theme.S(18);
+            int tagGap = Theme.S(8);
+            int titleWidth = configurable
+                ? Math.Max(Theme.S(24), textWidth - tagWidth - tagGap) : textWidth;
+
             Theme.DrawText(g, _plugin.Name, Theme.BodyStrong,
-                new Rectangle(textX, bounds.Y + Theme.S(6), textWidth, Theme.S(22)),
+                new Rectangle(textX, bounds.Y + Theme.S(6), titleWidth, Theme.S(22)),
                 Theme.TextPrimary,
                 TextFormatFlags.EndEllipsis | TextFormatFlags.PreserveGraphicsClipping);
+            if (configurable)
+            {
+                int shownName = Math.Min(titleWidth, Theme.Measure(_plugin.Name, Theme.BodyStrong).Width);
+                Rectangle tagRect = new Rectangle(textX + shownName + tagGap,
+                    bounds.Y + Theme.S(7), tagWidth, Theme.S(20));
+                RowPaint.Chip(g, tagRect, capability, Theme.Caption,
+                    Theme.AccentSoft, Theme.Alpha(Theme.Accent, 90), Theme.Accent);
+            }
 
             string meta = _plugin.IsLoaded
                 ? _plugin.Id + "  ·  v" + _plugin.Version
@@ -346,19 +387,17 @@ namespace CapsLockLite
                 TextFormatFlags.EndEllipsis | TextFormatFlags.PreserveGraphicsClipping);
 
             RowPaint.Chip(g, countRect, countText, Theme.Caption,
-                Theme.Layer, Theme.Stroke, Theme.TextSecondary);
+                Theme.SurfaceAlt, Color.Empty, Theme.TextSecondary);
 
             if (_plugin.IsLoaded)
             {
                 RowPaint.Chip(g, statusRect, "已加载", Theme.Caption,
-                    Theme.IsDark ? Theme.Blend(Theme.Success, Theme.Background, 0.84f)
-                                 : Color.FromArgb(240, 250, 240),
-                    Color.Empty, Theme.Success);
+                    Theme.SuccessSoft, Color.Empty, Theme.Success);
             }
             else if (!_plugin.Trusted)
             {
                 RowPaint.Chip(g, statusRect, "未信任", Theme.Caption,
-                    Theme.Layer, Color.Empty, Theme.Warning);
+                    Theme.WarningSoft, Color.Empty, Theme.Warning);
             }
             else
             {
@@ -422,7 +461,7 @@ namespace CapsLockLite
             else if (_bound > 0)
             {
                 RowPaint.Chip(g, usedRect, "被 " + _bound + " 个快捷键使用", Theme.Caption,
-                    Theme.Layer, Theme.Stroke, Theme.TextSecondary);
+                    Theme.SurfaceAlt, Color.Empty, Theme.TextSecondary);
             }
             else
             {

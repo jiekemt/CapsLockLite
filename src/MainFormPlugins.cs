@@ -21,12 +21,8 @@ namespace CapsLockLite
         private Label _pluginDirLabel;
         private Label _pluginCountLabel;
         private Label _pluginHintLabel;
-        private MButton _pluginImportButton;
         private MButton _pluginReloadButton;
         private MButton _pluginOpenButton;
-        private MButton _pluginRemoveButton;
-        private MButton _pluginSettingsButton;
-        private MButton _pluginTrustButton;
         private ToolTip _pluginTip;
 
         // Second-level page provided by one plugin.
@@ -71,36 +67,22 @@ namespace CapsLockLite
 
             _pluginTip = new ToolTip();
 
-            _pluginImportButton = MakePluginButton("导入插件…", MButtonKind.Primary,
-                delegate { ImportPlugins(); });
+            // Only page-level maintenance lives on the toolbar. Import, trust,
+            // settings and unload remain available from their context actions
+            // (and drag/drop, double-click or Delete) without six look-alike buttons.
             _pluginReloadButton = MakePluginButton("重新加载", MButtonKind.Secondary,
                 delegate { ReloadPlugins(true); });
             _pluginOpenButton = MakePluginButton("打开目录", MButtonKind.Secondary,
                 delegate { OpenPluginFolder(); });
-            _pluginRemoveButton = MakePluginButton("卸载", MButtonKind.Danger,
-                delegate { RemovePlugin(); });
-            _pluginRemoveButton.Enabled = false;
-
-            _pluginSettingsButton = MakePluginButton("设置", MButtonKind.Secondary,
-                delegate { OpenPluginSettings(); });
-            _pluginSettingsButton.Enabled = false;
-
-            _pluginTrustButton = MakePluginButton("信任", MButtonKind.Secondary,
-                delegate { TrustSelectedPlugin(); });
-            _pluginTrustButton.Enabled = false;
-
-            page.Controls.Add(_pluginImportButton);
             page.Controls.Add(_pluginReloadButton);
             page.Controls.Add(_pluginOpenButton);
-            page.Controls.Add(_pluginRemoveButton);
-            page.Controls.Add(_pluginSettingsButton);
-            page.Controls.Add(_pluginTrustButton);
 
             _pluginListCard = new MCard();
             _pluginListCard.Padding = new Padding(1);
-            // Square corners: the list is full-bleed, so a rounded card would show a
-            // mismatched corner ring at all four corners (same as the shortcut list).
-            _pluginListCard.Radius = 0;
+            // Same rounded raised surface as the shortcut list: the full-bleed list
+            // child is clipped to the concentric inner radius instead of using
+            // square corners of its own.
+            _pluginListCard.Radius = Theme.RadiusCard;
             page.Controls.Add(_pluginListCard);
 
             _pluginList = new MListView();
@@ -108,7 +90,7 @@ namespace CapsLockLite
             _pluginList.HeaderHeight = Theme.S(38);
             _pluginList.MultiSelect = true;
             _pluginList.AllowReorder = true;
-            _pluginList.EmptyText = "还没有插件\r\n点“导入插件…”，或把 .cs / .zip 拖进窗口";
+            _pluginList.EmptyText = "还没有插件\r\n把 .cs / .zip 拖进窗口，或右键空白处选择“导入插件…”";
             _pluginList.HeaderPainter = delegate(Graphics g, Rectangle r)
             {
                 Theme.Prepare(g);
@@ -131,6 +113,7 @@ namespace CapsLockLite
             _pluginList.ItemDeleteRequested += delegate { RemovePlugin(); };
             _pluginList.ItemsReordered += delegate(object sender, MListReorderEventArgs e) { ReorderPlugins(e); };
             _pluginListCard.Controls.Add(_pluginList);
+            Theme.ClipToRounded(_pluginList, Theme.RadiusCard - 1);
 
             _pluginCountLabel = Theme.MakeLabel("共 0 个插件", Theme.Caption, Theme.TextTertiary,
                 0, 0, Theme.S(200), Theme.S(18));
@@ -187,25 +170,13 @@ namespace CapsLockLite
             int gap = Theme.S(8);
             int right = w;
 
-            int removeW = Theme.S(72);
-            int settingsW = Theme.S(72);
             int openW = Theme.S(84);
             int reloadW = Theme.S(84);
-            int importW = Theme.S(104);
-            int trustW = Theme.S(64);
 
-            _pluginRemoveButton.SetBounds(right - removeW, 0, removeW, ctrl);
-            right -= removeW + gap;
-            _pluginSettingsButton.SetBounds(right - settingsW, 0, settingsW, ctrl);
-            right -= settingsW + gap;
             _pluginOpenButton.SetBounds(right - openW, 0, openW, ctrl);
             right -= openW + gap;
             _pluginReloadButton.SetBounds(right - reloadW, 0, reloadW, ctrl);
             right -= reloadW + gap;
-            _pluginImportButton.SetBounds(right - importW, 0, importW, ctrl);
-            right -= importW + gap;
-            _pluginTrustButton.SetBounds(right - trustW, 0, trustW, ctrl);
-            right -= trustW + gap;
 
             int dirLeft = 0;
             int dirWidth = Math.Max(Theme.S(60), right - dirLeft);
@@ -357,28 +328,9 @@ namespace CapsLockLite
 
         private void UpdatePluginButtons()
         {
-            if (_pluginRemoveButton == null) return;
-            List<PluginStatus> selected = SelectedPlugins;
-            PluginStatus plugin = SelectedPlugin;
-
-            _pluginImportButton.Enabled = true;
+            if (_pluginReloadButton == null) return;
             _pluginReloadButton.Enabled = true;
-            _pluginOpenButton.Enabled = true;
-            _pluginRemoveButton.Enabled = selected.Count > 0 && !_pluginSettingsOpen;
-            if (_pluginSettingsButton != null)
-                _pluginSettingsButton.Enabled = selected.Count == 1
-                    && !_pluginSettingsOpen && plugin.HasSettings;
-            if (_pluginTrustButton != null)
-            {
-                bool anyTrustable = false;
-                for (int i = 0; i < selected.Count; i++)
-                {
-                    PluginStatus candidate = selected[i];
-                    if (candidate != null && candidate.FileExists && !candidate.IsLoaded
-                        && !candidate.Trusted) { anyTrustable = true; break; }
-                }
-                _pluginTrustButton.Enabled = anyTrustable && !_pluginSettingsOpen;
-            }
+            if (_pluginOpenButton != null) _pluginOpenButton.Enabled = true;
         }
 
         /// <summary>
@@ -914,15 +866,18 @@ namespace CapsLockLite
             PluginStatus plugin = SelectedPlugin;
             if (plugin == null || _pluginSettingsOpen) return;
 
-            IPluginWithSettings provider = plugin.Instance as IPluginWithSettings;
-            if (provider == null)
+            IPluginWithSettingsSchema schemaProvider = plugin.Instance as IPluginWithSettingsSchema;
+            IPluginWithSettings legacyProvider = plugin.Instance as IPluginWithSettings;
+            if (schemaProvider == null && legacyProvider == null)
             {
                 ShowStatus("该插件没有提供设置页。", MInfoSeverity.Info);
                 return;
             }
 
-            IPluginSettingsPage page;
-            Control view;
+            IPluginSettingsPage page = null;
+            Control view = null;
+            string pageTitle = null;
+            string subtitle = plugin.Name;
             PluginSettingsStore store = new PluginSettingsStore(plugin.Id);
             PluginSettingsContext context = new PluginSettingsContext(plugin.Id, store, this,
                 delegate(string message) { ShowStatus(message, MInfoSeverity.Info); },
@@ -930,13 +885,38 @@ namespace CapsLockLite
 
             try
             {
-                page = provider.CreateSettingsPage();
-                if (page == null)
+                if (schemaProvider != null)
                 {
-                    ShowStatus("该插件没有提供设置页。", MInfoSeverity.Info);
-                    return;
+                    // Preferred path: the plugin supplies only field descriptions;
+                    // every pixel and every stored value is handled by the host.
+                    PluginSettingsSchema schema = schemaProvider.CreateSettingsSchema();
+                    if (schema == null)
+                    {
+                        ShowStatus("该插件没有提供设置页。", MInfoSeverity.Info);
+                        return;
+                    }
+                    string error;
+                    if (!PluginSettingsSchemaRules.Validate(schema, plugin.Instance, out error))
+                    {
+                        ShowStatus("插件设置描述无效：" + error, MInfoSeverity.Error);
+                        return;
+                    }
+                    view = new PluginSchemaSettingsView(schema, context, plugin.Instance);
+                    pageTitle = schema.Title;
+                    subtitle = plugin.Name + " · 由 CapsLockLite 统一绘制 · 随当前主题";
                 }
-                view = page.CreateView(context);
+                else
+                {
+                    page = legacyProvider.CreateSettingsPage();
+                    if (page == null)
+                    {
+                        ShowStatus("该插件没有提供设置页。", MInfoSeverity.Info);
+                        return;
+                    }
+                    view = page.CreateView(context);
+                    pageTitle = page.Title;
+                    subtitle = plugin.Name + " · 插件自绘设置页（旧接口）";
+                }
             }
             catch (Exception ex)
             {
@@ -951,13 +931,33 @@ namespace CapsLockLite
                 return;
             }
 
+            PluginSchemaSettingsView hostedView = view as PluginSchemaSettingsView;
+            if (hostedView != null)
+            {
+                string refreshId = plugin.Id;
+                hostedView.RefreshRequested += delegate
+                {
+                    if (IsDisposed || !IsHandleCreated) return;
+                    try
+                    {
+                        BeginInvoke((MethodInvoker)delegate
+                        {
+                            if (IsDisposed || !_pluginSettingsOpen || _pluginSettingsPluginId != refreshId) return;
+                            ClosePluginSettings();
+                            PluginStatus refreshed = SelectedPlugin;
+                            if (refreshed != null && refreshed.Id == refreshId) OpenPluginSettings();
+                        });
+                    }
+                    catch (InvalidOperationException) { }
+                };
+            }
             _pluginSettingsPluginId = plugin.Id;
             _pluginSettingsPage = page;
             _pluginSettingsContext = context;
             _pluginSettingsView = view;
 
-            _pluginSettingsTitle.Text = string.IsNullOrEmpty(page.Title) ? plugin.Name : page.Title;
-            _pluginSettingsSubtitle.Text = plugin.Name + " · 由插件提供的设置页";
+            _pluginSettingsTitle.Text = string.IsNullOrEmpty(pageTitle) ? plugin.Name : pageTitle;
+            _pluginSettingsSubtitle.Text = subtitle;
 
             _pluginSettingsScroll.SetView(view);
 
@@ -1033,12 +1033,8 @@ namespace CapsLockLite
             if (_pluginCountLabel != null) _pluginCountLabel.Visible = visible;
             if (_pluginHintLabel != null) _pluginHintLabel.Visible = visible;
             if (_pluginDirLabel != null) _pluginDirLabel.Visible = visible;
-            if (_pluginImportButton != null) _pluginImportButton.Visible = visible;
             if (_pluginReloadButton != null) _pluginReloadButton.Visible = visible;
             if (_pluginOpenButton != null) _pluginOpenButton.Visible = visible;
-            if (_pluginRemoveButton != null) _pluginRemoveButton.Visible = visible;
-            if (_pluginSettingsButton != null) _pluginSettingsButton.Visible = visible;
-            if (_pluginTrustButton != null) _pluginTrustButton.Visible = visible;
         }
 
         private void ShowPluginDetails()
@@ -1056,13 +1052,13 @@ namespace CapsLockLite
             body.AppendLine();
             body.AppendLine("说明：");
             body.AppendLine(plugin.Description.Length > 0 ? plugin.Description : "（未填写）");
-            body.AppendLine("设置页：" + (plugin.HasSettings ? "由插件提供（点“设置”进入）" : "无"));
+            body.AppendLine("设置页：" + (plugin.HasSettings ? "由插件提供（双击此插件，或右键选择“插件设置…”进入）" : "无"));
 
             if (!plugin.Trusted)
             {
                 body.AppendLine();
                 body.AppendLine("该文件尚未信任，不会被加载或执行。");
-                body.AppendLine("请先阅读源码并确认来源，再点击“信任”。");
+                body.AppendLine("请先阅读源码并确认来源，再右键此插件选择“信任此插件…”。");
             }
             else if (plugin.IsLoaded)
             {

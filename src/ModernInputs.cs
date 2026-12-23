@@ -105,7 +105,7 @@ namespace CapsLockLite
             _inner = new TextBox();
             _inner.BorderStyle = BorderStyle.None;
             _inner.Font = Theme.Body;
-            _inner.BackColor = Theme.Surface;
+            _inner.BackColor = Theme.Field;
             _inner.ForeColor = Theme.TextPrimary;
             _inner.TextChanged += delegate { Invalidate(); OnTextChanged(EventArgs.Empty); };
             _inner.GotFocus += delegate { _focused = true; Invalidate(); };
@@ -153,7 +153,7 @@ namespace CapsLockLite
             set
             {
                 _inner.ReadOnly = value;
-                _inner.BackColor = Theme.Surface;
+                _inner.BackColor = Theme.Field;
                 Invalidate();
             }
         }
@@ -162,7 +162,7 @@ namespace CapsLockLite
         {
             Font = Theme.Body;
             _inner.Font = Theme.Body;
-            _inner.BackColor = Theme.Surface;
+            _inner.BackColor = Theme.Field;
             _inner.ForeColor = Theme.TextPrimary;
             BackColor = Color.Transparent;
             Height = Theme.S(Theme.CtrlHeight);
@@ -201,7 +201,7 @@ namespace CapsLockLite
         {
             Theme.Prepare(e.Graphics);
             RectangleF shell = new RectangleF(0, 0, Width, Height);
-            Theme.FillRound(e.Graphics, shell, Theme.SF(Theme.RadiusControl), Theme.Surface);
+            Theme.FillRound(e.Graphics, shell, Theme.SF(Theme.RadiusControl), Theme.Field);
             Theme.StrokeRound(e.Graphics, shell, Theme.SF(Theme.RadiusControl),
                 _focused ? Theme.Accent : Theme.Stroke, _focused ? 1.6f : 1f);
         }
@@ -241,7 +241,7 @@ namespace CapsLockLite
             _inner.ScrollBars = ScrollBars.None;
             _inner.WordWrap = true;
             _inner.Font = Theme.Body;
-            _inner.BackColor = Theme.Surface;
+            _inner.BackColor = Theme.Field;
             _inner.ForeColor = Theme.TextPrimary;
             _inner.TextChanged += delegate { Invalidate(); OnTextChanged(EventArgs.Empty); };
             _inner.GotFocus += delegate { _focused = true; Invalidate(); };
@@ -274,7 +274,7 @@ namespace CapsLockLite
                 _monospace = value;
                 Font = value ? Theme.Mono : Theme.Body;
                 _inner.Font = Font;
-                _inner.BackColor = Theme.Surface;
+                _inner.BackColor = Theme.Field;
                 Invalidate();
             }
         }
@@ -283,7 +283,7 @@ namespace CapsLockLite
         {
             Font = _monospace ? Theme.Mono : Theme.Body;
             _inner.Font = Font;
-            _inner.BackColor = Theme.Surface;
+            _inner.BackColor = Theme.Field;
             _inner.ForeColor = Theme.TextPrimary;
             BackColor = Color.Transparent;
             PositionInner();
@@ -312,7 +312,7 @@ namespace CapsLockLite
         {
             Theme.Prepare(e.Graphics);
             RectangleF shell = new RectangleF(0, 0, Width, Height);
-            Theme.FillRound(e.Graphics, shell, Theme.SF(Theme.RadiusControl), Theme.Surface);
+            Theme.FillRound(e.Graphics, shell, Theme.SF(Theme.RadiusControl), Theme.Field);
             Theme.StrokeRound(e.Graphics, shell, Theme.SF(Theme.RadiusControl),
                 _focused ? Theme.Accent : Theme.Stroke, _focused ? 1.6f : 1f);
             PaintBar(e.Graphics);
@@ -531,7 +531,7 @@ namespace CapsLockLite
             Theme.Prepare(e.Graphics);
             Graphics g = e.Graphics;
             RectangleF shell = new RectangleF(0, 0, Width, Height);
-            Theme.FillRound(g, shell, Theme.SF(Theme.RadiusControl), Theme.Surface);
+            Theme.FillRound(g, shell, Theme.SF(Theme.RadiusControl), Theme.Field);
             Theme.StrokeRound(g, shell, Theme.SF(Theme.RadiusControl),
                 _focused ? Theme.Accent : Theme.Stroke, _focused ? 1.6f : 1f);
 
@@ -566,7 +566,7 @@ namespace CapsLockLite
             {
                 int x0 = area.X + PrefixWidth(g, text, SelStart);
                 int x1 = area.X + PrefixWidth(g, text, SelEnd);
-                using (SolidBrush backdrop = new SolidBrush(Color.FromArgb(90, Theme.Accent)))
+                using (SolidBrush backdrop = new SolidBrush(Theme.Alpha(Theme.IsDark ? Theme.Accent : Theme.AccentBorder, 100)))
                     g.FillRectangle(backdrop, x0, area.Y + Theme.S(4), Math.Max(1, x1 - x0), area.Height - Theme.S(8));
             }
             TextRenderer.DrawText(g, text, Font, area, Theme.TextPrimary,
@@ -988,7 +988,7 @@ namespace CapsLockLite
             TabStop = false;
             Font = Theme.Body;
             _font = Theme.Body;
-            BackColor = Theme.Surface;
+            BackColor = Theme.Field;
             _lineHeight = MTextLayout.LineHeight(Theme.Body);
         }
 
@@ -1019,7 +1019,7 @@ namespace CapsLockLite
         {
             _font = Font == null ? Theme.Body : Font;
             _lineHeight = MTextLayout.LineHeight(_font);
-            BackColor = Theme.Surface;
+            BackColor = Theme.Field;
             Rewrap();
             Invalidate();
         }
@@ -1076,7 +1076,7 @@ namespace CapsLockLite
             Theme.Prepare(e.Graphics);
             Graphics g = e.Graphics;
             Theme.FillRound(g, new RectangleF(0, 0, Width, Height),
-                Theme.SF(Theme.RadiusControl), Theme.Surface);
+                Theme.SF(Theme.RadiusControl), Theme.Field);
 
             Rectangle clip = new Rectangle(Pad, Pad, Math.Max(0, Width - Pad * 2 - BarZone), Math.Max(0, Height - Pad * 2));
             Region old = g.Clip;

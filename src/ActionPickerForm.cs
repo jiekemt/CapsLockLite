@@ -71,8 +71,7 @@ namespace CapsLockLite
 
             MCard card = new MCard();
             card.Padding = new Padding(1);
-            // Full-bleed list: a rounded card would leave a corner ring behind it.
-            card.Radius = 0;
+            card.Radius = Theme.RadiusCard;
             Controls.Add(card);
 
             _list = new MListView();
@@ -80,6 +79,7 @@ namespace CapsLockLite
             _list.EmptyText = "没有匹配的动作";
             _list.ItemActivated += delegate { Accept(); };
             card.Controls.Add(_list);
+            Theme.ClipToRounded(_list, Theme.RadiusCard - 1);
             _typeFilter.SelectedIndexChanged += delegate
             {
                 RefreshList(false);
@@ -101,7 +101,10 @@ namespace CapsLockLite
 
             // layout
             _search.SetBounds(Theme.S(24), top, ClientSize.Width - Theme.S(48), Theme.S(Theme.CtrlHeight));
-            _typeFilter.SetBounds(Theme.S(24), top + Theme.S(44), Theme.S(336), Theme.S(32));
+            // Match the search field and list card exactly: all three share the
+            // same 24px outer inset, so the gutter on both sides is identical
+            // instead of leaving the old 336px filter short on the right.
+            _typeFilter.SetBounds(Theme.S(24), top + Theme.S(44), ClientSize.Width - Theme.S(48), Theme.S(32));
             card.SetBounds(Theme.S(24), top + Theme.S(84), ClientSize.Width - Theme.S(48),
                 Math.Max(Theme.S(120), ClientSize.Height - top - Theme.S(84) - Theme.S(76)));
             _list.SetBounds(1, 1, card.ClientSize.Width - 1, card.ClientSize.Height - 1);

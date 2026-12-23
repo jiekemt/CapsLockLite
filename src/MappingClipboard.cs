@@ -19,7 +19,14 @@ namespace CapsLockLite
             if (source == null) return copy;
             foreach (KeyMapping mapping in source)
             {
-                if (mapping != null) copy.Add(mapping.Clone());
+                if (mapping != null)
+                {
+                    KeyMapping clone = mapping.Clone();
+                    // Copy gives the shortcut, not its lock. Pasting onto another chord
+                    // creates an ordinary record; the original star is unaffected.
+                    clone.Favorite = false;
+                    copy.Add(clone);
+                }
             }
             return copy;
         }
@@ -52,6 +59,7 @@ namespace CapsLockLite
                 if (source == null) continue;
                 KeyMapping copy = source.Clone();
                 copy.Id = Guid.NewGuid().ToString("N");
+                copy.Favorite = false;
                 list.Insert(index, copy);
                 pasted.Add(copy);
                 index++;

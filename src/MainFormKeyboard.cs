@@ -13,14 +13,10 @@ namespace CapsLockLite
     /// </summary>
     internal sealed partial class MainForm
     {
-        private const string KeysHintFull = "Ctrl/Shift 多选 · 拖动主键搬运 · 拖动排序 · 双击编辑 · 右键更多";
-        private const string KeysHintMedium = "拖动排序 · 双击编辑 · 右键更多";
-        private const string KeysHintShort = "双击编辑 · 右键更多";
+        private const string KeysHintFull = "Ctrl/Shift 多选 · 点亮修饰键后 Alt+点击 收藏 · 拖动主键搬运 · 双击编辑 · 右键更多";
+        private const string KeysHintMedium = "点亮修饰键后 Alt+点击 收藏 · 拖动排序 · 双击编辑 · 右键更多";
+        private const string KeysHintShort = "Alt+点击收藏 · 右键更多";
 
-        private const int KeyboardFrames = 20;
-        private const int MouseExpandMs = 260;
-        private const int MouseCollapseMs = 220;
-        private const int MouseRailMs = 140;
 
         private Panel _keyboardHost;
         private MKeyboardView _keyboard;
@@ -31,9 +27,8 @@ namespace CapsLockLite
         private bool _keyboardExpanded = true;
 
         private MMousePad _mousePad;
-        private bool _mousePadCollapsed;
-        private float _mouseProgress;      // 0 = open card, 1 = card fully collapsed (zero width)
-        private float _mouseRailProgress;  // 0 = rail hidden, 1 = rail fully extended
+        private bool _mouseExpanded = true;
+        private float _mouseProgress = 1f; // spring openness: 0 = docked rail, 1 = full card
         private MotionHandle _mouseAnim;
 
         private bool _filterCaps;
@@ -49,7 +44,6 @@ namespace CapsLockLite
         {
             _keyboardHeader = new MKeyboardHeader();
             _keyboardHeader.Toggled += delegate { ToggleKeyboard(); };
-            page.Controls.Add(_keyboardHeader);
 
             // Buffered so resizing the clipping host every animation frame never
             // flashes the background between the old and new keyboard height.
@@ -65,6 +59,7 @@ namespace CapsLockLite
             _keyboard.SelectionChanged += delegate { OnKeyboardSelectionChanged(); };
             _keyboard.KeyActivated += delegate { ActivateSelectedKey(); };
             _keyboard.KeyContextRequested += delegate { ShowKeyboardMenu(); };
+            _keyboard.FavoriteToggleRequested += delegate(Keys key) { ToggleFavoriteKey(key); };
             _keyboard.KeyDragDropped += delegate(Keys from, Keys to) { MoveKeyBindings(from, to); };
             // A cap dragged past the board edge can land on a mouse zone.
             _keyboard.ExternalDropTarget = delegate(Point screen)
@@ -87,6 +82,10 @@ namespace CapsLockLite
                 if (_mousePad != null) _mousePad.SetExternalDrag(null, Point.Empty, false);
             };
             _keyboardHost.Controls.Add(_keyboard);
+            // Keyboard and mouse now share one anatomy: a rounded raised card with
+            // its title row inside and its content inset from every edge.
+            _keyboard.Controls.Add(_keyboardHeader);
+            _keyboardHeader.BringToFront();
 
             _mousePad = new MMousePad();
             // ... and a zone dragged past the card edge can land on a keycap.
@@ -108,6 +107,7 @@ namespace CapsLockLite
                 if (_keyboard != null) _keyboard.SetExternalDrag(null, Point.Empty, false);
             };
             _mousePad.ZoneClicked += delegate(Keys key) { SelectMouseZone(key, true); };
+            _mousePad.FavoriteToggleRequested += delegate(Keys key) { ToggleFavoriteKey(key); };
             _mousePad.ZoneContextRequested += delegate(Keys key)
             {
                 SelectMouseZone(key, false);
@@ -120,7 +120,9 @@ namespace CapsLockLite
             };
             _mousePad.CollapseRequested += delegate(bool collapse)
             {
-                StartMouseAnimation(collapse ? 1f : 0f);
+                // The logical target is authoritative; the event payload only
+                // reflects the visual state and can be stale during a reversal.
+                ToggleMouse();
             };
             page.Controls.Add(_mousePad);
         }
@@ -140,147 +142,115 @@ namespace CapsLockLite
             RefreshList();
         }
 
-        /// <summary>Height the board wants at this page width, capped so the list keeps room.</summary>
+        /// <summary>Height of the complete keyboard card (chrome plus caps), capped so the list keeps room.</summary>
         private int KeyboardContentHeight(int pageWidth, int pageHeight, int headerTop)
         {
-            int natural = (int)Math.Round(pageWidth
+            int padX = MKeyboardView.CardPaddingX;
+            int naturalKeys = (int)Math.Round(Math.Max(1, pageWidth - padX * 2)
                 * (double)KeyboardLayout.TotalHeight / KeyboardLayout.TotalWidth);
+            int natural = MKeyboardView.CardContentTop + naturalKeys + MKeyboardView.CardPaddingBottom;
             int reserved = Theme.S(110);
-            int available = pageHeight - headerTop - Theme.S(28) - Theme.S(12) - reserved;
-            int height = Math.Min(natural, Math.Max(Theme.S(80), available));
-            return Math.Max(Theme.S(60), height);
+            int available = pageHeight - headerTop - Theme.S(12) - reserved;
+            int minimum = MKeyboardView.CardContentTop + Theme.S(80) + MKeyboardView.CardPaddingBottom;
+            int height = Math.Min(natural, Math.Max(minimum, available));
+            return Math.Max(MKeyboardView.CollapsedCardHeight, height);
         }
 
-        /// <summary>Positions header, clipped host and board; returns the section bottom.</summary>
+        /// <summary>
+        /// Positions the single raised keyboard card and its embedded header, and
+        /// returns the section bottom. Folding animates the whole card from its
+        /// full height down to a compact title bar; rows are revealed top-down
+        /// inside the padded viewport instead of spilling over the list below.
+        /// </summary>
         private int LayoutKeyboard(int headerTop, int width, int fullHeight)
         {
             if (_keyboardHeader == null || _keyboardHost == null || _keyboard == null) return headerTop;
 
-            _keyboardHeader.SetBounds(0, headerTop, width, Theme.S(28));
+            int padX = MKeyboardView.CardPaddingX;
+            int collapsed = MKeyboardView.CollapsedCardHeight;
+            if (fullHeight < collapsed) fullHeight = collapsed;
+            float frame = CardFoldMotion.Frame(_keyboardProgress);
+            int visible = (int)Math.Round(collapsed + (fullHeight - collapsed) * frame);
+            if (visible < collapsed) visible = collapsed;
+            int settleLimit = collapsed + (int)Math.Ceiling((fullHeight - collapsed) * CardFoldMotion.MaxVisualOvershoot);
+            if (visible > settleLimit) visible = settleLimit;
 
-            int visible = (int)Math.Round(fullHeight * _keyboardProgress);
-            if (visible < 0) visible = 0;
-            int hostTop = headerTop + Theme.S(28) + Theme.S(4);
+            // The title is a child of the board so its transparent surface is the
+            // card itself (no island of page background above the rounded frame).
+            _keyboardHeader.SetBounds(padX, MKeyboardView.CardPaddingTop,
+                Math.Max(1, width - padX * 2), MKeyboardView.CardHeaderHeight);
 
-            // The board keeps its full layout height but its window is only as tall
-            // as the visible slice, so Windows clips the keycaps to the board's own
-            // client area instead of relying on a parent window region. A parent
-            // clip can lag behind during a resize and leak a row of numpad keys
-            // over the list/mouse card below; self-clipping cannot.
+            // Full-size geometry is kept so the caps stay at their final size while
+            // the card unfolds. Rows are revealed from the top down inside the
+            // padded viewport (not slid underneath the title), and the control's
+            // own window clips painting at the rounded card edge.
             _keyboard.LayoutHeight = fullHeight;
-            _keyboard.VerticalOffset = visible - fullHeight;
+            // Trailing content: caps keep their final geometry and descend by
+            // a small amount toward the bottom fold while the frame leads.
+            _keyboard.VerticalOffset = CardFoldMotion.KeyboardTrailDown(
+                _keyboardProgress, Theme.SF(CardFoldMotion.KeyboardTrailLogical));
             _keyboard.RevealHeight = visible;
             _keyboard.SetBounds(0, 0, width, visible);
-            _keyboardHost.SetBounds(0, hostTop, width, visible);
-            _keyboardHeader.ChevronProgress = _keyboardProgress;
-            return hostTop + visible;
+            _keyboardHost.SetBounds(0, headerTop, width, visible);
+            _keyboardHeader.ChevronProgress = frame;
+            return headerTop + visible;
         }
 
         // ---- collapse / expand ------------------------------------------------
         /// <summary>
-        /// Collapse the mouse card to nothing, then let the 30px rail slide out;
-        /// expanding runs the same sequence backwards. An interrupted toggle
-        /// reverses from whichever stage the animation is currently in.
+        /// Both surfaces share one real-time damped spring. Retargeting carries
+        /// the current position and velocity into the new handle, so clicking
+        /// mid-flight turns smoothly instead of jumping to an endpoint.
         /// </summary>
-        private void StartMouseAnimation(float target)
+        private void ToggleMouse()
         {
-            if (_mouseAnim != null) { _mouseAnim.Cancel(); _mouseAnim = null; }
-            if (target >= 0.5f) AnimateMouseCollapse();
-            else AnimateMouseExpand();
+            _mouseExpanded = !_mouseExpanded;
+            AnimateMouseTo(_mouseExpanded ? 1f : 0f);
         }
 
-        private void AnimateMouseCollapse()
+        private void AnimateMouseTo(float target)
         {
-            if (_mouseProgress < 0.999f)
+            float initialVelocity = 0f;
+            if (_mouseAnim != null)
             {
-                float from = _mouseProgress;
-                MotionHandle handle = Motion.Animate(from, 1f, MouseCollapseMs,
-                    MotionEase.Soft,
-                    ApplyMouseProgress,
-                    delegate
-                    {
-                        ApplyMouseProgress(1f);
-                        _mouseAnim = null;
-                        AnimateMouseRail(true);
-                    });
-                if (!handle.Cancelled) _mouseAnim = handle;
-                return;
+                if (!_mouseAnim.Cancelled) initialVelocity = _mouseAnim.SpringVelocity;
+                _mouseAnim.Cancel();
+                _mouseAnim = null;
             }
-            if (_mouseRailProgress < 0.999f) AnimateMouseRail(true);
-        }
-
-        private void AnimateMouseExpand()
-        {
-            if (_mouseRailProgress > 0.001f)
+            if (_mousePad != null)
             {
-                AnimateMouseRail(false);
-                return;
+                _mousePad.CancelDragForFold();
+                _mousePad.FoldInteractive = false;
             }
-            AnimateMouseCardExpand();
-        }
-
-        private void AnimateMouseCardExpand()
-        {
-            float from = _mouseProgress;
-            if (from <= 0.001f)
-            {
-                ApplyMouseProgress(0f);
-                return;
-            }
-            MotionHandle handle = Motion.Animate(from, 0f, MouseExpandMs,
-                MotionEase.Soft,
+            MotionHandle handle = Motion.AnimateSpring(_mouseProgress, target, initialVelocity,
+                CardFoldSpring.DefaultOmega, CardFoldSpring.DefaultDamping,
                 ApplyMouseProgress,
-                delegate { ApplyMouseProgress(0f); _mouseAnim = null; });
-            if (!handle.Cancelled) _mouseAnim = handle;
-        }
-
-        private void AnimateMouseRail(bool show)
-        {
-            float to = show ? 1f : 0f;
-            float from = _mouseRailProgress;
-            if (Math.Abs(to - from) < 0.0001f)
-            {
-                ApplyMouseRailProgress(to);
-                if (!show) AnimateMouseCardExpand();
-                return;
-            }
-            MotionHandle handle = Motion.Animate(from, to, MouseRailMs,
-                MotionEase.Soft,
-                ApplyMouseRailProgress,
                 delegate
                 {
-                    ApplyMouseRailProgress(to);
                     _mouseAnim = null;
-                    if (!show) AnimateMouseCardExpand();
+                    ApplyMouseProgress(target, 0f);
                 });
             if (!handle.Cancelled) _mouseAnim = handle;
         }
 
-        private void ApplyMouseProgress(float progress)
+        private void ApplyMouseProgress(float progress, float springVelocity)
         {
             if (IsDisposed) return;
             _mouseProgress = progress;
-            bool collapsed = _mouseProgress >= 0.999f;
-            if (collapsed != _mousePadCollapsed)
+            // A hidden card must not keep a filter that has no visible source.
+            // Clear only when the fold has actually settled at the dock.
+            if (!_mouseExpanded && _mouseAnim == null && MouseKeys.IsMouseKey(_selectedKey))
             {
-                _mousePadCollapsed = collapsed;
-                // A hidden card must not keep a filter that has no visible source.
-                if (collapsed && MouseKeys.IsMouseKey(_selectedKey))
-                {
-                    _selectedKey = Keys.None;
-                    _selectedKeys.Clear();
-                    RefreshList();
-                }
+                _selectedKey = Keys.None;
+                _selectedKeys.Clear();
+                RefreshList();
             }
-            if (_mousePad != null) _mousePad.CollapseProgress = _mouseProgress;
-            if (_shellReady) LayoutKeysPage();
-        }
-
-        private void ApplyMouseRailProgress(float progress)
-        {
-            if (IsDisposed) return;
-            _mouseRailProgress = progress;
-            if (_mousePad != null) _mousePad.RailProgress = _mouseRailProgress;
+            if (_mousePad != null)
+            {
+                _mousePad.Openness = CardFoldMotion.Frame(progress);
+                _mousePad.FoldEnergy = CardFoldMotion.Energy(springVelocity);
+                _mousePad.FoldInteractive = _mouseAnim == null && _mouseExpanded && _mouseProgress >= 0.9999f;
+            }
             if (_shellReady) LayoutKeysPage();
         }
 
@@ -297,28 +267,48 @@ namespace CapsLockLite
         private void ToggleKeyboard()
         {
             _keyboardExpanded = !_keyboardExpanded;
-            float target = _keyboardExpanded ? 1f : 0f;
-            if (_keyboardAnim != null) { _keyboardAnim.Cancel(); _keyboardAnim = null; }
-            float from = _keyboardProgress;
-            if (Math.Abs(target - from) < 0.0001f)
+            AnimateKeyboardTo(_keyboardExpanded ? 1f : 0f);
+        }
+
+        private void AnimateKeyboardTo(float target)
+        {
+            float initialVelocity = 0f;
+            if (_keyboardAnim != null)
             {
-                ApplyKeyboardProgress(target);
-                return;
+                if (!_keyboardAnim.Cancelled) initialVelocity = _keyboardAnim.SpringVelocity;
+                _keyboardAnim.Cancel();
+                _keyboardAnim = null;
             }
-            MotionHandle handle = Motion.AnimateFrames(from, target, KeyboardFrames,
-                MotionEase.Soft,
+            if (_keyboard != null)
+            {
+                _keyboard.CancelDrag();
+                _keyboard.FoldInteractive = false;
+            }
+            MotionHandle handle = Motion.AnimateSpring(_keyboardProgress, target, initialVelocity,
+                CardFoldSpring.DefaultOmega, CardFoldSpring.DefaultDamping,
                 ApplyKeyboardProgress,
-                delegate { ApplyKeyboardProgress(target); _keyboardAnim = null; });
+                delegate
+                {
+                    _keyboardAnim = null;
+                    ApplyKeyboardProgress(target, 0f);
+                });
             if (!handle.Cancelled) _keyboardAnim = handle;
         }
 
-        private void ApplyKeyboardProgress(float progress)
+        private void ApplyKeyboardProgress(float progress, float springVelocity)
         {
             if (IsDisposed) return;
             _keyboardProgress = progress;
+            float shown = CardFoldMotion.Frame(progress);
+            if (_keyboard != null)
+            {
+                _keyboard.FoldEnergy = CardFoldMotion.Energy(springVelocity);
+                _keyboard.FoldVeil = CardFoldMotion.KeyboardVeil(progress);
+                _keyboard.FoldInteractive = _keyboardAnim == null && _keyboardExpanded && progress >= 0.9999f;
+            }
             if (_keyboardHeader != null)
             {
-                _keyboardHeader.ChevronProgress = _keyboardProgress;
+                _keyboardHeader.ChevronProgress = shown;
                 _keyboardHeader.Invalidate();
             }
             if (_shellReady) LayoutKeysPage();
@@ -332,6 +322,7 @@ namespace CapsLockLite
                 _keyboardAnim = null;
             }
         }
+
 
         // ---- filter ----------------------------------------------------------
         private bool HasKeyboardFilter
@@ -347,6 +338,87 @@ namespace CapsLockLite
         private bool HasKeyboardBindingSelection
         {
             get { return HasKeyboardFilter && _selectedKeys.Count > 0; }
+        }
+
+        private bool IsProtectedMapping(KeyMapping mapping)
+        {
+            return FavoriteKeys.IsProtected(mapping);
+        }
+
+        private bool AnyProtected(IEnumerable<KeyMapping> mappings)
+        {
+            return FavoriteKeys.AnyProtected(mappings);
+        }
+
+        private void ShowFavoriteProtected(string action, KeyMapping mapping)
+        {
+            string name = mapping == null ? "这条快捷键" : mapping.TriggerText;
+            ShowStatus("已收藏组合「" + name + "」不能" + action
+                + "；对该键的修改会同步到其他预设；取消收藏可停止同步", MInfoSeverity.Warning);
+        }
+
+        private void ShowFavoriteProtectedRows(string action)
+        {
+            ShowStatus("选中的内容包含已收藏的快捷键，不能" + action
+                + "；请取消收藏再试", MInfoSeverity.Warning);
+        }
+
+        private void ShowFavoriteDestinationProtected(string action, Keys key)
+        {
+            ShowStatus("要新增到的组合（主键 " + KeyText.FormatKey(key & Keys.KeyCode)
+                + "，沿用当前选中的修饰键）已收藏，不能" + action
+                + "；请先取消收藏，或换一个普通组合", MInfoSeverity.Warning);
+        }
+
+        private bool FavoriteOnCurrentChord(Keys key)
+        {
+            return FavoriteKeys.HasFavoriteOnChord(MappingList, key, _filterCaps, _filterCtrl,
+                _filterAlt, _filterShift, _filterWin);
+        }
+
+        /// <summary>The chord "新增到" would create always carries Caps plus the other selected chips.</summary>
+        private bool FavoriteAtDraftTarget(Keys key)
+        {
+            return FavoriteKeys.HasFavoriteOnChord(MappingList, key, true, _filterCtrl,
+                _filterAlt, _filterShift, _filterWin);
+        }
+
+        /// <summary>
+        /// The only place a favourite is added or removed. Both the keyboard and
+        /// the mouse card raise this after Alt+left-click. Eligibility is the exact
+        /// chord marked for that main key, never a physical key on its own.
+        /// </summary>
+        private void ToggleFavoriteKey(Keys rawKey)
+        {
+            int canonical = FavoriteKeys.CanonicalKey(rawKey);
+            if (canonical == 0) return;
+            List<KeyMapping> mappings = MappingList;
+            List<KeyMapping> chord = FavoriteKeys.EligibleOnChord(mappings, (Keys)canonical,
+                _filterCaps, _filterCtrl, _filterAlt, _filterShift, _filterWin);
+            if (chord.Count == 0)
+            {
+                if (!HasKeyboardFilter)
+                    ShowStatus("先点亮修饰键，再尝试收藏吧", MInfoSeverity.Info);
+                else
+                    ShowStatus("当前选中的修饰键下，主键 " + KeyText.FormatKey((Keys)canonical)
+                        + " 没有可收藏的动作", MInfoSeverity.Info);
+                return;
+            }
+            bool before = false;
+            foreach (KeyMapping mapping in chord) if (mapping.Favorite) { before = true; break; }
+            // Snapshot first: the old record flags are part of every mapping clone, so
+            // undo/redo restores the star and the shortcut as one coherent state.
+            MappingSnapshot snapshot = CaptureMappings(before ? "取消收藏组合键" : "收藏组合键");
+            bool now;
+            if (!FavoriteKeys.ToggleChord(mappings, (Keys)canonical, _filterCaps, _filterCtrl,
+                _filterAlt, _filterShift, _filterWin, out now)) return;
+            PushMappingUndo(snapshot);
+            SaveQuiet();
+            RefreshList();
+            string name = chord[0].TriggerText;
+            ShowStatus((now ? "已收藏组合 " : "已取消收藏组合 ") + name
+                + (now ? " · 触发键已锁定；对该键的修改会同步到其他预设；按住 Alt 点击再可取消收藏" : ""),
+                now ? MInfoSeverity.Success : MInfoSeverity.Info);
         }
 
         private void ShowMultiKeyDeleteOnly()
@@ -550,6 +622,11 @@ namespace CapsLockLite
         private void AddMappingForKey()
         {
             if (IsMultiKeySelection) { ShowMultiKeyDeleteOnly(); return; }
+            if (FavoriteAtDraftTarget(_selectedKey))
+            {
+                ShowFavoriteDestinationProtected("新增快捷键", _selectedKey);
+                return;
+            }
             KeyMapping draft = new KeyMapping();
             // Only the Caps layer can be saved, so Caps is always pre-checked;
             // the modifier filters still pre-check the other chips.
@@ -579,8 +656,21 @@ namespace CapsLockLite
 
             List<KeyMapping> moving = MappingsOnKey(from);
             if (moving.Count == 0) return;
+            // Only the selected chord moves. A favourite on another chord of the same
+            // main key is unrelated; a favourite inside this moving/overwritten batch
+            // refuses the whole operation before anything is altered.
+            if (AnyProtected(moving))
+            {
+                ShowFavoriteProtectedRows("移动搬运");
+                return;
+            }
 
             List<KeyMapping> occupied = MappingsOnKey(to);
+            if (AnyProtected(occupied))
+            {
+                ShowFavoriteProtectedRows("覆盖或移入");
+                return;
+            }
             if (occupied.Count > 0)
             {
                 string message = "主键 " + KeyText.FormatKey(to) + " 已有 " + occupied.Count
@@ -674,7 +764,12 @@ namespace CapsLockLite
                 return;
             }
             _keyClipboard = new List<KeyMapping>();
-            foreach (KeyMapping mapping in source) _keyClipboard.Add(mapping.Clone());
+            foreach (KeyMapping mapping in source)
+            {
+                KeyMapping clip = mapping.Clone();
+                clip.Favorite = false;
+                _keyClipboard.Add(clip);
+            }
             ShowStatus("已复制 " + source.Count + " 条快捷键（" + KeyText.FormatKey(_selectedKey) + "）",
                 MInfoSeverity.Success);
         }
@@ -694,11 +789,18 @@ namespace CapsLockLite
                 ShowStatus(KeyText.FormatKey(_selectedKey) + " 上没有可剪切的快捷键", MInfoSeverity.Info);
                 return;
             }
+            if (AnyProtected(source))
+            {
+                ShowFavoriteProtectedRows("剪切");
+                return;
+            }
             _keyClipboard = new List<KeyMapping>();
             PushMappingUndo("剪切快捷键");
             foreach (KeyMapping mapping in source)
             {
-                _keyClipboard.Add(mapping.Clone());
+                KeyMapping clip = mapping.Clone();
+                clip.Favorite = false;
+                _keyClipboard.Add(clip);
                 MappingList.Remove(mapping);
             }
             Keys from = _selectedKey;
@@ -725,21 +827,13 @@ namespace CapsLockLite
                     ShowStatus("选中的主键上没有可删除的快捷键", MInfoSeverity.Info);
                 return;
             }
+            DeletePlan plan = PlanDeletion(source);
             string message = _selectedKeys.Count == 1
                 ? "确定要删除 " + KeyText.FormatKey(_selectedKey) + " 上的 " + source.Count + " 条快捷键吗？"
                 : "确定要删除 " + _selectedKeys.Count + " 个主键上的 " + source.Count + " 条快捷键吗？";
+            message += FavoriteDeleteNotice(plan);
             if (!MDialog.Confirm(this, "删除快捷键", message)) return;
-
-            PushMappingUndo("删除快捷键");
-            foreach (KeyMapping mapping in source) MappingList.Remove(mapping);
-            SaveAndApply();
-            RefreshList();
-            if (_selectedKeys.Count == 1)
-                ShowStatus("已删除 " + source.Count + " 条快捷键（" + KeyText.FormatKey(_selectedKey) + "）",
-                    MInfoSeverity.Info);
-            else
-                ShowStatus("已删除 " + _selectedKeys.Count + " 个主键上的 " + source.Count + " 条快捷键",
-                    MInfoSeverity.Info);
+            ExecuteDeletion(plan, "删除快捷键");
         }
 
         /// <summary>Writes the clipboard onto the selected key, asking before overwriting.</summary>
@@ -764,6 +858,11 @@ namespace CapsLockLite
 
             Keys to = _selectedKey;
             List<KeyMapping> occupied = MappingsOnKey(to);
+            if (AnyProtected(occupied))
+            {
+                ShowFavoriteProtectedRows("粘贴覆盖");
+                return;
+            }
             if (occupied.Count > 0)
             {
                 string message = "主键 " + KeyText.FormatKey(to) + " 已有 " + occupied.Count
@@ -783,6 +882,7 @@ namespace CapsLockLite
             {
                 KeyMapping copy = clipboard.Clone();
                 copy.Id = Guid.NewGuid().ToString("N");
+                copy.Favorite = false;
                 copy.KeyCode = to;
                 copy.Caps = true;
                 copy.Ctrl = _filterCtrl;
@@ -838,6 +938,11 @@ namespace CapsLockLite
             }
             List<KeyMapping> source = new List<KeyMapping>();
             foreach (MappingListItem row in rows) source.Add(row.Mapping);
+            if (AnyProtected(source))
+            {
+                ShowFavoriteProtectedRows("剪切");
+                return;
+            }
             PushMappingUndo("剪切快捷键");
             _rowClipboard = MappingClipboard.Copy(source);
             _rowPasteIndex = MappingClipboard.InsertIndex(MappingList, source[0]) - 1;
@@ -866,6 +971,9 @@ namespace CapsLockLite
                 ShowStatus("剪贴板是空的", MInfoSeverity.Info);
                 return;
             }
+            // Row paste only appends copies beside the existing rows; it never replaces a
+            // mapping. A copy of a favourite row therefore stays on that same protected
+            // main key (and is protected too), while an ordinary copy stays ordinary.
             // A selected row is an explicit paste target; without one, a cut block
             // returns to the place it was cut from.
             List<MappingListItem> rows = SelectedRows;
@@ -955,7 +1063,8 @@ namespace CapsLockLite
                 return;
             }
             string keyName = _selectedKey == Keys.None ? "键位" : KeyText.FormatKey(_selectedKey);
-            menu.AddItem("新增到 " + keyName, "Ctrl+N", delegate { AddMappingForKey(); });
+            bool draftLocked = FavoriteAtDraftTarget(_selectedKey);
+            menu.AddItem("新增到 " + keyName, "Ctrl+N", delegate { AddMappingForKey(); }, !draftLocked);
 
             MappingListItem row = KeyboardSelectedRow;
             // Row actions only make sense for a concrete chord: in the neutral
@@ -974,11 +1083,18 @@ namespace CapsLockLite
             if (HasBindingTarget)
             {
                 menu.AddSeparator();
-                bool hasSource = MappingsOnKey(_selectedKey).Count > 0;
-                menu.AddItem("剪切", "Ctrl+X", delegate { CutKeyBindings(); }, hasSource);
+                List<KeyMapping> chord = MappingsOnKey(_selectedKey);
+                bool chordLocked = AnyProtected(chord);
+                bool hasSource = chord.Count > 0;
+                menu.AddItem("剪切", "Ctrl+X", delegate { CutKeyBindings(); }, hasSource && !chordLocked);
                 menu.AddItem("复制", "Ctrl+C", delegate { CopyKeyBindings(); }, hasSource);
                 menu.AddItem("粘贴到 " + keyName, "Ctrl+V", delegate { PasteKeyBindings(); },
-                    HasKeyClipboard);
+                    HasKeyClipboard && !chordLocked);
+            }
+            if (HasBindingTarget && AnyProtected(MappingsOnKey(_selectedKey)))
+            {
+                menu.AddSeparator();
+                menu.AddItem("已收藏 · 编辑受限", "", delegate { }, false);
             }
             menu.ShowAt(Cursor.Position);
         }

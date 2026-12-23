@@ -16,7 +16,6 @@ namespace CapsLockLite
         private Panel _pageMacros;
         private MSearchBox _macroSearch;
         private MButton _macroNewButton;
-        private MButton _macroImportButton;
         private MButton _macroRunButton;
         private MButton _macroStopButton;
         private MIconButton _macroMoreButton;
@@ -43,11 +42,9 @@ namespace CapsLockLite
             page.Controls.Add(_macroSearch);
 
             _macroNewButton = MakeMacroButton("新建宏", MButtonKind.Primary, delegate { NewMacro(); });
-            _macroImportButton = MakeMacroButton("导入…", MButtonKind.Secondary, delegate { ImportMacros(); });
             _macroRunButton = MakeMacroButton("运行", MButtonKind.Primary, delegate { RunSelectedMacro(); });
             _macroStopButton = MakeMacroButton("结束", MButtonKind.Secondary, delegate { StopMacro(); });
             page.Controls.Add(_macroNewButton);
-            page.Controls.Add(_macroImportButton);
             page.Controls.Add(_macroRunButton);
             page.Controls.Add(_macroStopButton);
 
@@ -58,9 +55,9 @@ namespace CapsLockLite
 
             _macroListCard = new MCard();
             _macroListCard.Padding = new Padding(1);
-            // Square corners: the list is full-bleed, so a rounded card would show a
-            // mismatched corner ring at all four corners (same as the shortcut list).
-            _macroListCard.Radius = 0;
+            // The macro list belongs to the same rounded card family as the
+            // shortcut and plugin lists; clip the full-bleed child to match.
+            _macroListCard.Radius = Theme.RadiusCard;
             page.Controls.Add(_macroListCard);
 
             _macroList = new MListView();
@@ -91,6 +88,7 @@ namespace CapsLockLite
             _macroList.ItemDeleteRequested += delegate { DeleteSelectedMacros(); };
             _macroList.ItemsReordered += delegate(object sender, MListReorderEventArgs e) { ReorderMacros(e); };
             _macroListCard.Controls.Add(_macroList);
+            Theme.ClipToRounded(_macroList, Theme.RadiusCard - 1);
 
             _macroCountLabel = Theme.MakeLabel("共 0 个宏", Theme.Caption, Theme.TextTertiary,
                 0, 0, Theme.S(240), Theme.S(18));
@@ -134,9 +132,9 @@ namespace CapsLockLite
             right -= ctrl + gap;
 
             _macroNewButton.SetBounds(0, 0, Theme.S(96), ctrl);
-            int importX = Theme.S(96) + gap;
-            _macroImportButton.SetBounds(importX, 0, Theme.S(80), ctrl);
-            int searchLeft = importX + Theme.S(80) + Theme.S(12);
+            // Import lives in the "…" / context menus now; the search field takes
+            // the released full-width slot immediately after New.
+            int searchLeft = Theme.S(96) + Theme.S(12);
             _macroSearch.SetBounds(searchLeft, 0,
                 Math.Max(Theme.S(120), right - gap - searchLeft), ctrl);
 

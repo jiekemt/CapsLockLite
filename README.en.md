@@ -10,7 +10,9 @@ A lightweight Caps Lock enhancement tool for Windows, inspired by [Capslock+](ht
 
 Version **1.28.0**. This is an independent implementation, **not an official Capslock+ release**. It does not include Qbar, WinBind or TabScript.
 
-![Shortcuts page](docs/images/shortcut-page.png)
+![CapsLock Lite shortcuts page](docs/images/shortcut-page.jpg)
+
+![CapsLock Lite settings page with the six colour themes](docs/images/theme-settings.jpg)
 
 ## Features
 
@@ -21,10 +23,14 @@ Version **1.28.0**. This is an independent implementation, **not an official Cap
 - **Custom combinations** — `Caps + key` or `Caps + Ctrl/Alt/Shift/Win + key`. No system-wide hotkeys are registered, so CapsLock Lite does not fight other programs for key combinations.
 - **Mouse as a main key** — `Caps + left / right / middle click` and `Caps + wheel up / down` can run any action. Mouse buttons support hold-to-repeat like keys; a wheel notch has no release, so it fires once per notch.
 - **Mouse card** — the shortcuts page draws a mouse with five zones next to the list. Zones filter, double-click to edit and open the same right-click menu as keycaps, and shortcuts can be dragged between the board and the mouse in both directions.
+- **Favorite shortcuts with synced edits** — light up the modifier chord first so a keyboard key or mouse zone shows its specific action, then hold `Alt` and left-click to pin that chord. The favorite flag is stored on the shortcut record itself, so other chords on the same physical key stay independent. A favorite's trigger (modifiers and main key) is locked, but its action, parameter, note, repeat mode and enabled state can be edited, toggled, deleted or reordered locally; payload edits, toggles and deletes propagate to same-chord favorite copies in other presets; local row reordering does not.
 - **Per-program presets** — bind another shortcut table to a process; it switches automatically when that program is in the foreground.
 - **Macros** — chain built-in actions, plugin actions and other macros with per-step delay and repeat count.
 - **Plugins** — add actions with a single C# file. Plugins are only compiled and executed after you explicitly trust their SHA-256; trust is revoked automatically when the file changes.
-- **Fluent UI** — light/dark themes, system accent color, rounded windows, custom-drawn lists, dialogs and menus. Per-monitor V2 DPI aware.
+- **Six Tidal Layers themes** — listed and cycled in this order: warm paper *Oat* (the fresh-install default), low-key dark *Graphite*, light *Morning Porcelain*, deep *Tidal Obsidian*, earthy *Terracotta* and dusk-plum *Mulberry*. Pick any of six visual cards in Settings → Appearance (or press `Ctrl+D` to cycle); an explicitly saved theme choice is preserved. Theme-owned accents, layered surfaces, rounded windows and custom-drawn lists, dialogs, menus and plugin settings share one visual system. Per-monitor V2 DPI aware.
+
+Editor and picker dialogs keep the native Windows title bar. Theme colours cover the custom-drawn controls, lists and confirmation cards; Esc/Enter, validation and focus behaviour are unchanged. System file and colour pickers and custom pop-up menus retain their existing appearance.
+
 - **Local and private** — JSON config, import/export, no network requests and no telemetry.
 - **Tray resident** — close the window to keep it running; pause, reload or quit from the tray.
 
@@ -62,6 +68,54 @@ The main key can also be a mouse button — **left, right, middle** — or the *
 
 Shortcuts can be dragged between the keyboard and the mouse card: with a chord selected, drag a cap onto a mouse zone or a zone onto a cap; the target highlights and releasing moves every shortcut on that chord. Conflicting targets ask before overwriting.
 
+### Favorites
+
+Hold **Alt** to see hollow amber stars only where the selected modifiers mark an actual action. Keep Alt held and left-click that keyboard key or mouse zone to pin or unpin the marked chord. The neutral keyboard overview represents no particular combination, so it shows no stars, hints or sparkle cursor and cannot pin anything. Modifier-only caps and actionless chords are not eligible; a disabled shortcut or a temporarily unloaded plugin action still counts as an action. Pin/unpin feedback includes a short burst unless reduced motion is enabled.
+
+A favorite belongs to one shortcut record — its main key, exact modifier chord, action and parameters — not to the physical key. `Caps + A` can be pinned while `Caps + Alt + A` on the same A key remains ordinary; mouse left `Caps` and `Caps + Alt` are independent too. The star appears at the marked key or mouse zone, and a small gold star marks the exact row in the shortcut list.
+
+A favorite's **trigger is immutable**: modifiers and main key are read-only in the editor and a service-level guard rejects forged trigger changes. Its **payload** — action, parameter, note, repeat mode (`TriggerMode`) and enabled state — may be edited and is copied to every favorite of the same canonical chord in other lists. The group is recomputed at the start of each transaction from the chord plus `Favorite=true` across the global list and all presets, including unbound ones; it is not a persisted id. Non-favorites, other chords on the same key and duplicates in the same list are not propagation targets. Each target keeps its own Id, star, list position and original trigger. The source row remains editable through the normal editor for all of these fields.
+
+Enabling may be done per row, by its switch or as a batch, and propagates to other-list group members. Disabling is always allowed; enabling is checked against every enabled same-chord record in each affected list (including ordinary shortcuts) and refuses the entire transaction on any conflict without writing the file, a history entry or clearing redo. Disabled duplicates may coexist. Deleting a favorite removes its selected local rows and all favorite copies of that chord in other presets after an explicit confirmation naming the target presets and count; non-favorite copies stay. Row drag reordering is allowed for favorites and changes only the current list. Cut, cross-key drag, paste overwrite, adding/rebinding over a favorite chord, reset-defaults with favorites present, and deleting a whole preset containing favorites remain blocked. Every propagated edit, toggle or delete is one atomic Undo/Redo step restoring every touched list.
+
+**Copy** remains available and copies never inherit the favorite flag or Id: key and row paste create ordinary, newly identified records without overwriting favorites. Pin and unpin still operate only on the exact marked chord. If duplicate records exist in one list, Alt-click marks that exact group together; duplicates in other lists are independent propagation targets as described above.
+
+**Favourite theme palette (V1).** Dark resting is low-saturation brushed brass: outline `#C2A36E`, star body `#D2B274`, about 8.6% warm wash, a slightly smaller resting star and a much quieter halo. Only the Alt-held engaged state rises to brighter champagne (`#F0D18E` line, `#E7C883` star, about 22% wash). Light resting uses luminous honey (`#DDA033` line, `#FFBE3D` star, `#FFF0B0` facet); the wash is now peach-apricot `#FFAD5C` at about 24%, which reads as creamy apricot over the pale-blue cap instead of yellow-brown mud, and the rim shadow is a lighter warm amber. Alt engaged brightens further to `#F2A318` / `#FFCA4A`. The wash and soft halo are painted **beneath** the label and count badge; only the crisp line, star and engaged ring go on top, so text stays crisp. Dashed hints/hollow stars use the quiet warm-gold hint colour, and list-row stars follow the new resting star body.
+
+### Interface palette — Tidal Layers (V1)
+
+The approved redesign gives surfaces, typography and interaction separate jobs. Depth comes from a calibrated ladder of surfaces, reading order from a cool/warm ink scale, and attention from one theme-owned accent instead of an arbitrary system wallpaper colour.
+
+| Role | Dark · Tidal Obsidian | Light · Morning Porcelain |
+| --- | --- | --- |
+| Sidebar (vertical wash) | `#071219` → `#0A1720` | `#D7E7EC` → `#DFECEF` |
+| Main canvas | `#0C1821` | `#EAF2F4` |
+| Raised card surface | `#132532` | `#FFFFFF` |
+| Secondary surface, neutral keycap, tag | `#1D3646` | `#E3EFF2` |
+| Hover / pressed | `#213E50` / `#294B5E` | `#F2F9F8` / `#DDECEF` |
+| Primary / secondary / tertiary ink | `#F2F8F7` / `#A8C1CA` / `#7A98A5` | `#122730` / `#48636E` / `#718B96` |
+| Accent: active nav, primary action, switch, focus | sea-glass `#4ED9C4` with ink `#052B29` | deep pine `#087F75` with white |
+| Success / warning / danger | `#62D6A2` / `#F2C66C` / `#FF8F9F` | `#0A7C59` / `#985B08` / `#B93848` |
+
+Four studio themes were added after the original pair and ship with their own complete role tables:
+
+| Theme | Sidebar / canvas | Card / secondary | Primary ink / accent | Bound key face and edge |
+| --- | --- | --- | --- | --- |
+| Graphite · low-key dark | `#141719→#1B1E21` / `#1B1E21` | `#24282C` / `#30363B` | `#ECEFF1` / powder blue `#86B0D2` | `#344F61` / `#6B9BBC` |
+| Oat · warm paper light | `#E6DCCB→#EEE5D6` / `#F0EADE` | `#FFFDF8` / `#EBE2D2` | `#2F2A23` / olive `#64724C` | `#D9E3C9` / `#8FA276` |
+| Terracotta · earthy light | `#E8D3C3→#F0DED0` / `#F1E4D9` | `#FFFCF7` / `#F0E2D5` | `#33251E` / clay `#B4563C` | `#F2CFBF` / `#CE8066` |
+| Mulberry · dusk-plum dark | `#18121D→#201726` / `#1F1825` | `#2B2233` / `#3A2D44` | `#F8F0F5` / dusty rose `#D79BB0` | `#624058` / `#D399B0` |
+
+- **One hierarchy everywhere.** The rail is its own deeper layer with a quiet gradient; the canvas recedes; cards rise. The keyboard is now one full rounded card with its title inside, exactly like the mouse card; caps keep a calm inset on all four sides and folding shrinks the whole card to a compact title bar while rows reveal top-down underneath. The mouse card, shortcut list and settings cards share the same rounded raised surface. Active navigation uses a glass-ink plate, a fine border and a sea-glass rail marker in dark mode (solid deep pine in light mode).
+- **Bound keys and approved favourites.** Bound caps use a blue-leaning ink teal on dark and sea-salt mint on light, with separate key-name and action-line colours. Neutral caps return to the secondary raised surface. The already-approved Amber Star favourite treatment — warm brass/honey lines, solid stars, wash and engaged state — is intentionally preserved.
+- **Rows, fields and states.** Dense-list rows have no individual resting plate: they share the continuous card surface, so there are no striped row bands. Hover is only a faint transient cue; selection is the state that gets a frame — a glass wash (`#173B3E` dark / `#DFF2EE` light), a crisp outline and the rail marker. Every full-bleed list (shortcuts, macros, plugins, action and macro pickers, macro steps, program picker and config-directory browser) uses the same rounded card with a concentric rounded child clip. Native tags are neutral and macro/plugin tags use the glass wash. Text, search, number and text-area fields use a white porcelain well on light and an ink well `#0B1822` on dark. Switches keep a bright porcelain thumb in both themes.
+- **Every layer, not just the first screen.** Segmented controls, modifier chips, popup menus, the inline status bar, confirmation/warning/danger dialogs, shortcut editor, action picker, macro and step editors, text/report viewers and configuration forms all consume the same roles. Semantic colours appear only as solid icons/text or their dedicated soft washes; legacy special-case greens and transparent warning tints were removed.
+- **Studio geometry and rhythm.** Logical radii: cards `18`, buttons/inputs `10`, navigation `12`, selected rows `11`, chips `7`. Every regular keycap shares an `8px` corner radius, with a little more spacing; drag ghosts, drop rings and favourite stars use the same geometry. Stars sit on the rounded corner arc centre; action-count bubbles are tucked inside the curve and slightly smaller so they never collide with the label. The segmented track uses `RadiusControl`, with its inset pill and hover wash sharing one centre (`outer radius − 1.5px`).
+- **Reference proportions.** Display type is 23pt, body 10pt, captions 9pt and the wordmark 13.5pt; controls are 36px tall and pages use 40px side padding. The rail scales with the window like the boards (`244 / 1680 ≈ 14.5%`, clamped to 220–320 logical px) and its mark, wordmark, navigation pills and bottom switch reflow together.
+- **Named themes, not a dark-mode switch.** Six self-painted preview cards in Settings → Appearance replace the old toggle; `Ctrl+D` cycles them. `ThemeId` is authoritative (`obsidian`, `porcelain`, `graphite`, `oat`, `terracotta`, `mulberry`); fresh installs and legacy light files without `ThemeId` default to warm-paper `oat`, a legacy dark flag still migrates to `obsidian`, and the bool remains a derived compatibility mirror. Config version and app version do not change. Favourites keep the exact approved V1 colours: dark-luminance themes use brass, light-luminance themes use honey.
+
+Favorites are saved with each mapping in JSON, independently for global and every program preset. A new preset clones the global mappings together with their favorite flags; subsequent ordinary edits stay local while favorite payload/enabled/delete transactions synchronize by the recomputed group rule. A preset containing any favorite still cannot be deleted wholesale until those pins are removed. Export/import preserves each record’s flag and the import confirmation totals them; invalid flags on actionless rows, unknown keys or modifier keys are cleared when normalising old or hand-edited configs.
+
 ## Optional driver backend
 
 Shortcuts are sent with `SendInput`, which desktop programs accept. Games that read raw devices (Raw Input / DirectInput) never see injected events, so a shortcut can do nothing there. CapsLock Lite can send through the [Interception](https://github.com/oblitum/Interception) keyboard/mouse filter driver instead:
@@ -95,9 +149,11 @@ See [SOURCE.md](SOURCE.md) for the architecture and [CONTRIBUTING.md](CONTRIBUTI
 
 ## Plugins
 
-A plugin is a single C# file that adds one or more actions. Open the **Plugins** page and import a `.cs` or `.zip` file. CapsLock Lite compiles it and shows its SHA-256; nothing runs until you click **Trust**. Modified files lose trust automatically.
+A plugin is a single C# file that adds one or more actions. Open the **Plugins** page and drop a `.cs` or `.zip` file into it, or right-click the list/empty area and choose **导入插件…**. CapsLock Lite compiles it and shows its SHA-256; nothing runs until you confirm trust. Modified files lose trust automatically. Right-click a listed plugin for trust, settings and unload; double-click opens its settings page. Plugins that provide a settings page carry a small **设置** capability chip after their name, styled like the extension chips in the shortcut list. The toolbar keeps only Reload and Open folder.
 
 The plugin contract and samples are documented in [PLUGIN.md](PLUGIN.md) (Chinese). Example plugins live in [`samples/plugins/`](samples/plugins/).
+
+Settings pages use the same visual system as the host. New plugins implement `IPluginWithSettingsSchema` and return data only — groups and fields (toggle, text, multiline text, integer number, choice) with labels, descriptions, defaults and options. Schema v2 adds host-drawn bounded sliders, preset/custom colour fields, segmented choice editors, footer actions, a double-buffered preview viewport for plugins implementing `IPluginSettingsPreview`, theme-change notifications through `IPluginThemeAware`, and a live `IPluginSettingsSchemaController` for plugins that keep their own INI. `UseHostStorage=false` skips the generic per-plugin store; the controller validates and applies to live runtime state, returns the canonical value or throws so the host restores the previous control. Successful actions rebuild the schema so dynamic labels and options refresh. CapsLockLite validates the schema and draws every card, input, slider, swatch, preview chrome and action button for all six themes and DPI. Legacy `IPluginWithSettings` custom views remain for older plugins and must draw from `IPluginThemedSettingsContext.Palette` / `PluginHostInfo.Theme`. See PLUGIN.md §4.5 for the normative rules and v2 extension.
 
 > Plugins run in-process with the full privileges of your user account. There is no sandbox. Only trust code you have read and whose origin you trust.
 

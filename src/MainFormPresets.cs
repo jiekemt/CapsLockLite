@@ -223,6 +223,9 @@ namespace CapsLockLite
                 KeyMapping mapping = _settings.Mappings[i];
                 if (mapping != null) preset.Mappings.Add(mapping.Clone());
             }
+            // Clone above copied each global shortcut together with its own Favorite
+            // flag. Those records now belong to the preset, so pin changes there never
+            // affect the global list or any other preset.
             _settings.Presets.Add(preset);
             _activePreset = preset;
             ClearMappingHistory();
@@ -292,10 +295,13 @@ namespace CapsLockLite
         {
             if (preset == null || _settings.Presets == null) return;
             string name = preset.Name.Length > 0 ? preset.Name : "未命名预设";
+            int localFavorites = FavoriteKeys.CountProtected(preset.Mappings);
             string message = "确定要删除预设「" + name + "」吗？\r\n\r\n"
-                + "它的 " + preset.Mappings.Count + " 条快捷键会一起删除，全局快捷键不受影响。";
+                + "本次删除包含 " + preset.Mappings.Count + " 条快捷键。";
+            if (localFavorites > 0)
+                message += "\r\n\r\n其中有 " + localFavorites + " 条收藏键；这次删除不会同步。";
             if (!MDialog.Confirm(this, "删除预设", message, "删除", "取消", MDialogKind.Warning)) return;
-            _settings.Presets.Remove(preset);
+            if (!FavoriteLinks.RemovePresetLocally(_settings, preset)) return;
             if (ReferenceEquals(preset, _activePreset))
             {
                 _activePreset = null;

@@ -206,6 +206,7 @@ namespace CapsLockLite
         public static AppSettings CreateDefault()
         {
             AppSettings s = new AppSettings();
+            s.ThemeId = ThemeIds.Default;
             s.Mappings = ActionCatalog.CreateDefaultMappings();
             return s;
         }
@@ -307,7 +308,12 @@ namespace CapsLockLite
         public static void Normalize(AppSettings settings)
         {
             if (settings.ConfigVersion < 2) MigrateToVersion2(settings);
-            settings.ConfigVersion = 6;
+            settings.ConfigVersion = 7;
+            // One-time migration from the old bool: legacy files have no ThemeId
+            // and keep their approved dark/light choice. New writes always carry
+            // the named theme, and DarkMode remains a derived compatibility mirror.
+            settings.ThemeId = Theme.NormalizeId(settings.ThemeId, settings.DarkMode);
+            settings.DarkMode = Theme.IsDarkId(settings.ThemeId);
             if (settings.TapAction == null) settings.TapAction = "caps";
             if (settings.TapAction != "caps" && settings.TapAction != "esc"
                 && settings.TapAction != "none" && settings.TapAction != "ime")
@@ -348,6 +354,9 @@ namespace CapsLockLite
             {
                 if (m != null && !m.Caps) m.Caps = true;
             }
+            // Stars live on the shortcut records themselves; drop any that a hand-edited
+            // file attached to a modifier, missing main key or actionless row.
+            FavoriteKeys.Normalize(settings.Mappings);
 
             NormalizePresets(settings);
             NormalizeMacros(settings);
@@ -447,6 +456,7 @@ namespace CapsLockLite
                     preset.Process = "";
 
                 preset.Mappings = NormalizeMappings(preset.Mappings);
+                FavoriteKeys.Normalize(preset.Mappings);
                 result.Add(preset);
             }
             return result;

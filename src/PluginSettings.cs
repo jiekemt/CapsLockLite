@@ -98,7 +98,7 @@ namespace CapsLockLite
     }
 
     /// <summary>Host implementation of the settings-page context handed to plugins.</summary>
-    internal sealed class PluginSettingsContext : IPluginSettingsContext
+    internal sealed class PluginSettingsContext : IPluginSettingsContext, IPluginThemedSettingsContext
     {
         private readonly string _pluginId;
         private readonly PluginSettingsStore _store;
@@ -157,6 +157,9 @@ namespace CapsLockLite
         public bool DarkMode { get { return Theme.IsDark; } }
 
         public Color AccentColor { get { return Theme.Accent; } }
+
+        /// <summary>Semantic palette snapshot for new/theme-aware plugin views.</summary>
+        public PluginThemePalette Palette { get { return PluginThemePalette.Capture(); } }
 
         public int Dpi { get { return Theme.Dpi; } }
 

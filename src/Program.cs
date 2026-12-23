@@ -19,6 +19,17 @@ namespace CapsLockLite
                 SelfTest.Run();
                 return;
             }
+            // Task Scheduler registration under the root folder requires an
+            // elevated caller on this Windows installation. The app normally
+            // runs asInvoker, so only this explicit, fixed-operation helper mode
+            // is started with the shell runas verb (a visible UAC prompt). It
+            // registers/removes its OWN executable only; no scripts or shells.
+            string startupTask = GetArgValue(args, "--startup-task=");
+            if (startupTask.Length > 0)
+            {
+                Environment.ExitCode = StartupManager.RunElevatedHelper(startupTask, HasArg(args, "--minimized"));
+                return;
+            }
             EnableDpiAwareness();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
@@ -58,6 +69,7 @@ namespace CapsLockLite
                 Application.Run(new MainForm(minimized, tab, demo));
             }
         }
+
 
         private static bool HasArg(string[] args, string name)
         {

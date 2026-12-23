@@ -71,7 +71,10 @@ namespace CapsLockLite
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.CenterParent;
             Text = isNew ? "新建宏" : "编辑宏";
-            ClientSize = new Size(Theme.S(900), Theme.S(640));
+            // 150% of the previous 900 × 640 dialog: the extra width keeps all
+            // step columns comfortable and the extra height exposes many more
+            // rows without shrinking the 46px row rhythm or the text controls.
+            ClientSize = new Size(Theme.S(1350), Theme.S(960));
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
             catch { }
 
@@ -112,8 +115,8 @@ namespace CapsLockLite
 
             _stepsCard = new MCard();
             _stepsCard.Padding = new Padding(1);
-            // Full-bleed list: a rounded card would leave a corner ring behind it.
-            _stepsCard.Radius = 0;
+            // The steps list uses the same rounded card + clipped child family.
+            _stepsCard.Radius = Theme.RadiusCard;
             Controls.Add(_stepsCard);
 
             _steps = new MListView();
@@ -159,6 +162,7 @@ namespace CapsLockLite
                 RefreshSteps(lead);
             };
             _stepsCard.Controls.Add(_steps);
+            Theme.ClipToRounded(_steps, Theme.RadiusCard - 1);
 
             _stepCount = Theme.MakeLabel("", Theme.Caption, Theme.TextTertiary, 0, 0, Theme.S(240), Theme.S(18));
             Controls.Add(_stepCount);
@@ -617,14 +621,14 @@ namespace CapsLockLite
             int top = Theme.DialogHeader(this, "选择宏", "嵌套后会按顺序执行这个宏的全部步骤。");
             MCard card = new MCard();
             card.Padding = new Padding(1);
-            // Full-bleed list: a rounded card would leave a corner ring behind it.
-            card.Radius = 0;
+            card.Radius = Theme.RadiusCard;
             Controls.Add(card);
             _list = new MListView();
             _list.RowHeight = Theme.S(52);
             _list.EmptyText = "没有可嵌套的宏";
             _list.ItemActivated += delegate { Accept(); };
             card.Controls.Add(_list);
+            Theme.ClipToRounded(_list, Theme.RadiusCard - 1);
 
             _cancelButton = new MButton();
             _cancelButton.Text = "取消";
@@ -690,6 +694,7 @@ namespace CapsLockLite
         private MTextArea _area;
         private MButton _browse;
         private MNumberBox _number;
+        private Label _paramUnit;
         private MComboBox _choice;
         private MKeyComboField _comboField;
         private MMousePointField _point;
@@ -772,9 +777,14 @@ namespace CapsLockLite
             _browse.Click += delegate { BrowseParam(); };
             _card.Controls.Add(_browse);
             _number = new MNumberBox();
-            _number.Minimum = 1;
-            _number.Maximum = 9999;
+            _number.Minimum = ActionCatalog.CountMinimum;
+            _number.Maximum = ActionCatalog.CountMaximum;
             _card.Controls.Add(_number);
+            _paramUnit = Theme.MakeLabel("", Theme.Caption, Theme.TextTertiary,
+                0, 0, Theme.S(40), Theme.S(28));
+            _paramUnit.AutoSize = true;
+            _paramUnit.Visible = false;
+            _card.Controls.Add(_paramUnit);
             _choice = new MComboBox();
             _card.Controls.Add(_choice);
             _comboField = new MKeyComboField();
@@ -900,6 +910,7 @@ namespace CapsLockLite
             _paramLabel.Location = new Point(Theme.S(16), y + Theme.S(2));
             _text.SetBounds(fieldLeft, y, fieldWidth, Theme.S(30));
             _number.SetBounds(fieldLeft, y + Theme.S(1), Theme.S(96), Theme.S(30));
+            _paramUnit.Location = new Point(fieldLeft + Theme.S(102), y + Theme.S(4));
             _choice.SetBounds(fieldLeft, y, Math.Max(Theme.S(160),
                 Math.Min(Theme.S(320), innerWidth)), Theme.S(30));
             // The send-keys parameter is the same inline field the shortcut editor
@@ -985,6 +996,7 @@ namespace CapsLockLite
         {
             _text.Visible = false;
             _number.Visible = false;
+            _paramUnit.Visible = false;
             _area.Visible = false;
             _browse.Visible = false;
             _comboField.Visible = false;
@@ -1000,7 +1012,9 @@ namespace CapsLockLite
                 case ActionParamKind.Count:
                     _number.Visible = true;
                     _number.Value = ActionCatalog.ParseCount(_step.Param, 1);
-                    _paramLabel.Text = "次数";
+                    _paramLabel.Text = def.ParamLabel;
+                    _paramUnit.Text = def.ParamUnit;
+                    _paramUnit.Visible = _paramUnit.Text.Length > 0;
                     break;
                 case ActionParamKind.Select:
                     // Same drop-down the shortcut editor uses, so a plugin action
@@ -1013,13 +1027,13 @@ namespace CapsLockLite
                         if (index < 0 && def.ChoiceCount > 0) index = 0;
                         if (_choice.Items.Count > 0) _choice.SelectedIndex = index < 0 ? 0 : index;
                     }
-                    _paramLabel.Text = "选项";
+                    _paramLabel.Text = def.ParamLabel;
                     break;
                 case ActionParamKind.MouseClick:
                     _point.ClickOptions = true;
                     _point.Visible = true;
                     _point.Value = _step.Param;
-                    _paramLabel.Text = "点击设置";
+                    _paramLabel.Text = def.ParamLabel;
                     _holdLabel.Visible = true;
                     _hold.Visible = true;
                     _holdUnit.Visible = true;
@@ -1033,7 +1047,7 @@ namespace CapsLockLite
                     _point.ClickOptions = false;
                     _point.Visible = true;
                     _point.Value = _step.Param;
-                    _paramLabel.Text = "目标坐标";
+                    _paramLabel.Text = def.ParamLabel;
                     break;
                 case ActionParamKind.KeyCombo:
                     _comboField.Visible = true;
@@ -1050,22 +1064,20 @@ namespace CapsLockLite
                     if (_holdTouched) _hold.Value = Math.Max(0, Math.Min(60000, _step.HoldMs));
                     else ApplyHoldDefault();
                     _suspendHold = false;
-                    _paramLabel.Text = "组合键";
+                    _paramLabel.Text = def.ParamLabel;
                     break;
                 case ActionParamKind.None:
-                    _paramLabel.Text = "参数";
+                    _paramLabel.Text = def.ParamLabel;
                     break;
                 case ActionParamKind.Text:
                     _area.Visible = true;
                     _area.Text = _step.Param ?? "";
-                    _paramLabel.Text = "文本";
+                    _paramLabel.Text = def.ParamLabel;
                     break;
                 default:
                     _text.Visible = true;
                     _text.Text = _step.Param ?? "";
-                    _paramLabel.Text = def.ParamKind == ActionParamKind.Path ? "路径"
-                        : def.ParamKind == ActionParamKind.Folder ? "文件夹"
-                        : def.ParamKind == ActionParamKind.Url ? "网址" : "参数";
+                    _paramLabel.Text = def.ParamLabel;
                     _browse.Visible = def.ParamKind == ActionParamKind.Path || def.ParamKind == ActionParamKind.Folder;
                     break;
             }

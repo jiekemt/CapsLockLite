@@ -2,8 +2,8 @@
 
 版本：1.28.0
 目标框架：.NET Framework 4.8  
-界面：Windows Forms（全部自绘控件）  
-构建方式：系统自带 `csc.exe`，不依赖 Visual Studio / NuGet
+界面：Windows Forms（自绘控件）  
+构建方式：`build.ps1` 调用本机 .NET SDK 8 自带的 Roslyn `csc.dll`，目标仍为 .NET Framework 4.8。
 
 ## 构建
 
@@ -19,10 +19,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 dist\CapsLockLite.exe
 ```
 
-`build.ps1` 会优先使用 `CSC` 环境变量指定的编译器；未设置时自动查找：
-
-- `%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`
-- `%WINDIR%\Microsoft.NET\Framework\v4.0.30319\csc.exe`
+`build.ps1` 自动寻找带 SDK 的 `dotnet.exe`（可用 `DOTNET_EXE` 环境变量指定），调用该 SDK 的 Roslyn 编译器；`/deterministic+` 使独立重建得到相同字节。编译器引用系统 .NET Framework 4.8 的运行时程序集（含 `System.Xml.dll`）。
 
 如果系统没有 .NET Framework 4.8，请先安装运行库/开发包。
 
@@ -32,7 +29,7 @@ dist\CapsLockLite.exe
 .\dist\CapsLockLite.exe --selftest
 ```
 
-结果写入 `dist\selftest.log`。自检是精简后的冒烟测试，覆盖默认映射、配置导入导出、组合键解析、Caps 层状态机、重复组合检测、预设归一化、行剪贴板、指针钉住、修饰键对账、插件 ID 校验和驱动安装器纯逻辑；其余一次性回归检查在确认通过后已删除（保留在 git 历史中）。
+结果写入 `dist\selftest.log`。自检是精简后的冒烟测试，覆盖默认映射、配置导入导出、组合键解析、Caps 层状态机、重复组合检测、预设归一化、行剪贴板、记录级收藏资格与持久化、不规则鼠标轮廓绘制、指针钉住、修饰键对账、插件 ID 校验和驱动安装器纯逻辑；其余一次性回归检查在确认通过后已删除（保留在 git 历史中）。
 
 ## 目录
 
@@ -57,7 +54,7 @@ LICENSE                MIT License
 | `MainForm.cs` | 主界面、托盘、设置页、配置导入导出 |
 | `MainFormKeyboard.cs` | 快捷键页的键盘区：修饰键筛选、键位选择与拖动搬运、收起动画、右键菜单 |
 | `MousePad.cs` | 快捷键页右侧的鼠标卡片：直线多边形外框、五个热区、与键帽同源的状态/计数/右键菜单，以及与键盘之间的双向拖动 |
-| `KeyboardPreview.cs` | 键盘布局模型（104 键、键位单位）、筛选规则、键帽文字适配、自绘键盘控件（含拖动浮层）与区块标题 |
+| `KeyboardPreview.cs` | 键盘布局模型（104 键、键位单位）、筛选规则、键帽文字适配、自绘键盘控件（含拖动浮层）。`MKeyboardView` 现在是带内边距的整张圆角卡片，`MKeyboardHeader` 作为子控件嵌在卡片内；卡片边距、标题区、折叠高度为内部常量，命中测试、拖动浮层夹取和动画裁切共用同一内容视口；折叠时保留紧凑标题条，键行自上而下显露。键距 `KeyGapUnit=0.055`，标准/加宽/加高键统一 `KeyVisual.CornerRadius` 的 8px 圆角，绘制键帽、阴影、落点环与幽灵共用该半径；数量徽标由 `KeyVisual.DrawBadge` 内缩到弧内。徽标字体由共享 `KeyVisual.CreateBadgeFont` 选 Segoe UI Semibold（约 `unit×0.155` 像素，回退 Segoe UI Bold），数字以 `GraphicsPath` 矢量轮廓抗锯齿填色并按轮廓边界居中；`KeyboardPreview.EnsureFonts` 不再另造字体 |
 | `MPopupMenu.cs` | 自绘弹层菜单（`⋯` 菜单与下拉框共用） |
 | `MainFormPlugins.cs` | 插件页：导入、重载、卸载、详情、设置页 |
 | `MappingEditorForm.cs` | 快捷键编辑、触发类型、动作参数 |
@@ -66,11 +63,16 @@ LICENSE                MIT License
 | `ActionCatalog.cs` | 动作目录（类目顺序、类型判定）、默认可连发能力、默认键位、插件动作注册 |
 | `PluginApi.cs` | 插件对外契约：`IPlugin` / `IPluginAction` / `PluginContext` / `ActionParamKind` / 可选设置页接口 |
 | `PluginRuntime.cs` | 插件目录、编译、校验、注册与执行 |
-| `PluginSettings.cs` | 插件设置页的存储（每插件一个 JSON）与上下文实现 |
+| `PluginSettings.cs` | 插件设置页的存储（每插件一个 JSON）与上下文实现；上下文实现可选 `IPluginThemedSettingsContext.Palette`，每次返回当前六主题的只读语义色快照 |
+| `PluginSettingsSchema.cs` | 公开插件设置契约 v1/v2：`IPluginWithSettingsSchema`、Schema/Section/Field/Option/Action、`PluginSettingKind`（含 Slider/Color）、`PluginSettingEditor`、`IPluginSettingsSchemaController`、`IPluginSettingsPreview`、`IPluginThemeAware`、`PluginThemePalette`、`IPluginThemedSettingsContext`。v1 存储与控件行为保持；v2 只增加受控扩展 |
+| `PluginSchemaSettingsView.cs` + `PluginSettingControls.cs` | v2 声明式插件设置的宿主验证与绘制：旧五类字段+MSlider/MColorField/MSegmented/底部 MButton 动作/PluginPreviewViewport 预览卡；宽页双列/窄页堆叠；`UseHostStorage=true` 写旧 settings.json，`false` 调控制器并规范化/失败回滚；动作成功通知 MainForm 重读动态 schema；逐回调隔离换肤通知。PluginSettingControls 承载 MSlider、色样与主题取色弹层、受边界约束的双缓冲预览视口 |
 | `MScrollPanel.cs` | 插件设置页的滚动容器（自绘滚动条） |
 | `Models.cs` | `AppSettings` / `KeyMapping` / `ShortcutPreset` 数据模型 |
 | `ConfigStore.cs` | JSON 配置、日志、可写目录探测、字段归一化 |
-| `ModernControls.cs` / `Theme.cs` | 自绘控件、浅色/深色主题 |
+| `FavoriteKeys.cs` | 记录级收藏规则：只有当前精确修饰组合标明且带动作的 `KeyMapping` 可收藏；按组合切换 `KeyMapping.Favorite`（同组合重复记录整组处理），保护查询与配置归一化；同主键其他组合互不影响 | 配套 `FavoriteLinks.cs` 定义规范化同步组目标、仅载荷复制、跨列表启用冲突预检；`MainFormFavoriteSync.cs` 负责原子启停、编辑穿透、删除计划/执行与 Undo；`MainFormHistory.cs` 对全局+全部预设做深快照，以稳定列表位置恢复当前实例，一次撤销覆盖所有受影响预设 |
+| `FavoriteVisual.cs` | 「琥珀星描」绘制器（V1 配色）：深色静息低饱和拉丝黄铜、按住 Alt 才升为香槟金；浅色用透亮蜂蜜金、杏橙暖染与较轻的暖琥珀边影。`DrawBackdrop` 在文字/徽标前只铺半透明暖染与柔光，`DrawForeground` 再画细金线、星体、点亮环；规则键帽、不规则鼠标左右键轮廓裁切、肩部锚点、行内小星、星形光标、主题与减少动画均在此适配 |
+| `Theme.cs` / `ThemeCatalog.cs` | 「潮汐层」六主题单一色源：`Theme.cs` 保留原深海曜石／晨雾瓷全部批准角色与标签令牌映射、`ClipToRounded`、字体/圆角/高度令牌和主题目录元数据；`ThemeCatalog.cs` 实现具名 `ApplyTheme` 及石墨／燕麦／赤陶／莓紫四套完整调色板，含每主题校准的 `KeyBoundFace`。`Theme.Choices` 与 `Theme.NextId` 按燕麦、石墨、晨雾瓷、深海曜石、赤陶、莓紫排列；`ThemeIds.Default`／无 ThemeId 的旧浅色迁移／新安装默认均为燕麦，已保存具名值不重写。`Theme.IsDark` 仅表示当前主题明度，不再是可选模式 |
+| `ModernControls.cs` / `ModernInputs.cs` / `ListItems.cs` | 自绘按钮、开关、导航、分段、输入字段、提示条与所有列表变体的角色化绘制；导航活动态、选中行、语义标签与输入底全部取自 `Theme`。`MSegmented` 外轨半径 `RadiusControl`，内胶囊/悬停按外半径减 1.5px 同心；`MThemePicker` 是外观页六张主题自绘预览卡（各自真实色板、选中勾、悬停、方向键/Home/End） |
 | `ModernInputs.cs` / `ModernDialog.cs` | 圆角输入框、数字框、多行文本、只读文本视图，以及替代系统提示框的提示/确认对话框 |
 | `MouseKeys.cs` | 鼠标触发的伪键码（`0x0E01`–`0x0E05`），超出键盘钩子上报范围，不会与真实按键冲突 |
 | `MouseHook.cs` | 低层鼠标钩子（`WH_MOUSE_LL`），只翻译左/右/中键与垂直滚轮，其余事件原样放行 |
@@ -94,8 +96,8 @@ LICENSE                MIT License
 | `InterceptionSink.cs` | 可选的驱动注入后端（Interception 过滤驱动，动态查找 `third_party/interception/x64/interception.dll`，发布时随包放在 exe 旁） |
 | `DriverInstaller.cs` | 按需下载并安装 Interception 驱动：固定 URL + SHA-256 校验、解压后以管理员权限运行安装器、临时目录用完即删（发布包不带安装文件，见 `PACKAGING.md`） |
 | `SyntheticLedger.cs` | 「本程序注入的按键」账本：驱动注入没有 `dwExtraInfo` 标记，靠它避免 Caps 层吃掉自己的输出 |
-| `StartupManager.cs` | 注册表 / 启动文件夹开机启动 |
-| `SelfTest.cs` | 无界面自检 |
+| `StartupManager.cs` / `ScheduledTaskCom.cs` | 计划任务启动规则、COM 注册/回读、旧 Run 项迁移、校验与固定用途 UAC 辅助模式 |
+| `SelfTest.cs` | 唯一的无界面自检文件（核心冒烟）：默认映射与配置往返、键位文字与输入匹配、冲突/预设/剪贴板、收藏资格与绘制、指针钉住与修饰键对账、插件 ID 校验、驱动安装器纯逻辑等；不包含外部字幕排版插件的临时测试。专项扩展回归文件已移除，完整验证留在工作区备份与交付证据中 |
 
 ## 维护要点
 
@@ -122,7 +124,8 @@ public string TriggerMode { get; set; } // "once" 或 "hold"
 - 五个修饰键就是筛选开关（没有额外的复选框行）：键位命中只看 `KeyMapping.Key & Keys.KeyCode`（`\` 键额外接受 `OemBackslash`，兼容 ISO 布局）。选中的修饰键画斜线遮罩，与「该键位有快捷键」的实色高亮区分，两者不要共用一个画法。点选修饰键同样是一次新的选择：`ToggleKeyboardFilter` 会先把 `_selectedKey` 清空并去掉键帽选中环，再刷新列表，这样「点修饰键」和「点另一个主键」的手感一致。
 - 空选不是空白：`Recompute` 同时统计 `_capAllCounts`（该键所有组合的数量，供总览）与 `_capCounts` / `_capEnabled`（当前精确组合的命中数与启用数）。总览给用到的键加一层浅强调底色，所有键（含 Space）统一在右下角画 `DrawCountBadge` **正圆**小徽标写数量（`_unit < 34` 时徽标隐藏，避免压住 1u 键的字母，只保留底色）。这个状态可以点选主键把列表筛到该键；双击不进入编辑，两次点击都执行切换（`ApplyLeftClick` 只在已选修饰键时才保护第二次点击），右键直接返回，编辑仍要先选修饰键。
 - 停用（`Enabled == false`）的组合键：`_capDisabled` 为真时画灰底 + `DrawDisabledMask` 的**反向**斜线（修饰键是 `/`，停用是 `\`），动作名也跟着变灰；不要复用 `DrawModifierMask`，也不要用实色强调，否则和「启用」分不开。
-- 键盘区可以收起/展开：`KeyboardContentHeight` 算自然高度，`LayoutKeyboard` 按 `_keyboardProgress` 决定可见高度；展开收起由 `_keyboardTimer` 以 15ms 步进、220ms ease-out 驱动，`LayoutContent()` 每帧重排。键盘始终按完整高度放在会被裁剪的 `_keyboardHost` 里——收缩容器而不是压缩控件，键帽才不会被拉扁。头部箭头随进度旋转。
+- 键盘区可以收起/展开：`KeyboardContentHeight` 算自然高度，`LayoutKeyboard` 读 `_keyboardProgress`（弹簧 openness，0=收起，1=稳定打开）并应用 `CardFoldMotion.Frame/KeyboardTrailDown/KeyboardVeil`。`CardFoldSpring`（ω₀=24、ζ=0.82）由 `Motion.AnimateSpring` 在唯一 UI 计时器上按真实经过时间积分子步；`ApplyKeyboardProgress` 每帧只重排快捷键页，标题的 `ChevronProgress`、边框速度提示光与底缘渐隐同步。再次触发会把当前值与速度交给新弹簧保留动量。键盘始终按完整 `LayoutHeight` 放在裁剪宿主内，位移仅至多 12 逻辑像素，不压扁键帽。减少动画时一次落到精确端点。
+- 鼠标与键盘共用 `CardFoldMotion`：`_mouseProgress` 是 0=30px 停靠轨、1=展开的同一展开度；`LayoutKeysPage` 用 `Frame` 连续算宽（打开末段可轻微回弹）并把 `ContentFollow`、`MouseTrailRight` 交给 `MMousePad`。`MousePad` 的 `Openness/ContentFollow/TrailOffset/FoldEnergy/FoldInteractive` 驱动单张圆角卡、完整尺寸轮廓的滞后、末段整图淡入、标题交叉淡化与固定右上折返箭头；旧的 `_mouseRailProgress` 二段队列已删除。两种表面均只有稳定打开才允许热区交互，窄窗隐藏鼠标不占列表宽度。
 - 键盘只响应鼠标：键位不接受键盘输入，也不抢焦点（`TabStop = false`，`OnMouseDown` 不再 `Focus()`），所以不会和动作编辑器的按键捕获打架；随该功能一起删掉了 `Native.DetachInputMethod`。
 - 键位拖动搬运：仅当已选修饰键、且该键在当前组合下有动作时，按下 `ArmDrag`（4px 阈值），超过后 `Capture = true`。卡片位置在 `OnMouseMove` 里直接等于指针（`_dragRender = _dragPoint`，不做插值）——任何平滑都会读成「不跟手」；重绘只失效「旧卡片 ∪ 新卡片 ∪ 源键 ∪ 目标键」的包围盒（`InvalidateDrag`/`DragDirtyBounds`），配合 `ControlStyles.Opaque` 避免整块键盘每帧重画。卡片就是源键的 `TopFace`：尺寸、圆角与键帽完全一致（`DragGhostRect` 直接返回该矩形），位置为「指针 − `_dragGrab`」（grab 以 face 为原点），不按文字宽度放大；键名行不画、但仍占高度，动作名用该键自己的 `KeyActionLayout`（`DrawActionKey(..., hideSymbol: true)`）在原位置、原字号绘制。绘制分三层：源键帽压 `Background` 170 蒙层、目标键 42 透明 `Accent` 填充 + 2px 边框、指针处画带 3px 阴影的卡片。松手要先把 `_dragFrom/_dragTo` 存成局部变量，再 `EndDrag()`，再 `RaiseKeyDrag(from, to)`——`EndDrag` 会清空字段，先读字段只能拿到 -1（表现为「拖了没反应」）。`OnMouseCaptureChanged` 捕获丢失按落位处理，`Esc` 由 `MainForm.ProcessCmdKey` 调 `CancelDrag()`。业务侧 `MoveKeyBindings` 只改 `KeyCode`；目标已有同组合时 `MDialog.Confirm` 确认后覆盖，然后 `SaveAndApply + RefreshList` 并提示搬运条数。
 - 键位剪贴板：`MainFormKeyboard` 里的 `_keyClipboard` 保存 `KeyMapping.Clone()`（应用内剪贴板，不碰系统剪贴板）。`Ctrl+X/C/V` 由 `MainForm.ProcessCmdKey` 转到 `CutKeyBindings/CopyKeyBindings/PasteKeyBindings`，仅在快捷键页、已选修饰键与键位、且焦点不在搜索框时生效；列表里**自动选中**的那一行不会截走它，只有用户自己选中的行才优先（原因见下文「两条剪贴板」）。右键菜单在「编辑/停用/删除」后追加「剪切 / 复制 / 粘贴到 X」（`AddItem(text, shortcut, click, enabled)`，无内容或空剪贴板时置灰）。粘贴时逐条克隆并重新分配 `Id`、改 `KeyCode`，同时把修饰键改写成**当前筛选的组合**（`Caps = true`，`Ctrl/Alt/Shift/Win` 取 `_filter*`），所以能在 Caps 层复制、切到 Caps + Alt 再粘贴；`!_filterCaps` 时拒绝并提示。目标已有同组合先确认覆盖，然后 `SaveAndApply + RefreshList`，状态栏用落位后的 `TriggerText`。
@@ -256,7 +259,7 @@ public string TriggerMode { get; set; } // "once" 或 "hold"
 
 ### 插件
 
-- 对外契约只在 `PluginApi.cs` 里，全部类型为 `public`；改这里等于改 ABI，必须同步 `PLUGIN.md`。
+- 对外契约在 `PluginApi.cs` 与 `PluginSettingsSchema.cs` 里，全部类型为 `public`；改这里等于改 ABI，必须同步 `PLUGIN.md`。新插件设置只提供 schema 数据，由宿主绘制；旧 `CreateView` 自绘入口仅为兼容保留，必须使用 `PluginThemePalette` 语义色。
 - 插件在运行时用 .NET Framework 的 `csc.exe` 编译（引用宿主 exe），编译产物落在 `plugins\.build\` 并在加载后删除；编译进程的 `TEMP` 被指向该目录，避免受限环境写系统临时目录失败。
 - 编译或校验失败只让**该文件**失败，其余插件继续加载；错误文字会显示在插件页详情里。
 - 动作注册进 `ActionCatalog`，ID 为 `plugin.<插件 Id>.<动作 Id>`；重载时先 `UnregisterPluginActions()` 再注册。

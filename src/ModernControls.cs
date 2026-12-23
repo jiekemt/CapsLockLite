@@ -79,8 +79,7 @@ namespace CapsLockLite
                     baseFill = Theme.Accent;
                     hoverFill = Theme.AccentHover;
                     pressFill = Theme.AccentPressed;
-                    fill = !Enabled ? Theme.Blend(Theme.Accent, Theme.Surface, 0.62f)
-                        : AnimatedFill(baseFill, hoverFill, pressFill);
+                    fill = !Enabled ? Theme.SurfaceAlt : AnimatedFill(baseFill, hoverFill, pressFill);
                     fore = Enabled ? Theme.OnAccent : Theme.TextDisabled;
                     break;
                 case MButtonKind.Danger:
@@ -351,7 +350,7 @@ namespace CapsLockLite
             RectangleF circle = new RectangleF(x, track.Top + Theme.SF(2f), knob, knob);
             Color offKnob = !Enabled ? Theme.TextDisabled
                 : (_hover ? Theme.TextPrimary : Theme.TextSecondary);
-            Color onKnob = Enabled ? Theme.OnAccent : Theme.TextDisabled;
+            Color onKnob = Enabled ? Theme.ToggleKnob : Theme.TextDisabled;
             Color knobColor = Theme.Blend(offKnob, onKnob, _knobT);
             using (SolidBrush b = new SolidBrush(knobColor))
                 g.FillEllipse(b, circle);
@@ -452,10 +451,13 @@ namespace CapsLockLite
             Theme.Prepare(g);
             float pad = Theme.SF(4f);
             RectangleF pill = new RectangleF(pad, Theme.SF(2f), Width - pad * 2f, Height - Theme.SF(4f));
-            float radius = Theme.SF(Theme.RadiusChip);
+            float radius = Theme.SF(Theme.RadiusNav);
 
             if (ShowSelectionIndicator && _selected)
-                Theme.FillRound(g, pill, radius, Theme.SurfaceAlt);
+            {
+                Theme.FillRound(g, pill, radius, Theme.NavActive);
+                Theme.StrokeRound(g, pill, radius, Theme.NavActiveBorder, 1f);
+            }
             float hoverAlpha = 255f * _hoverT;
             if (!ShowSelectionIndicator && _selected) hoverAlpha *= (1f - _selectedT);
             if (hoverAlpha > 0.5f)
@@ -463,9 +465,9 @@ namespace CapsLockLite
 
             if (ShowSelectionIndicator && _selected)
             {
-                RectangleF bar = new RectangleF(pill.Left + Theme.SF(1f),
-                    pill.Top + (pill.Height - Theme.SF(16f)) / 2f, Theme.SF(3f), Theme.SF(16f));
-                Theme.FillRound(g, bar, Theme.SF(1.5f), Theme.Accent);
+                RectangleF bar = new RectangleF(pill.Left + Theme.SF(6f),
+                    pill.Top + (pill.Height - Theme.SF(20f)) / 2f, Theme.SF(3f), Theme.SF(20f));
+                Theme.FillRound(g, bar, Theme.SF(1.5f), Theme.NavIndicator);
             }
 
             int textX = Theme.S(20);
@@ -476,7 +478,7 @@ namespace CapsLockLite
                 {
                     TextRenderer.DrawText(g, Glyph, f,
                         new Rectangle(glyphX, 0, Theme.S(20), Height),
-                        Theme.Blend(Theme.TextSecondary, Theme.Accent, _selectedT),
+                        Theme.Blend(Theme.TextSecondary, Theme.NavActiveIcon, _selectedT),
                         TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding);
                 }
                 textX = Theme.S(44);
@@ -484,12 +486,12 @@ namespace CapsLockLite
 
             TextRenderer.DrawText(g, Text, _selected ? Theme.BodyStrong : Theme.Body,
                 new Rectangle(textX, 0, Width - textX - Theme.S(10), Height),
-                Theme.Blend(Theme.TextSecondary, Theme.TextPrimary, _selectedT),
+                Theme.Blend(Theme.TextSecondary, Theme.NavActiveText, _selectedT),
                 TextFormatFlags.VerticalCenter | TextFormatFlags.Left |
                 TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
 
             if (Focused)
-                Theme.StrokeRound(g, pill, radius, Theme.Alpha(Theme.TextPrimary, 80), 1f);
+                Theme.StrokeRound(g, pill, radius, Theme.AccentBorder, 1f);
         }
 
         protected override void OnMouseEnter(EventArgs e) { AnimateHover(1f); base.OnMouseEnter(e); }
@@ -547,7 +549,7 @@ namespace CapsLockLite
             _inner.BorderStyle = BorderStyle.None;
             _inner.Font = Theme.Body;
             _inner.ForeColor = Theme.TextPrimary;
-            _inner.BackColor = Theme.Layer;
+            _inner.BackColor = Theme.Field;
             _inner.TextChanged += delegate
             {
                 EventHandler h = SearchTextChanged;
@@ -562,7 +564,7 @@ namespace CapsLockLite
         public void ApplyPalette()
         {
             BackColor = Color.Transparent;
-            _inner.BackColor = Theme.Layer;
+            _inner.BackColor = Theme.Field;
             _inner.ForeColor = Theme.TextPrimary;
             ApplyCue();
             Invalidate();
@@ -595,7 +597,7 @@ namespace CapsLockLite
             Theme.Prepare(g);
 
             RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
-            Theme.FillRound(g, r, Theme.SF(Theme.RadiusControl), Theme.Layer);
+            Theme.FillRound(g, r, Theme.SF(Theme.RadiusControl), Theme.Field);
             Color stroke = _focused ? Theme.Accent : (_hover ? Theme.StrokeStrong : Theme.Stroke);
             Theme.StrokeRound(g, r, Theme.SF(Theme.RadiusControl), stroke, 1f);
 
@@ -814,8 +816,16 @@ namespace CapsLockLite
             // live and the user cannot tell why clicks do nothing.
             bool enabled = Enabled;
             RectangleF outer = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
-            Theme.FillRound(g, outer, Theme.SF(Theme.RadiusChip), Theme.Layer);
-            Theme.StrokeRound(g, outer, Theme.SF(Theme.RadiusChip), Theme.Stroke, 1f);
+            // Nested corners must share one centre, not one radius. The moving
+            // pill and hover wash sit 1.5 logical px inside this outer stroke,
+            // so their radius is outer radius minus that inset. Using a larger
+            // inner radius (the old 9px pill inside a 6px track) opened wedges
+            // at all four corners and made the selected tab look detached.
+            float outerRadius = Theme.SF(Theme.RadiusControl);
+            float innerInset = Theme.SF(1.5f);
+            float innerRadius = Math.Max(Theme.SF(2f), outerRadius - innerInset);
+            Theme.FillRound(g, outer, outerRadius, Theme.Layer);
+            Theme.StrokeRound(g, outer, outerRadius, Theme.Stroke, 1f);
 
             int count = _items.Count;
             if (enabled && count > 0)
@@ -827,7 +837,7 @@ namespace CapsLockLite
                         Rectangle hb = ItemBounds(i);
                         Theme.FillRound(g, new RectangleF(hb.X + Theme.SF(1f), hb.Y + Theme.SF(1f),
                             hb.Width - Theme.SF(2f), hb.Height - Theme.SF(2f)),
-                            Theme.SF(Theme.RadiusControl), Theme.SurfaceHover);
+                            innerRadius, Theme.SurfaceHover);
                     }
                 }
                 int itemW = (Width - 2) / count;
@@ -839,8 +849,11 @@ namespace CapsLockLite
                     1f + Theme.SF(1f),
                     itemW - Theme.SF(2f),
                     Height - 2f - Theme.SF(2f));
-                Theme.FillRound(g, moving, Theme.SF(Theme.RadiusControl), Theme.Surface);
-                Theme.StrokeRound(g, moving, Theme.SF(Theme.RadiusControl), Theme.Stroke, 1f);
+                // On dark the selected pill must rise above the recessed track;
+                // on light the pure-white pill already does. One role cannot do
+                // both, so choose the raised surface calibrated for each theme.
+                Theme.FillRound(g, moving, innerRadius, Theme.IsDark ? Theme.SurfaceAlt : Theme.Surface);
+                Theme.StrokeRound(g, moving, innerRadius, Theme.IsDark ? Theme.StrokeStrong : Theme.Stroke, 1f);
             }
 
             for (int i = 0; i < _items.Count; i++)
@@ -854,7 +867,7 @@ namespace CapsLockLite
             }
 
             if (Focused && !_hideFocusRing)
-                Theme.StrokeRound(g, outer, Theme.SF(Theme.RadiusChip), Theme.Alpha(Theme.TextPrimary, 80), 1f);
+                Theme.StrokeRound(g, outer, outerRadius, Theme.Alpha(Theme.TextPrimary, 80), 1f);
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
@@ -976,17 +989,19 @@ namespace CapsLockLite
             Theme.Prepare(g);
 
             RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
+            bool active = Enabled;
             Theme.FillRound(g, r, Theme.SF(Theme.RadiusControl),
-                _hover || Focused ? Theme.Layer : Theme.Surface);
-            Color stroke = Focused ? Theme.Accent : (_hover ? Theme.StrokeStrong : Theme.Stroke);
+                !active ? Theme.SurfaceAlt : (_hover || Focused ? Theme.Layer : Theme.Surface));
+            Color stroke = !active ? Theme.Stroke : (Focused ? Theme.Accent : (_hover ? Theme.StrokeStrong : Theme.Stroke));
             Theme.StrokeRound(g, r, Theme.SF(Theme.RadiusControl), stroke, 1f);
 
             string text;
             if (_key != Keys.None) text = KeyText.FormatKey(_key);
             else if (_allowMouse && Focused) text = "等待按键或鼠标…";
             else text = _allowMouse ? "按一个键或鼠标" : "点击后按一个键";
+            if (!active) Cursor = Cursors.Default;
             TextRenderer.DrawText(g, text, _key == Keys.None ? Theme.Body : Theme.BodyStrong,
-                ClientRectangle, _key == Keys.None ? Theme.TextTertiary : Theme.TextPrimary,
+                ClientRectangle, !active || _key == Keys.None ? Theme.TextTertiary : Theme.TextPrimary,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
         }
 
@@ -998,6 +1013,7 @@ namespace CapsLockLite
 
         protected override void OnKeyDown(KeyEventArgs e)
         {
+            if (!Enabled) { base.OnKeyDown(e); return; }
             e.Handled = true;
             e.SuppressKeyPress = true;
             if (KeyText.IsModifier(e.KeyCode) || e.KeyCode == Keys.CapsLock) return;
@@ -1012,6 +1028,7 @@ namespace CapsLockLite
         protected override bool ProcessKeyMessage(ref Message m)
         {
             const int WM_KEYDOWN = 0x0100;
+            if (!Enabled) return base.ProcessKeyMessage(ref m);
             if (m.Msg == WM_KEYDOWN && (int)m.WParam == 0x0D
                 && (m.LParam.ToInt64() & (1L << 24)) != 0)
             {
@@ -1047,6 +1064,7 @@ namespace CapsLockLite
         {
             // The dialog still cancels on Escape and navigates with the arrows
             // before the key ever reaches OnKeyDown, so take those keys here.
+            if (!Enabled) return base.ProcessCmdKey(ref msg, keyData);
             Keys key = keyData & Keys.KeyCode;
             if (key == Keys.Escape || IsNavigationKey(key))
             {
@@ -1105,6 +1123,7 @@ namespace CapsLockLite
         protected override void OnKeyPress(KeyPressEventArgs e) { e.Handled = true; base.OnKeyPress(e); }
         protected override void OnMouseDown(MouseEventArgs e)
         {
+            if (!Enabled) return;
             Focus();
             // A second click on an already-focused box starts a fresh recording:
             // the previous capture disarmed the hook so normal clicks could reach
@@ -1129,7 +1148,7 @@ namespace CapsLockLite
 
         private void ArmMouse()
         {
-            if (!_allowMouse) return;
+            if (!_allowMouse || !Enabled) return;
             _mouseArmed = true;
             if (_mouseHook == null)
             {
@@ -1157,7 +1176,7 @@ namespace CapsLockLite
 
         private bool CaptureMouse(MouseButtonEventArgs e)
         {
-            if (!_allowMouse) return false;
+            if (!_allowMouse || !Enabled) return false;
             if (e.IsInjected || (!e.IsDown && !e.IsWheel)) return false;
             _mouseArmed = false;
             KeyCode = e.Key & Keys.KeyCode;
@@ -1249,6 +1268,30 @@ namespace CapsLockLite
                 }
             }
             base.OnPaint(e);
+        }
+    }
+
+    /// <summary>Small rounded chip showing the accent owned by the current theme.</summary>
+    internal sealed class MColorSwatch : Control, IThemeAware
+    {
+        public MColorSwatch()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
+            BackColor = Color.Transparent;
+            Size = new Size(Theme.S(22), Theme.S(22));
+            TabStop = false;
+        }
+
+        public void ApplyPalette() { Invalidate(); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Theme.Prepare(e.Graphics);
+            RectangleF r = new RectangleF(0.5f, 0.5f, Math.Max(1f, Width - 1f), Math.Max(1f, Height - 1f));
+            float radius = Theme.SF(7f);
+            Theme.FillRound(e.Graphics, r, radius, Theme.Accent);
+            Theme.StrokeRound(e.Graphics, r, radius, Theme.Alpha(Theme.AccentBorder, 150), 1f);
         }
     }
 
@@ -1345,14 +1388,10 @@ namespace CapsLockLite
             Color fore = _severity == MInfoSeverity.Error ? Theme.Danger
                 : _severity == MInfoSeverity.Warning ? Theme.Warning
                 : _severity == MInfoSeverity.Success ? Theme.Success : Theme.TextSecondary;
-            Color fill = _severity == MInfoSeverity.Error
-                ? (Theme.IsDark ? Theme.DangerSoft : Color.FromArgb(253, 240, 238))
-                : _severity == MInfoSeverity.Warning
-                    ? Theme.Blend(Theme.Warning, Theme.Background, Theme.IsDark ? 0.80f : 0.88f)
-                : _severity == MInfoSeverity.Success
-                    ? (Theme.IsDark ? Theme.Blend(Theme.Success, Theme.Background, 0.82f)
-                                    : Color.FromArgb(240, 250, 240))
-                    : Theme.Layer;
+            Color fill = _severity == MInfoSeverity.Error ? Theme.DangerSoft
+                : _severity == MInfoSeverity.Warning ? Theme.WarningSoft
+                : _severity == MInfoSeverity.Success ? Theme.SuccessSoft
+                : Theme.SurfaceAlt;
 
             fore = Theme.Alpha(fore, (int)(255f * t));
             fill = Theme.Alpha(fill, (int)(fill.A * t));
@@ -1363,7 +1402,7 @@ namespace CapsLockLite
             RectangleF r = new RectangleF(0.5f, barTop, Width - 1f, barHeight);
             Theme.FillRound(g, r, Theme.SF(Theme.RadiusChip), fill);
             Theme.StrokeRound(g, r, Theme.SF(Theme.RadiusChip),
-                Theme.Alpha(fore, (int)((Theme.IsDark ? 70 : 46) * t)), 1f);
+                Theme.Alpha(fore, (int)((Theme.IsDark ? 92 : 64) * t)), 1f);
 
             using (SolidBrush dot = new SolidBrush(fore))
                 g.FillEllipse(dot, Theme.SF(12f), barTop + (barHeight - Theme.SF(6f)) / 2f, Theme.SF(6f), Theme.SF(6f));
@@ -1406,6 +1445,208 @@ namespace CapsLockLite
             using (SolidBrush b = new SolidBrush(Theme.Surface))
                 e.Graphics.FillRectangle(b, e.AffectedBounds);
         }
+    }
+
+    /// <summary>
+    /// Six up-front theme previews for the appearance page. Each tile paints its
+    /// own palette (independent of the active theme), so switching is a visual
+    /// choice rather than a dark/light binary. Mouse, arrow keys, Home/End work.
+    /// </summary>
+    internal sealed class MThemePicker : Control, IThemeAware
+    {
+        public const int LogicalHeight = 106;
+        private string _selectedId = ThemeIds.Porcelain;
+        private int _hover = -1;
+
+        public event EventHandler ThemeSelected;
+
+        public string SelectedId
+        {
+            get { return _selectedId; }
+            set
+            {
+                string canonical = Theme.NormalizeId(value, false);
+                if (_selectedId == canonical) return;
+                _selectedId = canonical;
+                Invalidate();
+            }
+        }
+
+        public MThemePicker()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.Selectable |
+                ControlStyles.SupportsTransparentBackColor, true);
+            BackColor = Color.Transparent;
+            Height = Theme.S(LogicalHeight);
+            TabStop = true;
+            Cursor = Cursors.Hand;
+            AccessibleName = "主题";
+            AccessibleDescription = "六套配色主题，使用左右方向键选择";
+        }
+
+        public void ApplyPalette() { Invalidate(); }
+
+        private RectangleF TileBounds(int index)
+        {
+            int n = Theme.Choices.Count;
+            float gap = Theme.SF(8f);
+            float w = (Width - gap * (n - 1)) / n;
+            return new RectangleF(index * (w + gap), 0f, w, Height);
+        }
+
+        private int HitTest(Point p)
+        {
+            for (int i = 0; i < Theme.Choices.Count; i++)
+                if (TileBounds(i).Contains(p)) return i;
+            return -1;
+        }
+
+        private void Choose(int index)
+        {
+            if (index < 0 || index >= Theme.Choices.Count) return;
+            string id = Theme.Choices[index].Id;
+            if (id == _selectedId) return;
+            _selectedId = id;
+            Invalidate();
+            EventHandler h = ThemeSelected;
+            if (h != null) h(this, EventArgs.Empty);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            Theme.Prepare(g);
+            float radius = Theme.SF(12f);
+            float pad = Theme.SF(11f);
+            float bandH = Theme.SF(34f);
+            for (int i = 0; i < Theme.Choices.Count; i++)
+            {
+                ThemeChoice o = Theme.Choices[i];
+                RectangleF tile = TileBounds(i);
+                bool selected = o.Id == _selectedId;
+                bool hovered = Enabled && i == _hover && !selected;
+                RectangleF tileRect = new RectangleF(tile.X + 0.5f, tile.Y + 0.5f, tile.Width - 1f, tile.Height - 1f);
+                Color face = hovered ? Theme.Blend(o.Card, o.Ink, o.IsDark ? 0.045f : 0.028f) : o.Card;
+                Theme.FillRound(g, tileRect, radius, face);
+                Color edge = selected ? o.Accent : Theme.Blend(o.StrokeColor, o.Card, 0.20f);
+                Theme.StrokeRound(g, tileRect, radius, edge, selected ? Theme.SF(1.8f) : Theme.SF(1f));
+
+                // A miniature slice of the theme: tinted rail, lifted card, accent focus.
+                RectangleF band = new RectangleF(tile.X + pad, tile.Y + pad, tile.Width - pad * 2f, bandH);
+                float bandRadius = Theme.SF(7f);
+                Theme.FillRound(g, band, bandRadius, o.Canvas);
+                using (GraphicsPath clip = Theme.Rounded(band, bandRadius))
+                {
+                    GraphicsState state = g.Save();
+                    try
+                    {
+                        g.SetClip(clip, CombineMode.Intersect);
+                        float railW = band.Width * 0.27f;
+                        using (SolidBrush rb = new SolidBrush(o.RailColor)) g.FillRectangle(rb, band.X, band.Y, railW, band.Height);
+                        float barW = Math.Max(Theme.SF(8f), railW * 0.42f);
+                        Theme.FillRound(g, new RectangleF(band.X + railW * 0.28f, band.Y + Theme.SF(8f), barW, Theme.SF(3f)), Theme.SF(1.5f), o.Accent);
+                        Theme.FillRound(g, new RectangleF(band.X + railW * 0.34f, band.Y + Theme.SF(16f), barW * 0.72f, Theme.SF(2f)), Theme.SF(1f), Theme.Alpha(o.Ink, 95));
+                        float cardX = band.X + railW + Theme.SF(5f);
+                        float cardW = Math.Max(Theme.SF(8f), band.Right - cardX - Theme.SF(6f));
+                        RectangleF mini = new RectangleF(cardX, band.Y + Theme.SF(5f), cardW, band.Height - Theme.SF(10f));
+                        Theme.FillRound(g, mini, Theme.SF(4f), o.Card);
+                        Theme.StrokeRound(g, mini, Theme.SF(4f), o.StrokeColor, Theme.SF(1f));
+                        Theme.FillRound(g, new RectangleF(cardX + Theme.SF(5f), mini.Y + Theme.SF(5f), Math.Max(Theme.SF(5f), Math.Min(cardW * 0.42f, Theme.SF(22f))), Theme.SF(2.5f)), Theme.SF(1.2f), Theme.Alpha(o.Ink, 120));
+                        Theme.FillRound(g, new RectangleF(cardX + Theme.SF(5f), mini.Y + Theme.SF(10f), Math.Max(Theme.SF(4f), Math.Min(cardW * 0.27f, Theme.SF(14f))), Theme.SF(2f)), Theme.SF(1f), o.StrokeColor);
+                    }
+                    finally { g.Restore(state); }
+                }
+
+                int textX = (int)Math.Round(tile.X + pad);
+                int textW = Math.Max(1, (int)Math.Round(tile.Width - pad * 2f));
+                int nameY = (int)Math.Round(tile.Y + pad + bandH + Theme.SF(5f));
+                int nameH = Theme.LineHeight(Theme.BodyStrong);
+                Color nameColor = (hovered || selected) ? o.Ink : Theme.Blend(o.Ink, o.Card, 0.10f);
+                TextRenderer.DrawText(g, o.Name, Theme.BodyStrong, new Rectangle(textX, nameY, textW, nameH), nameColor,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+                int codeY = nameY + nameH - Theme.S(1);
+                using (Font codeFont = new Font("Segoe UI", 7.5f, FontStyle.Regular, GraphicsUnit.Point))
+                    TextRenderer.DrawText(g, o.Code, codeFont, new Rectangle(textX, codeY, textW, Theme.LineHeight(codeFont)),
+                        Theme.Blend(o.Ink, o.Card, selected ? 0.22f : 0.30f), TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+
+                if (selected)
+                {
+                    float cx = band.Right - Theme.SF(11f);
+                    float cy = band.Y + Theme.SF(11f);
+                    float cr = Theme.SF(6.5f);
+                    using (SolidBrush cb = new SolidBrush(o.Accent)) g.FillEllipse(cb, cx - cr, cy - cr, cr * 2f, cr * 2f);
+                    using (Pen cp = new Pen(o.OnAccentColor, Theme.SF(1.6f)))
+                    {
+                        cp.StartCap = LineCap.Round; cp.EndCap = LineCap.Round; cp.LineJoin = LineJoin.Round;
+                        g.DrawLines(cp, new PointF[] {
+                            new PointF(cx - Theme.SF(2.9f), cy + Theme.SF(0.1f)),
+                            new PointF(cx - Theme.SF(0.7f), cy + Theme.SF(2.4f)),
+                            new PointF(cx + Theme.SF(3.0f), cy - Theme.SF(2.3f)) });
+                    }
+                }
+            }
+            if (Focused)
+            {
+                for (int i = 0; i < Theme.Choices.Count; i++)
+                {
+                    if (Theme.Choices[i].Id != _selectedId) continue;
+                    RectangleF t = TileBounds(i);
+                    Theme.StrokeRound(g, new RectangleF(t.X + Theme.SF(3.5f), t.Y + Theme.SF(3.5f), t.Width - Theme.SF(7f), t.Height - Theme.SF(7f)),
+                        radius - Theme.SF(2f), Theme.Alpha(Theme.TextPrimary, 95), Theme.SF(1f));
+                }
+            }
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            int h = Enabled ? HitTest(e.Location) : -1;
+            if (h != _hover) { _hover = h; Invalidate(); }
+        }
+
+        protected override void OnMouseLeave(EventArgs e) { _hover = -1; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (!Enabled || e.Button != MouseButtons.Left) return;
+            Focus();
+            Choose(HitTest(e.Location));
+        }
+
+        protected override bool IsInputKey(Keys keyData)
+        {
+            Keys k = keyData & Keys.KeyCode;
+            return k == Keys.Left || k == Keys.Right;
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (Enabled)
+            {
+                int index = 0;
+                for (int i = 0; i < Theme.Choices.Count; i++) if (Theme.Choices[i].Id == _selectedId) index = i;
+                int target = index;
+                if (e.KeyCode == Keys.Left) target--;
+                else if (e.KeyCode == Keys.Right) target++;
+                else if (e.KeyCode == Keys.Home) target = 0;
+                else if (e.KeyCode == Keys.End) target = Theme.Choices.Count - 1;
+                if (target < 0) target = Theme.Choices.Count - 1;
+                if (target >= Theme.Choices.Count) target = 0;
+                if (target != index)
+                {
+                    Focus();
+                    Choose(target);
+                    e.Handled = true;
+                    e.SuppressKeyPress = true;
+                }
+            }
+            base.OnKeyDown(e);
+        }
+
+        protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+        protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+        protected override void OnEnabledChanged(EventArgs e) { _hover = -1; Invalidate(); base.OnEnabledChanged(e); }
     }
 
     /// <summary>A double-buffered panel for custom painted shells such as the sidebar.</summary>

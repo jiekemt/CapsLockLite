@@ -137,15 +137,21 @@ namespace CapsLockLite
             // Body, then breathing room, a hairline, and the action row. The
             // line is what separates "message" from "buttons" here, so the
             // dialog no longer needs a tinted card to look designed.
-            _separatorY = _pad + contentHeight + Theme.S(20);
+            // The alert sheet also carries the shared self-drawn title. Give the
+            // header the final width first so its label measures/ellipsizes against
+            // the close-button safe area, then lay the message beneath it.
+            ClientSize = new Size(width, Theme.S(10));
+            int headerBottom = Theme.DialogHeader(this, Text, "");
+            int contentTop = headerBottom + Theme.S(2);
+            _separatorY = contentTop + contentHeight + Theme.S(20);
             int buttonsY = _separatorY + Theme.S(14);
             int height = buttonsY + buttonHeight + Theme.S(20);
 
             ClientSize = new Size(width, height);
 
-            _iconBounds = new Rectangle(_pad, _pad + (contentHeight - iconSize) / 2, iconSize, iconSize);
+            _iconBounds = new Rectangle(_pad, contentTop + (contentHeight - iconSize) / 2, iconSize, iconSize);
             _textLeft = _pad + iconSize + gap;
-            _textTop = _pad + (contentHeight - messageHeight) / 2;
+            _textTop = contentTop + (contentHeight - messageHeight) / 2;
 
             // Size to the label instead of a fixed 92px: "下载并卸载" needs more room
             // than "确定" and would otherwise ellipsize mid-word.
@@ -196,22 +202,22 @@ namespace CapsLockLite
             switch (_kind)
             {
                 case MDialogKind.Warning:
-                    tint = Theme.Alpha(Theme.Warning, 32);
+                    tint = Theme.WarningSoft;
                     glyph = Theme.Warning;
                     symbol = "!";
                     break;
                 case MDialogKind.Error:
-                    tint = Theme.Alpha(Theme.Danger, 30);
+                    tint = Theme.DangerSoft;
                     glyph = Theme.Danger;
                     symbol = "×";
                     break;
                 case MDialogKind.Question:
-                    tint = Theme.Alpha(Theme.Accent, 26);
+                    tint = Theme.AccentSoft;
                     glyph = Theme.Accent;
                     symbol = "?";
                     break;
                 default:
-                    tint = Theme.Alpha(Theme.Accent, 26);
+                    tint = Theme.AccentSoft;
                     glyph = Theme.Accent;
                     symbol = "i";
                     break;

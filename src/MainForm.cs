@@ -12,7 +12,14 @@ namespace CapsLockLite
 {
     internal sealed partial class MainForm : Form, IAppHost
     {
-        private const int SidebarWidth = 220;
+        // Rail proportions follow the approved studio boards: 244 logical px at
+        // the 1680 px reference window, growing gently on wider desktops and
+        // never collapsing below the original comfortable minimum on small ones.
+        private const int SidebarMinWidth = 220;
+        private const int SidebarMaxWidth = 320;
+        private const int SidebarReferenceWidth = 244;
+        private const float SidebarReferenceWindow = 1680f;
+        private int _sidebarLogicalWidth = SidebarMinWidth;
 
         private AppSettings _settings;
         private HotkeyManager _engine;
@@ -91,7 +98,7 @@ namespace CapsLockLite
         private MCard _cardAppearance;
         private MCard _cardBehavior;
         private MCard _cardData;
-        private MToggle _darkToggle;
+        private MThemePicker _themePicker;
         private MToggle _reduceMotionToggle;
         private MToggle _startupToggle;
         private MToggle _minimizedToggle;
@@ -106,7 +113,6 @@ namespace CapsLockLite
         private MNumberBox _longPress;
         private MNumberBox _wheelStep;
         private Label _configPath;
-        private Label _accentSwatch;
         private int _settingsSection;
 
         // about page
@@ -127,7 +133,9 @@ namespace CapsLockLite
             // Config first, so the plugin subsystem knows whether the user has
             // opted in. Plugins are not loaded at all while disabled.
             _settings = ConfigStore.LoadOrCreate();
-            Theme.Apply(_settings.DarkMode);
+            Theme.ApplyTheme(Theme.NormalizeId(_settings.ThemeId, _settings.DarkMode));
+            _settings.ThemeId = Theme.CurrentId;
+            _settings.DarkMode = Theme.IsDark;
             PluginRuntime.Initialize();
             ConfigStore.Normalize(_settings);
 
@@ -167,11 +175,7 @@ namespace CapsLockLite
             RefreshList();
             SyncControlsFromSettings();
 
-            Resize += delegate
-            {
-                LayoutShell();
-                ScheduleWindowSizeSave();
-            };
+            Resize += delegate { LayoutShell(); ScheduleWindowSizeSave(); };
             Shown += MainFormShown;
             FormClosing += MainFormClosing;
             LayoutShell();
@@ -192,7 +196,7 @@ namespace CapsLockLite
         private void BuildShell()
         {
             _sidebar = new BufferedPanel();
-            _sidebar.BackColor = Theme.Background;
+            _sidebar.BackColor = Theme.Sidebar;
             _sidebar.Paint += PaintSidebarIndicator;
             Controls.Add(_sidebar);
 
@@ -201,26 +205,24 @@ namespace CapsLockLite
             // logo reads as "paused" without adding a second control to the rail.
             _logo = new MLogo();
             _logo.Location = new Point(Theme.S(22), Theme.S(22));
-            _logo.Size = new Size(Theme.S(38), Theme.S(38));
+            _logo.Size = new Size(Theme.S(48), Theme.S(48));
             _logo.Cursor = Cursors.Hand;
             _logo.AccessibleName = "启用或暂停全部快捷键";
             _logo.Click += delegate { SetEnabled(!_settings.Enabled); };
             _sidebar.Controls.Add(_logo);
 
-            _brandName = Theme.MakeLabel("CapsLock Lite", new Font("Microsoft YaHei UI", 11f, FontStyle.Bold),
-                Theme.TextPrimary, Theme.S(70), Theme.S(20), Theme.S(140), Theme.S(24));
+            _brandName = Theme.MakeLabel("CapsLock Lite", new Font("Microsoft YaHei UI", 13.5f, FontStyle.Bold),
+                Theme.TitleBarText, Theme.S(70), Theme.S(20), Theme.S(140), Theme.S(24));
             _brandName.AutoSize = true;
             _sidebar.Controls.Add(_brandName);
 
-            _tagline = Theme.MakeLabel("键盘效率增强", Theme.Caption, Theme.TextTertiary,
+            _tagline = Theme.MakeLabel("键盘效率增强", Theme.Caption, Theme.TextSecondary,
                 Theme.S(71), Theme.S(44), Theme.S(140), Theme.S(18));
             _tagline.AutoSize = true;
             _sidebar.Controls.Add(_tagline);
-
             _divider = new Panel();
             _divider.BackColor = Theme.Stroke;
             _sidebar.Controls.Add(_divider);
-
             _navKeys = MakeNav("快捷键", "\uE765", Theme.S(88));
             _navSettings = MakeNav("基本设置", "\uE713", Theme.S(132));
             _navMacros = MakeNav("宏动作", "\uE943", Theme.S(176));
@@ -301,113 +303,119 @@ namespace CapsLockLite
             item.Glyph = glyph;
             item.ShowSelectionIndicator = false;
             item.Location = new Point(Theme.S(12), y);
-            item.Size = new Size(Theme.S(SidebarWidth - 24), Theme.S(40));
+            item.Size = new Size(Theme.S(SidebarMinWidth - 24), Theme.S(40));
             return item;
         }
 
-        private void LayoutShell()
-        {
-            if (_sidebar == null || _content == null) return;
-            int rail = Theme.S(SidebarWidth);
-            _sidebar.Bounds = new Rectangle(0, 0, rail, ClientSize.Height);
-            _content.Bounds = new Rectangle(rail + 1, 0,
-                Math.Max(Theme.S(200), ClientSize.Width - rail - 1), ClientSize.Height);
-
-            // hairline between rail and content
-            if (_divider != null)
+                private void LayoutShell()
             {
-                _divider.SetBounds(rail - 1, 0, 1, ClientSize.Height);
-                _divider.BringToFront();
+                if (_sidebar != null && _content != null)
+                {
+                    float num = ((_uiDpi > 0) ? ((float)_uiDpi / 96f) : 1f);
+                    float num2 = (float)base.ClientSize.Width / num;
+                    int val = (int)Math.Round(num2 * 244f / 1680f);
+                    _sidebarLogicalWidth = Math.Max(220, Math.Min(320, val));
+                    int num3 = Theme.S(_sidebarLogicalWidth);
+                    _sidebar.Bounds = new Rectangle(0, 0, num3, base.ClientSize.Height);
+                    _content.Bounds = new Rectangle(num3 + 1, 0, Math.Max(Theme.S(200), base.ClientSize.Width - num3 - 1), base.ClientSize.Height);
+                    if (_divider != null)
+                    {
+                        _divider.SetBounds(num3 - 1, 0, 1, base.ClientSize.Height);
+                        _divider.BringToFront();
+                    }
+                    PositionSidebarFooter();
+                    LayoutContent();
+                    _shellReady = true;
+                }
             }
 
-            PositionSidebarFooter();
-            LayoutContent();
-            _shellReady = true;
-        }
-
-        private void PositionSidebarFooter()
-        {
-            int h = ClientSize.Height;
-            int pad = Theme.S(24);
-
-            // Brand block, original geometry: mark at S(22), label column at S(70).
-            // The selected nav pill is inset S(4) inside its row, so its right edge
-            // is S(SidebarWidth − 16). The 11pt bold title measures 130px at 96dpi,
-            // which put its right edge (S(200)) past that pill edge (S(196)). Keep
-            // the left edge where it has always been and pull only the label column
-            // left until the widest label ends on the pill edge; the gap to the mark
-            // shrinks as little as possible and never below S(6).
-            if (_logo != null && _brandName != null && _tagline != null)
+                private void PositionSidebarFooter()
             {
-                _logo.Left = Theme.S(22);
-                int textLeft = Theme.S(70);
-                int pillRight = Theme.S(SidebarWidth - 16);
-                int minGap = Theme.S(6);
-
-                // PreferredWidth is the AutoSize label's own measurement, so the
-                // estimate stays in step with the font and DPI actually painted.
-                int widest = Math.Max(_brandName.PreferredWidth, _tagline.PreferredWidth);
-                if (_statusLabel != null) widest = Math.Max(widest, _statusLabel.PreferredWidth);
-                int overflow = textLeft + widest - pillRight;
-                if (overflow > 0)
-                    textLeft = Math.Max(_logo.Right + minGap, textLeft - overflow);
-
-                _brandName.Left = textLeft;
-                _tagline.Left = textLeft;
+                int num = base.ClientSize.Height;
+                int sidebarLogicalWidth = _sidebarLogicalWidth;
+                float num2 = (float)sidebarLogicalWidth / 244f;
+                int num3 = Theme.S(sidebarLogicalWidth);
+                int num4 = Theme.S((int)Math.Round(28f * num2));
+                int num5 = Theme.S((int)Math.Round(24f * num2));
+                int num6 = Theme.S(Math.Max(44, Math.Min(60, (int)Math.Round(46f * num2))));
+                int logical = (int)Math.Round(14f * num2);
+                int num7 = num3 - Theme.S(logical);
+                if (_logo != null && _brandName != null && _tagline != null)
+                {
+                    _brandName.Top = Theme.S(18);
+                    _tagline.Top = _brandName.Bottom + Theme.S(2);
+                    int num8 = _tagline.Bottom + Theme.S(4);
+                    int num9 = ((_statusLabel != null) ? (num8 + _statusLabel.Height) : _tagline.Bottom);
+                    int num10 = (_brandName.Top + num9 - num6) / 2;
+                    _logo.SetBounds(num5, num10, num6, num6);
+                    int num11 = Theme.S((int)Math.Round(78f * num2));
+                    int num12 = Theme.S(7);
+                    int num13 = Theme.S(10);
+                    if (num11 < _logo.Right + num13)
+                    {
+                        num11 = _logo.Right + num13;
+                    }
+                    int num14 = Math.Max(_brandName.PreferredWidth, _tagline.PreferredWidth);
+                    if (_statusLabel != null)
+                    {
+                        num14 = Math.Max(num14, _statusLabel.PreferredWidth);
+                    }
+                    int num15 = num11 + num14 - num7;
+                    if (num15 > 0)
+                    {
+                        num11 = Math.Max(_logo.Right + num12, num11 - num15);
+                    }
+                    _brandName.Left = num11;
+                    _tagline.Left = num11;
+                }
+                int num16 = num - Theme.S(36);
+                if (_enableLabel != null && _enableToggle != null)
+                {
+                    _enableToggle.Size = new Size(Theme.S(44), Theme.S(24));
+                    int num17 = Math.Max(Theme.S(24), _enableToggle.Height);
+                    int num18 = num16 - Theme.S(16) - num17;
+                    int num19 = _enableToggle.Width;
+                    int num20 = Math.Max(Theme.S(60), num3 - num4 * 2 - num19 - Theme.S(8));
+                    _enableLabel.SetBounds(num4, num18 + (num17 - _enableLabel.Height) / 2, num20, num17);
+                    _enableToggle.Location = new Point(num3 - num4 - num19, num18 + (num17 - _enableToggle.Height) / 2);
+                }
+                if (_statusLabel != null && _tagline != null)
+                {
+                    _statusLabel.Location = new Point(_tagline.Left, _tagline.Bottom + Theme.S(4));
+                }
+                int num21 = Theme.S(104);
+                if (_statusLabel != null)
+                {
+                    num21 = Math.Max(num21, _statusLabel.Bottom + Theme.S(14));
+                }
+                int logical2 = Math.Max(42, Math.Min(50, (int)Math.Round(48f * num2)));
+                int num22 = Theme.S(logical2);
+                int num23 = Theme.S(logical);
+                int num24 = num22 + Theme.S(4);
+                MNavItem[] array = new MNavItem[5] { _navKeys, _navSettings, _navMacros, _navPlugins, _navAbout };
+                for (int i = 0; i < array.Length; i++)
+                {
+                    if (array[i] != null)
+                    {
+                        array[i].SetBounds(num23, num21 + i * num24, num3 - num23 * 2, num22);
+                    }
+                }
+                SnapNavIndicator();
+                Control control = null;
+                foreach (Control control2 in _sidebar.Controls)
+                {
+                    if (control2.Name == "versionLabel")
+                    {
+                        control = control2;
+                    }
+                }
+                if (control != null)
+                {
+                    control.Location = new Point(num4, num16);
+                    Size size = TextRenderer.MeasureText(control.Text, control.Font, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+                    control.Size = new Size(size.Width + Theme.S(2), Math.Max(control.Height, size.Height));
+                }
             }
-
-            // Footer rhythm: the running indicator moved up next to the brand
-            // block, so only the version stays at the bottom of the rail.
-            int versionY = h - Theme.S(36);
-
-            if (_enableLabel != null && _enableToggle != null)
-            {
-                int rowH = Math.Max(Theme.S(20), _enableToggle.Height);
-                int rowY = versionY - Theme.S(16) - rowH;
-                int toggleW = _enableToggle.Width;
-                int labelW = Math.Max(Theme.S(60),
-                    Theme.S(SidebarWidth) - pad * 2 - toggleW - Theme.S(8));
-                _enableLabel.SetBounds(pad, rowY + (rowH - _enableLabel.Height) / 2, labelW, rowH);
-                _enableToggle.Location = new Point(
-                    Theme.S(SidebarWidth) - pad - toggleW,
-                    rowY + (rowH - _enableToggle.Height) / 2);
-            }
-
-            if (_statusLabel != null && _tagline != null)
-            {
-                // Under the tagline, flush with the text column, exactly where the
-                // old footer row used to be. Anchored to the tagline so a DPI or
-                // font change cannot reintroduce a gap.
-                _statusLabel.Location = new Point(_tagline.Left, _tagline.Bottom + Theme.S(4));
-            }
-
-            // Nav rows start below the brand block instead of a fixed offset: with
-            // the running indicator under the tagline, S(88) collided with it.
-            int navTop = Theme.S(96);
-            if (_statusLabel != null) navTop = Math.Max(navTop, _statusLabel.Bottom + Theme.S(14));
-            MNavItem[] navs = { _navKeys, _navSettings, _navMacros, _navPlugins, _navAbout };
-            for (int i = 0; i < navs.Length; i++)
-            {
-                if (navs[i] == null) continue;
-                navs[i].Location = new Point(Theme.S(12), navTop + i * Theme.S(44));
-            }
-            SnapNavIndicator();
-
-            Control versionLabel = null;
-            foreach (Control c in _sidebar.Controls)
-                if (c.Name == "versionLabel") versionLabel = c;
-            if (versionLabel != null)
-            {
-                versionLabel.Location = new Point(pad, versionY);
-
-                // The label was created with a shared width; measure it so the
-                // version text never looks like it is floating inside a wide box.
-                Size versionSize = TextRenderer.MeasureText(versionLabel.Text, versionLabel.Font,
-                    new Size(int.MaxValue, int.MaxValue), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
-                versionLabel.Size = new Size(versionSize.Width + Theme.S(2),
-                    Math.Max(versionLabel.Height, versionSize.Height));
-            }
-        }
 
         private MNavItem NavForPage(string page)
         {
@@ -429,20 +437,30 @@ namespace CapsLockLite
 
         private void PaintSidebarIndicator(object sender, PaintEventArgs e)
         {
-            if (_sidebar == null || !_navIndicatorVisible || _navKeys == null || _navIndicatorH <= 0f)
-                return;
+            if (_sidebar == null) return;
             Graphics g = e.Graphics;
             Theme.Prepare(g);
+            // The rail is its own depth layer: a quiet top-to-bottom ink wash,
+            // slightly deeper than the main canvas in both themes.
+            RectangleF rail = new RectangleF(0f, 0f, _sidebar.Width, _sidebar.Height);
+            if (rail.Width > 0f && rail.Height > 0f)
+            {
+                using (LinearGradientBrush wash = new LinearGradientBrush(
+                    new PointF(0f, 0f), new PointF(0f, rail.Height), Theme.SidebarTop, Theme.SidebarBottom))
+                    g.FillRectangle(wash, rail);
+            }
+            if (!_navIndicatorVisible || _navKeys == null || _navIndicatorH <= 0f) return;
             float left = _navKeys.Left;
             float width = _navKeys.Width;
-            RectangleF pill = new RectangleF(left + Theme.SF(4f), _navIndicatorY + Theme.SF(2f),
-                width - Theme.SF(8f), _navIndicatorH - Theme.SF(4f));
-            float radius = Theme.SF(Theme.RadiusChip);
-            Theme.FillRound(g, pill, radius, Theme.SurfaceAlt);
-            RectangleF bar = new RectangleF(pill.Left + Theme.SF(1f),
-                pill.Top + (pill.Height - Theme.SF(16f)) / 2f,
-                Theme.SF(3f), Theme.SF(16f));
-            Theme.FillRound(g, bar, Theme.SF(1.5f), Theme.Accent);
+            RectangleF pill = new RectangleF(left + Theme.SF(3f), _navIndicatorY + Theme.SF(2f),
+                width - Theme.SF(6f), _navIndicatorH - Theme.SF(4f));
+            float radius = Theme.SF(Theme.RadiusNav);
+            Theme.FillRound(g, pill, radius, Theme.NavActive);
+            Theme.StrokeRound(g, pill, radius, Theme.NavActiveBorder, 1f);
+            RectangleF bar = new RectangleF(pill.Left + Theme.SF(6f),
+                pill.Top + (pill.Height - Theme.SF(20f)) / 2f,
+                Theme.SF(3f), Theme.SF(20f));
+            Theme.FillRound(g, bar, Theme.SF(1.5f), Theme.NavIndicator);
         }
 
         private void SnapNavIndicator()
@@ -505,50 +523,38 @@ namespace CapsLockLite
             if (!handle.Cancelled) _navIndicatorAnim = handle;
         }
 
-        private void LayoutContent()
-        {
-            if (_content == null) return;
-            int w = _content.ClientSize.Width;
-            int h = _content.ClientSize.Height;
-            int pad = Theme.S(Theme.PagePadding);
-
-            int textWidth = Math.Max(Theme.S(120),
-                w - pad * 2 - Theme.S(150) - (_currentPage == "keys" ? Theme.S(330) : 0));
-            int titleY = Theme.S(22);
-            int titleH = Math.Max(Theme.S(38), Theme.BlockHeight(_titleLabel.Text, Theme.Display, textWidth));
-            _titleLabel.SetBounds(pad, titleY, textWidth, titleH);
-
-            int subY = titleY + titleH + Theme.S(2);
-            int subH = Math.Max(Theme.S(18), Theme.BlockHeight(_subtitleLabel.Text, Theme.Caption, textWidth));
-            _subtitleLabel.SetBounds(pad, subY, textWidth, subH);
-
-            // The preset selector replaces the old master switch in the header and
-            // is only shown on the shortcuts page.
-            LayoutPresetBar(w, pad);
-
-            // Keep the body clear of the measured header, whatever it wrapped to.
-            int bodyTop = Math.Max(Theme.S(96), subY + subH + Theme.S(12));
-            Rectangle body = new Rectangle(pad, bodyTop,
-                Math.Max(Theme.S(200), w - pad * 2),
-                Math.Max(Theme.S(120), h - bodyTop - Theme.S(46)));
-            _pageHost.Bounds = body;
-
-            Rectangle inner = new Rectangle(0, 0, body.Width, body.Height);
-            _pageKeys.Bounds = inner;
-            _pageSettings.Bounds = inner;
-            _pageMacros.Bounds = inner;
-            _pagePlugins.Bounds = inner;
-            _pageAbout.Bounds = inner;
-
-
-            _infoBar.SetBounds(pad, h - Theme.S(40), Math.Max(Theme.S(120), w - pad * 2), Theme.S(40));
-
-            LayoutKeysPage();
-            LayoutSettingsPage();
-            LayoutMacrosPage();
-            LayoutPluginsPage();
-            LayoutAboutPage();
-        }
+                private void LayoutContent()
+            {
+                if (_content != null)
+                {
+                    int num = _content.ClientSize.Width;
+                    int num2 = _content.ClientSize.Height;
+                    int num3 = Theme.S(40);
+                    int num4 = Math.Max(Theme.S(120), num - num3 * 2 - Theme.S(150) - ((_currentPage == "keys") ? Theme.S(330) : 0));
+                    int num5 = Theme.S(22);
+                    int num6 = Math.Max(Theme.S(38), Theme.BlockHeight(_titleLabel.Text, Theme.Display, num4));
+                    _titleLabel.SetBounds(num3, num5, num4, num6);
+                    int num7 = num5 + num6 + Theme.S(2);
+                    int num8 = Math.Max(Theme.S(18), Theme.BlockHeight(_subtitleLabel.Text, Theme.Caption, num4));
+                    _subtitleLabel.SetBounds(num3, num7, num4, num8);
+                    LayoutPresetBar(num, num3);
+                    int num9 = Math.Max(Theme.S(96), num7 + num8 + Theme.S(12));
+                    Rectangle bounds = new Rectangle(num3, num9, Math.Max(Theme.S(200), num - num3 * 2), Math.Max(Theme.S(120), num2 - num9 - Theme.S(46)));
+                    _pageHost.Bounds = bounds;
+                    Rectangle bounds2 = new Rectangle(0, 0, bounds.Width, bounds.Height);
+                    _pageKeys.Bounds = bounds2;
+                    _pageSettings.Bounds = bounds2;
+                    _pageMacros.Bounds = bounds2;
+                    _pagePlugins.Bounds = bounds2;
+                    _pageAbout.Bounds = bounds2;
+                    _infoBar.SetBounds(num3, num2 - Theme.S(40), Math.Max(Theme.S(120), num - num3 * 2), Theme.S(40));
+                    LayoutKeysPage();
+                    LayoutSettingsPage();
+                    LayoutMacrosPage();
+                    LayoutPluginsPage();
+                    LayoutAboutPage();
+                }
+            }
 
         // ---- keys page -----------------------------------------------------
         private Panel BuildKeysPage()
@@ -579,9 +585,11 @@ namespace CapsLockLite
 
             _listCard = new MCard();
             _listCard.Padding = new Padding(1);
-            // A full-bleed list needs square corners: the rounded card behind it
-            // would leave a mismatched corner ring.
-            _listCard.Radius = 0;
+            // The shortcut list joins the same rounded surface system as the
+            // keyboard, mouse and settings cards. The full-bleed list child is
+            // clipped to a matching inner round so its square window cannot
+            // paint over the card's corners.
+            _listCard.Radius = Theme.RadiusCard;
             page.Controls.Add(_listCard);
 
             _list = new MListView();
@@ -618,6 +626,7 @@ namespace CapsLockLite
             _list.EmptyContextRequested += delegate { ShowEmptyListMenu(); };
             _list.ItemsReordered += delegate(object sender, MListReorderEventArgs e) { ReorderMappings(e); };
             _listCard.Controls.Add(_list);
+            Theme.ClipToRounded(_list, Theme.RadiusCard - 1);
 
             _countLabel = Theme.MakeLabel("共 0 个快捷键", Theme.Caption, Theme.TextTertiary, 0, 0, Theme.S(200), Theme.S(18));
             page.Controls.Add(_countLabel);
@@ -656,46 +665,51 @@ namespace CapsLockLite
             int footer = Theme.S(22);
             // The small gap under the board grows with the board instead of snapping
             // between two fixed values at the very end of a collapse.
-            int listTop = sectionBottom + (int)Math.Round(Theme.S(8) + (Theme.S(12) - Theme.S(8)) * _keyboardProgress);
+            float listGapProgress = CardFoldMotion.Clamp01(_keyboardProgress);
+            int listTop = sectionBottom + (int)Math.Round(Theme.S(8) + (Theme.S(12) - Theme.S(8)) * listGapProgress);
             int listHeight = Math.Max(Theme.S(70), h - listTop - footer - Theme.S(6));
 
-            // The mouse card sits beside the list and matches the numpad column of
-            // the board above it: same left edge (18.5u) and same right edge (22.5u),
-            // so the two surfaces line up instead of drifting with window size.
+            // The keyboard and mouse are now siblings in the same card family.
+            // Both are anchored to the page's outer right edge; the mouse width is
+            // still four key units so its badges match the caps above.
             int mouseGap = Theme.S(12);
-            int boardPad = Theme.S(2);
+            int keyPadX = MKeyboardView.CardPaddingX;
             float keyUnit = Math.Min(
-                Math.Max(1f, w - boardPad * 2) / KeyboardLayout.TotalWidth,
-                (float)boardHeight / KeyboardLayout.TotalHeight);
-            int boardRight = (int)Math.Round(boardPad
-                + (w - boardPad * 2 - keyUnit * KeyboardLayout.TotalWidth) / 2f
-                + keyUnit * KeyboardLayout.TotalWidth);
+                Math.Max(1f, w - keyPadX * 2) / KeyboardLayout.TotalWidth,
+                Math.Max(1f, boardHeight - MKeyboardView.CardContentTop - MKeyboardView.CardPaddingBottom)
+                    / KeyboardLayout.TotalHeight);
             int railWidth = Theme.S(30);
             int openWidth = Math.Max(Theme.S(120), (int)Math.Round(keyUnit * 4f));
-            // The card collapses to zero width and the rail then extends in a
-            // second phase, so the list first grows into the released space and
-            // then steps back only as much as the rail actually occupies.
-            int mouseWidth = (int)Math.Round(openWidth * (1f - _mouseProgress)
-                + railWidth * _mouseRailProgress);
-            if (mouseWidth < 0) mouseWidth = 0;
-            if (mouseWidth > openWidth) mouseWidth = openWidth;
+            // One continuous card between its full width and the 30px docked
+            // rail. The open overshoot is the same gentle spring settle as the
+            // keyboard; closing is clamped at the rail and never passes zero.
+            float mouseFrame = CardFoldMotion.Frame(_mouseProgress);
+            int mouseWidth = (int)Math.Round(railWidth + (openWidth - railWidth) * mouseFrame);
+            if (mouseWidth < railWidth) mouseWidth = railWidth;
+            int mouseSettleLimit = openWidth + (int)Math.Ceiling((openWidth - railWidth)
+                * (CardFoldMotion.MaxVisualOvershoot - 1f));
+            if (mouseWidth > mouseSettleLimit) mouseWidth = mouseSettleLimit;
             bool showMouse = _mousePad != null && w >= Theme.S(860);
             if (_mousePad != null)
             {
                 _mousePad.Visible = showMouse;
                 if (showMouse)
                 {
-                    // The card is exactly four key units wide, so the badge inside it
-                    // can use the board's key unit and match a keycap badge 1:1. The
-                    // body is laid out for the open width and slides out as the card
-                    // narrows, so collapsing never squashes the mouse.
+                    // The card is exactly four key units wide when open, so the
+                    // badge uses the board's key unit for a 1:1 match. During the
+                    // fold its full-size artwork trails toward the right dock;
+                    // changing only width and that lag never squashes the mouse.
                     _mousePad.BadgeUnit = keyUnit;
+                    _mousePad.RailWidth = railWidth;
                     _mousePad.ExpandedWidth = openWidth;
-                    _mousePad.SetBounds(boardRight - mouseWidth, listTop, mouseWidth, listHeight);
+                    _mousePad.ContentFollow = CardFoldMotion.Follow(_mouseProgress);
+                    _mousePad.TrailOffset = CardFoldMotion.MouseTrailRight(
+                        _mouseProgress, openWidth, railWidth, mouseWidth);
+                    _mousePad.SetBounds(w - mouseWidth, listTop, mouseWidth, listHeight);
                 }
             }
             int listWidth = showMouse
-                ? Math.Max(Theme.S(260), boardRight - mouseWidth - mouseGap)
+                ? Math.Max(Theme.S(260), w - mouseWidth - mouseGap)
                 : w;
             _listCard.SetBounds(0, listTop, listWidth, listHeight);
             if (_list != null)
@@ -745,7 +759,7 @@ namespace CapsLockLite
                         || mapping.Action.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
                     if (!match) continue;
                 }
-                rows.Add(new MappingListItem(mapping, shadowed.Contains(mapping.Id)));
+                rows.Add(new MappingListItem(mapping, shadowed.Contains(mapping.Id), IsProtectedMapping(mapping)));
             }
             // Selection changes raised while refilling are ours, not the user's:
             // keep them from marking the selection as user-made.
@@ -867,11 +881,9 @@ namespace CapsLockLite
         private void SetRowsEnabled(List<MappingListItem> rows, bool enabled)
         {
             if (rows == null || rows.Count == 0) return;
-            foreach (MappingListItem row in rows) row.Mapping.Enabled = enabled;
-            SaveAndApply();
-            RefreshList();
-            ShowStatus("已" + (enabled ? "启用 " : "停用 ") + rows.Count + " 条快捷键",
-                MInfoSeverity.Success);
+            List<KeyMapping> selected = new List<KeyMapping>();
+            foreach (MappingListItem row in rows) if (row != null && row.Mapping != null) selected.Add(row.Mapping);
+            SetEnabledTransactional(selected, enabled, enabled ? "启用快捷键" : "停用快捷键");
         }
 
         /// <summary>
@@ -887,26 +899,40 @@ namespace CapsLockLite
             if (rows.Count == 1)
             {
                 MappingListItem row = rows[0];
+                bool locked = IsProtectedMapping(row.Mapping);
                 menu.AddItem("编辑…", "Enter", delegate { EditMapping(row.Mapping); });
                 menu.AddItem(row.Mapping.Enabled ? "停用" : "启用", "Space",
                     delegate { ToggleRow(row); });
                 menu.AddSeparator();
                 menu.AddItem("复制", "Ctrl+C", delegate { CopySelectedRows(); });
-                menu.AddItem("剪切", "Ctrl+X", delegate { CutSelectedRows(); });
+                menu.AddItem("剪切", "Ctrl+X", delegate { CutSelectedRows(); }, !locked);
                 menu.AddItem("粘贴", "Ctrl+V", delegate { PasteRows(); }, HasRowClipboard);
                 menu.AddSeparator();
                 menu.AddItem("删除", "Del", delegate { DeleteRow(row); });
+                if (locked)
+                {
+                    menu.AddSeparator();
+                    menu.AddItem("已收藏 · 触发键已锁定；编辑会同步到其他预设的收藏副本", "", delegate { }, false);
+                }
             }
             else
             {
+                List<KeyMapping> selectedMappings = new List<KeyMapping>();
+                foreach (MappingListItem item in rows) if (item != null && item.Mapping != null) selectedMappings.Add(item.Mapping);
+                bool anyLocked = AnyProtected(selectedMappings);
                 menu.AddItem("启用选中 (" + rows.Count + ")", "", delegate { SetRowsEnabled(SelectedRows, true); });
                 menu.AddItem("停用选中 (" + rows.Count + ")", "", delegate { SetRowsEnabled(SelectedRows, false); });
                 menu.AddSeparator();
                 menu.AddItem("复制选中 (" + rows.Count + ")", "Ctrl+C", delegate { CopySelectedRows(); });
-                menu.AddItem("剪切选中 (" + rows.Count + ")", "Ctrl+X", delegate { CutSelectedRows(); });
+                menu.AddItem("剪切选中 (" + rows.Count + ")", "Ctrl+X", delegate { CutSelectedRows(); }, !anyLocked);
                 menu.AddItem("粘贴", "Ctrl+V", delegate { PasteRows(); }, HasRowClipboard);
                 menu.AddSeparator();
                 menu.AddItem("删除选中 (" + rows.Count + ")", "Del", delegate { DeleteSelected(); });
+                if (anyLocked)
+                {
+                    menu.AddSeparator();
+                    menu.AddItem("含已收藏项 · 启停和删除会同步收藏副本；剪切仍被锁定", "", delegate { }, false);
+                }
             }
             menu.AddSeparator();
             if (_list.Items.Count > 1)
@@ -937,11 +963,8 @@ namespace CapsLockLite
         {
             if (row == null) return;
             KeyMapping mapping = row.Mapping;
-            PushMappingUndo(mapping.Enabled ? "停用快捷键" : "启用快捷键");
-            mapping.Enabled = !mapping.Enabled;
-            SaveAndApply();
-            RefreshList();
-            ShowStatus(mapping.TriggerText + (mapping.Enabled ? " 已启用" : " 已停用"), MInfoSeverity.Info);
+            List<KeyMapping> one = new List<KeyMapping>(); one.Add(mapping);
+            SetEnabledTransactional(one, !mapping.Enabled, mapping.Enabled ? "停用快捷键" : "启用快捷键");
         }
 
         private void DeleteSelected()
@@ -953,30 +976,25 @@ namespace CapsLockLite
                 DeleteRow(rows[0]);
                 return;
             }
-
-            string message = "确定要删除选中的 " + rows.Count + " 条快捷键吗？";
+            List<KeyMapping> deleting = new List<KeyMapping>();
+            foreach (MappingListItem row in rows) if (row != null && row.Mapping != null) deleting.Add(row.Mapping);
+            DeletePlan plan = PlanDeletion(deleting);
+            string message = "确定要删除选中的 " + rows.Count + " 条快捷键吗？" + FavoriteDeleteNotice(plan);
             if (!MDialog.Confirm(this, "删除快捷键", message, "删除", "取消", MDialogKind.Warning)) return;
-            PushMappingUndo("删除快捷键");
-            foreach (MappingListItem row in rows)
-            {
-                if (row != null && row.Mapping != null) MappingList.Remove(row.Mapping);
-            }
-            SaveAndApply();
-            RefreshList();
-            ShowStatus("已删除 " + rows.Count + " 条快捷键", MInfoSeverity.Info);
+            ExecuteDeletion(plan, "删除快捷键");
         }
 
         private void DeleteRow(MappingListItem row)
         {
             if (row == null) return;
             KeyMapping mapping = row.Mapping;
-            if (!MDialog.Confirm(this, "删除快捷键", "确定要删除快捷键 " + mapping.TriggerText + " 吗？",
-                "删除", "取消", MDialogKind.Warning)) return;
-            PushMappingUndo("删除快捷键");
-            MappingList.Remove(mapping);
-            SaveAndApply();
-            RefreshList();
-            ShowStatus("已删除：" + mapping.TriggerText, MInfoSeverity.Info);
+            List<KeyMapping> one = new List<KeyMapping>(); one.Add(mapping);
+            DeletePlan plan = PlanDeletion(one);
+            string confirm = "确定要删除快捷键 " + mapping.TriggerText + " 吗？";
+            if (plan.Targets.Count > 0) confirm += FavoriteDeleteNotice(plan);
+            else if (mapping.Favorite) confirm += "\r\n\r\n此收藏组合在其他预设里没有同组收藏副本，只删除当前这一条。";
+            if (!MDialog.Confirm(this, "删除快捷键", confirm, "删除", "取消", MDialogKind.Warning)) return;
+            ExecuteDeletion(plan, "删除快捷键");
         }
 
         /// <summary>
@@ -1002,7 +1020,8 @@ namespace CapsLockLite
                 if (mapping != null && !block.Contains(mapping)) block.Add(mapping);
             }
             if (block.Count == 0) return;
-
+            // Favourites may be reordered locally. This only changes MappingList;
+            // no target preset order or payload is touched by a local row drag.
             int nextRow = args.To + args.Count;
             KeyMapping anchor = nextRow < rows.Count ? rows[nextRow].Mapping : null;
 
@@ -1049,7 +1068,19 @@ namespace CapsLockLite
                 if (result != DialogResult.OK || dialog.Result == null) return;
 
                 KeyMapping candidate = dialog.Result;
+                KeyMapping favoriteCollision = FindFavoriteCollision(candidate, null);
+                if (favoriteCollision != null)
+                {
+                    ShowStatus("组合「" + favoriteCollision.TriggerText
+                        + "」已收藏，不能向它的组合新增或覆盖快捷键；请先取消该收藏或换一个普通组合", MInfoSeverity.Warning);
+                    return;
+                }
                 KeyMapping conflict = FindConflict(candidate, null);
+                if (conflict != null && IsProtectedMapping(conflict))
+                {
+                    ShowFavoriteProtected("停用冲突快捷键", conflict);
+                    return;
+                }
                 if (conflict != null)
                 {
                     string message = "快捷键 " + candidate.TriggerText + " 已被“" + conflict.ActionText + "”使用。\r\n\r\n是否停用原来的快捷键并继续？";
@@ -1066,6 +1097,8 @@ namespace CapsLockLite
 
         private void EditMapping(KeyMapping mapping)
         {
+            if (mapping == null) return;
+            bool favorite = IsProtectedMapping(mapping);
             MappingSnapshot before = CaptureMappings("编辑快捷键");
             using (MappingEditorForm dialog = new MappingEditorForm(mapping, false))
             {
@@ -1073,7 +1106,28 @@ namespace CapsLockLite
                 if (result != DialogResult.OK || dialog.Result == null) return;
 
                 KeyMapping candidate = dialog.Result;
+                if (favorite)
+                {
+                    // Trigger chips and main key were read-only; the service guard
+                    // also rejects a forged candidate without touching any list,
+                    // file, undo stack or redo stack.
+                    candidate.Favorite = true;
+                    EditFavoriteTransactional(mapping, candidate, before);
+                    return;
+                }
+                KeyMapping favoriteCollision = FindFavoriteCollision(candidate, mapping.Id);
+                if (favoriteCollision != null)
+                {
+                    ShowStatus("组合「" + favoriteCollision.TriggerText
+                        + "」已收藏，不能把快捷键改绑到该组合或覆盖它；请先取消该收藏或换一个普通组合", MInfoSeverity.Warning);
+                    return;
+                }
                 KeyMapping conflict = FindConflict(candidate, mapping.Id);
+                if (conflict != null && IsProtectedMapping(conflict))
+                {
+                    ShowFavoriteProtected("停用冲突快捷键", conflict);
+                    return;
+                }
                 if (conflict != null)
                 {
                     string message = "快捷键 " + candidate.TriggerText + " 已被“" + conflict.ActionText + "”使用。\r\n\r\n是否停用原来的快捷键并继续？";
@@ -1106,6 +1160,26 @@ namespace CapsLockLite
             return null;
         }
 
+        /// <summary>
+        /// An existing favourite record occupying the same main key and exact chord.
+        /// Adding a duplicate onto it or rebinding another shortcut onto it would
+        /// alter a protected combination, so both paths refuse before any save.
+        /// </summary>
+        private KeyMapping FindFavoriteCollision(KeyMapping candidate, string ignoreId)
+        {
+            if (candidate == null) return null;
+            foreach (KeyMapping m in MappingList)
+            {
+                if (m == null || !m.Favorite) continue;
+                if (ignoreId != null && m.Id == ignoreId) continue;
+                if (!FavoriteKeys.MatchesMainKey(m, candidate.Key)) continue;
+                if (m.Caps != candidate.Caps || m.Ctrl != candidate.Ctrl || m.Alt != candidate.Alt
+                    || m.Shift != candidate.Shift || m.Win != candidate.Win) continue;
+                return m;
+            }
+            return null;
+        }
+
         private void ShowMoreMenu()
         {
             MPopupMenu menu = new MPopupMenu();
@@ -1125,6 +1199,13 @@ namespace CapsLockLite
 
         private void ResetDefaults()
         {
+            int pinned = FavoriteKeys.CountProtected(MappingList);
+            if (pinned > 0)
+            {
+                ShowStatus("当前快捷键含 " + pinned + " 条已收藏快捷键，不能恢复默认（会整批覆盖）；请先取消这些收藏",
+                    MInfoSeverity.Warning);
+                return;
+            }
             if (!MDialog.Confirm(this, "恢复默认", "恢复为默认快捷键？当前的自定义会被覆盖。",
                 "恢复", "取消", MDialogKind.Warning)) return;
             PushMappingUndo("恢复默认快捷键");
@@ -1366,7 +1447,7 @@ namespace CapsLockLite
             ShowStatus("配置已重新加载", MInfoSeverity.Success);
         }
 
-        private void SyncStartup()
+                private void SyncStartup(bool adoptExisting = true)
         {
             if (_settings.RunAtStartup)
             {
@@ -1374,12 +1455,29 @@ namespace CapsLockLite
                 {
                     _settings.RunAtStartup = false;
                     SaveQuiet();
-                    ShowStatus("系统拒绝开机启动设置，已自动关闭该选项。", MInfoSeverity.Error);
+                    ShowStatus("无法创建计划任务开机启动，已自动关闭该选项：" + StartupManager.LastError, MInfoSeverity.Error);
                 }
                 return;
             }
-            if (StartupManager.IsRegistered())
-                StartupManager.Apply(false, _settings.StartMinimized);
+            // A user-made compatible task for this exact executable is already a
+            // working registration even if the old config only knew about Run keys.
+            // Adopt it so the switch tells the truth and normalize --minimized.
+            if (adoptExisting && StartupManager.IsLiveForThisExecutable())
+            {
+                _settings.RunAtStartup = true;
+                // Do not rewrite (and do not prompt for UAC) merely because the
+                // app launched. Existing arguments are kept until the user
+                // explicitly changes the startup or minimized setting.
+                SaveQuiet();
+                if (_startupToggle != null)
+                {
+                    _syncing = true; _startupToggle.Checked = true; _syncing = false;
+                }
+                return;
+            }
+            string error;
+            if (!StartupManager.RemoveLegacyOnly(out error) && !string.IsNullOrEmpty(error))
+                ShowStatus("无法清理旧版开机启动项：" + error, MInfoSeverity.Error);
         }
 
         private void ExportSettings()
@@ -1414,12 +1512,14 @@ namespace CapsLockLite
                     int launchActions = 0;
                     int pluginActions = 0;
                     int mappingCount = 0;
+                    int favoriteCount = 0;
                     int presetCount = imported.Presets == null ? 0 : imported.Presets.Count;
                     List<List<KeyMapping>> importedLists = ShortcutSets.All(imported);
                     for (int l = 0; l < importedLists.Count; l++)
                     {
                         List<KeyMapping> list = importedLists[l];
                         mappingCount += list.Count;
+                        favoriteCount += FavoriteKeys.CountProtected(list);
                         foreach (KeyMapping mapping in list)
                         {
                             if (mapping == null || mapping.Action == null) continue;
@@ -1431,6 +1531,7 @@ namespace CapsLockLite
                     }
 
                     string summary = "将导入 " + mappingCount + " 条快捷键"
+                        + (favoriteCount > 0 ? "、" + favoriteCount + " 条已收藏快捷键（保留只读保护）" : "")
                         + (presetCount > 0 ? "，以及 " + presetCount + " 个程序预设（含绑定程序）" : "")
                         + "。\r\n\r\n"
                         + "其中会调用外部程序或网址的动作：" + launchActions + " 条\r\n"
@@ -1464,7 +1565,12 @@ namespace CapsLockLite
                     PauseEngine();
                     try
                     {
-                        SyncStartup();
+                        // Imported config promises startup stays off; do not let
+                        // auto-adoption immediately turn it back on.
+                        bool removed = StartupManager.Apply(false, _settings.StartMinimized);
+                        SyncStartup(false);
+                        if (!removed && !string.IsNullOrEmpty(StartupManager.LastError))
+                            ShowStatus("配置已导入，但计划任务未能关闭：" + StartupManager.LastError, MInfoSeverity.Error);
                     }
                     finally { ResumeEngine(); }
                     SyncControlsFromSettings();
@@ -1488,23 +1594,39 @@ namespace CapsLockLite
             }
         }
 
-        private void ToggleDarkMode(bool dark)
+        /// <summary>Selects one of the six named themes and applies it immediately.</summary>
+        private void SelectTheme(string id)
         {
-            if (_settings.DarkMode == dark) return;
-            _settings.DarkMode = dark;
+            string canonical = Theme.NormalizeId(id, false);
+            if (_settings.ThemeId == canonical && Theme.CurrentId == canonical) return;
+            _settings.ThemeId = canonical;
+            _settings.DarkMode = Theme.IsDarkId(canonical);
             SaveQuiet();
             ApplyTheme();
+        }
+
+        private void CycleTheme()
+        {
+            SelectTheme(Theme.NextId(Theme.NormalizeId(_settings.ThemeId, _settings.DarkMode)));
+        }
+
+        // Backward-compatible helper for the two original demo hooks.
+        private void ToggleDarkMode(bool dark)
+        {
+            SelectTheme(dark ? ThemeIds.Obsidian : ThemeIds.Porcelain);
         }
 
         // ---- theme / dpi rebuild --------------------------------------------
         private void ApplyTheme()
         {
             if (IsDisposed) return;
-            bool dark = _settings.DarkMode;
-            Theme.Apply(dark);
+            string id = Theme.NormalizeId(_settings.ThemeId, _settings.DarkMode);
+            _settings.ThemeId = id;
+            _settings.DarkMode = Theme.IsDarkId(id);
+            Theme.ApplyTheme(id);
+            if (_themePicker != null) _themePicker.SelectedId = Theme.CurrentId;
             RefreshThemeUi();
-            if (IsHandleCreated && !IsDisposed) Native.SetDarkTitleBar(Handle, dark);
-            ShowStatus(dark ? "已切换到深色模式" : "已切换到浅色模式", MInfoSeverity.Info);
+            ShowStatus("已切换到主题 · " + Theme.CurrentName, MInfoSeverity.Info);
         }
 
         private static void ApplyThemeAware(Control root)
@@ -1518,98 +1640,141 @@ namespace CapsLockLite
             }
         }
 
-        private void RefreshThemeUi()
-        {
-            if (IsDisposed) return;
-            BackColor = Theme.Background;
-            ForeColor = Theme.TextPrimary;
-            if (_sidebar != null)
+                private void RefreshThemeUi()
             {
-                _sidebar.BackColor = Theme.Background;
-                _sidebar.Invalidate(true);
+                if (!base.IsDisposed)
+                {
+                    BackColor = Theme.Background;
+                    ForeColor = Theme.TextPrimary;
+                    if (_sidebar != null)
+                    {
+                        _sidebar.BackColor = Theme.Sidebar;
+                        _sidebar.Invalidate(invalidateChildren: true);
+                    }
+                    if (_divider != null)
+                    {
+                        _divider.BackColor = Theme.Stroke;
+                    }
+                    if (_content != null)
+                    {
+                        _content.BackColor = Theme.Background;
+                    }
+                    if (_pageHost != null)
+                    {
+                        _pageHost.BackColor = Theme.Background;
+                    }
+                    if (_pageKeys != null)
+                    {
+                        _pageKeys.BackColor = Theme.Background;
+                    }
+                    if (_pageSettings != null)
+                    {
+                        _pageSettings.BackColor = Theme.Background;
+                    }
+                    if (_pageMacros != null)
+                    {
+                        _pageMacros.BackColor = Theme.Background;
+                    }
+                    if (_pagePlugins != null)
+                    {
+                        _pagePlugins.BackColor = Theme.Background;
+                    }
+                    if (_pageAbout != null)
+                    {
+                        _pageAbout.BackColor = Theme.Background;
+                    }
+                    if (_keyboardHost != null)
+                    {
+                        _keyboardHost.BackColor = Theme.Background;
+                    }
+                    if (_keyboard != null)
+                    {
+                        _keyboard.BackColor = Theme.Surface;
+                        _keyboard.Invalidate(invalidateChildren: true);
+                    }
+                    if (_keyboardHeader != null)
+                    {
+                        _keyboardHeader.Invalidate();
+                    }
+                    if (_settingsHost != null)
+                    {
+                        _settingsHost.BackColor = Theme.Background;
+                    }
+                    if (_pluginSettingsHost != null)
+                    {
+                        _pluginSettingsHost.BackColor = Theme.Background;
+                    }
+                    ApplyThemeAware(this);
+                    Theme.RefreshLabelColors();
+                    PluginRuntime.NotifyThemeChanged();
+                    if (_trayMenu != null)
+                    {
+                        _trayMenu.BackColor = Theme.Surface;
+                        _trayMenu.ForeColor = Theme.TextPrimary;
+                    }
+                    UpdateStatusUi();
+                    Invalidate(invalidateChildren: true);
+                }
             }
-            if (_divider != null) _divider.BackColor = Theme.Stroke;
-            if (_content != null) _content.BackColor = Theme.Background;
-            if (_pageHost != null) _pageHost.BackColor = Theme.Background;
-            if (_pageKeys != null) _pageKeys.BackColor = Theme.Background;
-            if (_pageSettings != null) _pageSettings.BackColor = Theme.Background;
-            if (_pageMacros != null) _pageMacros.BackColor = Theme.Background;
-            if (_pagePlugins != null) _pagePlugins.BackColor = Theme.Background;
-            if (_pageAbout != null) _pageAbout.BackColor = Theme.Background;
-            if (_keyboardHost != null) _keyboardHost.BackColor = Theme.Background;
-            if (_settingsHost != null) _settingsHost.BackColor = Theme.Background;
-            if (_pluginSettingsHost != null) _pluginSettingsHost.BackColor = Theme.Background;
-            if (_accentSwatch != null) _accentSwatch.BackColor = Theme.Accent;
-            ApplyThemeAware(this);
-            Theme.RefreshLabelColors();
-            if (_trayMenu != null)
-            {
-                _trayMenu.BackColor = Theme.Surface;
-                _trayMenu.ForeColor = Theme.TextPrimary;
-            }
-            UpdateStatusUi();
-            Invalidate(true);
-        }
 
         /// <summary>
         /// Disposes and rebuilds the whole control tree. Palette and DPI are
         /// static theme state, so every self-drawn control has to be recreated
         /// with freshly measured sizes after either one changes.
         /// </summary>
-        private void RebuildUi()
-        {
-            if (IsDisposed) return;
-            string page = _currentPage;
-            int section = _settingsSection;
-            if (_navIndicatorAnim != null) { _navIndicatorAnim.Cancel(); _navIndicatorAnim = null; }
-            Theme.Apply(_settings.DarkMode);
-            SuspendLayout();
-
-            BackColor = Theme.Background;
-            ForeColor = Theme.TextPrimary;
-
-            while (Controls.Count > 0)
+                private void RebuildUi()
             {
-                Control child = Controls[0];
-                Controls.RemoveAt(0);
-                child.Dispose();
+                if (!base.IsDisposed)
+                {
+                    string currentPage = _currentPage;
+                    int settingsSection = _settingsSection;
+                    if (_navIndicatorAnim != null)
+                    {
+                        _navIndicatorAnim.Cancel();
+                        _navIndicatorAnim = null;
+                    }
+                    Theme.ApplyTheme(_settings.ThemeId);
+                    _settings.DarkMode = Theme.IsDark;
+                    SuspendLayout();
+                    BackColor = Theme.Background;
+                    ForeColor = Theme.TextPrimary;
+                    while (base.Controls.Count > 0)
+                    {
+                        Control control = base.Controls[0];
+                        base.Controls.RemoveAt(0);
+                        control.Dispose();
+                    }
+                    _statusLabel = null;
+                    _logo = null;
+                    _tagline = null;
+                    _search = null;
+                    _list = null;
+                    _infoBar = null;
+                    _sidebar = null;
+                    _divider = null;
+                    _content = null;
+                    _enableLabel = null;
+                    _enableToggle = null;
+                    _shellReady = false;
+                    BuildShell();
+                    LayoutShell();
+                    _settingsSection = settingsSection;
+                    RebuildSettingsSection();
+                    SwitchPage(currentPage);
+                    RefreshList();
+                    SyncControlsFromSettings();
+                    UpdateStatusUi();
+                    if (_trayMenu != null)
+                    {
+                        _trayMenu.BackColor = Theme.Surface;
+                        _trayMenu.ForeColor = Theme.TextPrimary;
+                    }
+                    LayoutShell();
+                    ResumeLayout(performLayout: true);
+                    Native.SetDarkTitleBar(base.Handle, Theme.IsDark);
+                    Native.SetRoundedCorners(base.Handle, round: true);
+                }
             }
-
-            _statusLabel = null;
-            _logo = null;
-            _tagline = null;
-            _search = null;
-            _list = null;
-            _infoBar = null;
-            _sidebar = null;
-            _divider = null;
-            _content = null;
-            _enableLabel = null;
-            _enableToggle = null;
-
-            // The rebuild replaces the whole tree, so the shell has to be laid
-            // out again at the real window size before pages are switched and the
-            // list is filled: with a stale _shellReady the list would measure its
-            // scroll offset against the 150x150 placeholder and cut the first row.
-            _shellReady = false;
-            BuildShell();
-            LayoutShell();
-            _settingsSection = section;
-            RebuildSettingsSection();
-            SwitchPage(page);
-            RefreshList();
-            SyncControlsFromSettings();
-            UpdateStatusUi();
-            if (_trayMenu != null)
-            {
-                _trayMenu.BackColor = Theme.Surface;
-                _trayMenu.ForeColor = Theme.TextPrimary;
-            }
-            LayoutShell();
-            ResumeLayout(true);
-            Native.SetDarkTitleBar(Handle, _settings.DarkMode);
-            Native.SetRoundedCorners(Handle, true);
-        }
 
         // ---- shortcuts ------------------------------------------------------
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
@@ -1642,7 +1807,7 @@ namespace CapsLockLite
                         DuplicateSelectedMacros();
                         return true;
                     }
-                    if (_currentPage != "macros") ToggleDarkMode(!_settings.DarkMode);
+                    if (_currentPage != "macros") CycleTheme();
                     return true;
                 }
                 if (key == Keys.E)
@@ -1896,13 +2061,16 @@ namespace CapsLockLite
             UpdateStatusUi();
         }
 
-        protected override void OnHandleCreated(EventArgs e)
-        {
-            base.OnHandleCreated(e);
-            Native.SetDarkTitleBar(Handle, _settings.DarkMode);
-            Native.SetRoundedCorners(Handle, true);
-            if (_engine != null) _engine.UpdateOwner(Handle);
-        }
+                protected override void OnHandleCreated(EventArgs e)
+            {
+                base.OnHandleCreated(e);
+                Native.SetDarkTitleBar(base.Handle, Theme.IsDark);
+                Native.SetRoundedCorners(base.Handle, round: true);
+                if (_engine != null)
+                {
+                    _engine.UpdateOwner(base.Handle);
+                }
+            }
 
         /// <summary>
         /// The constructor runs before the window exists, so DeviceDpi there is
@@ -1998,17 +2166,21 @@ namespace CapsLockLite
             }));
         }
 
-        private void MainFormShown(object sender, EventArgs e)
-        {
-            _everShown = true;
-            EnsureDpi();
-            // A maximized window is restored as maximized, but the stored size stays
-            // the last normal one so un-maximizing lands where the user left it.
-            if (_settings.WindowMaximized && string.IsNullOrEmpty(_demo))
-                WindowState = FormWindowState.Maximized;
-            HandleDemo();
-            _windowSizeReady = string.IsNullOrEmpty(_demo);
-        }
+        
+
+        
+
+                private void MainFormShown(object sender, EventArgs e)
+            {
+                _everShown = true;
+                EnsureDpi();
+                if (_settings.WindowMaximized && string.IsNullOrEmpty(_demo))
+                {
+                    base.WindowState = FormWindowState.Maximized;
+                }
+                HandleDemo();
+                _windowSizeReady = string.IsNullOrEmpty(_demo);
+            }
 
         // ---- window size -----------------------------------------------------
         /// <summary>
@@ -2016,22 +2188,22 @@ namespace CapsLockLite
         /// instead of opening larger than the work area. A size the user left
         /// behind wins over both.
         /// </summary>
-        private Size StartupClientSize()
-        {
-            Rectangle work = Screen.PrimaryScreen.WorkingArea;
-            int width = _settings.WindowWidth;
-            int height = _settings.WindowHeight;
-            if (width <= 0 || height <= 0)
+                private Size StartupClientSize()
             {
-                width = Math.Min(Theme.S(DefaultClientWidth), (int)Math.Round(work.Width * 0.82));
-                height = Math.Min(Theme.S(DefaultClientHeight), (int)Math.Round(work.Height * 0.82));
+                Rectangle workingArea = Screen.PrimaryScreen.WorkingArea;
+                int num = _settings.WindowWidth;
+                int num2 = _settings.WindowHeight;
+                if (num <= 0 || num2 <= 0)
+                {
+                    num = Math.Min(Theme.S(1200), (int)Math.Round((double)workingArea.Width * 0.82));
+                    num2 = Math.Min(Theme.S(800), (int)Math.Round((double)workingArea.Height * 0.82));
+                }
+                int val = Math.Max(Theme.S(640), workingArea.Width - Theme.S(24));
+                int val2 = Math.Max(Theme.S(480), workingArea.Height - Theme.S(24));
+                num = Math.Max(Theme.S(720), Math.Min(num, val));
+                num2 = Math.Max(Theme.S(500), Math.Min(num2, val2));
+                return new Size(num, num2);
             }
-            int maxWidth = Math.Max(Theme.S(640), work.Width - Theme.S(24));
-            int maxHeight = Math.Max(Theme.S(480), work.Height - Theme.S(24));
-            width = Math.Max(Theme.S(720), Math.Min(width, maxWidth));
-            height = Math.Max(Theme.S(500), Math.Min(height, maxHeight));
-            return new Size(width, height);
-        }
 
         private void ScheduleWindowSizeSave()
         {
@@ -2051,28 +2223,25 @@ namespace CapsLockLite
         }
 
         /// <summary>Stores the size the user left the window at (not the zoomed one).</summary>
-        private void CaptureWindowState()
-        {
-            if (!_windowSizeReady || IsDisposed) return;
-            if (WindowState == FormWindowState.Minimized) return;
-
-            bool maximized = WindowState == FormWindowState.Maximized;
-            bool changed = _settings.WindowMaximized != maximized;
-            _settings.WindowMaximized = maximized;
-
-            if (!maximized)
+                private void CaptureWindowState()
             {
-                if (_settings.WindowWidth != ClientSize.Width
-                    || _settings.WindowHeight != ClientSize.Height)
+                if (_windowSizeReady && !base.IsDisposed && base.WindowState != FormWindowState.Minimized)
                 {
-                    _settings.WindowWidth = ClientSize.Width;
-                    _settings.WindowHeight = ClientSize.Height;
-                    changed = true;
+                    bool flag = base.WindowState == FormWindowState.Maximized;
+                    bool flag2 = _settings.WindowMaximized != flag;
+                    _settings.WindowMaximized = flag;
+                    if (!flag && (_settings.WindowWidth != base.ClientSize.Width || _settings.WindowHeight != base.ClientSize.Height))
+                    {
+                        _settings.WindowWidth = base.ClientSize.Width;
+                        _settings.WindowHeight = base.ClientSize.Height;
+                        flag2 = true;
+                    }
+                    if (flag2)
+                    {
+                        SaveQuiet();
+                    }
                 }
             }
-            if (!changed) return;
-            SaveQuiet();
-        }
 
         private void HandleDemo()
         {
@@ -2124,39 +2293,42 @@ namespace CapsLockLite
             {
                 _keyboardProgress = 0f;
                 _keyboardExpanded = false;
+                if (_keyboard != null) { _keyboard.FoldEnergy = 0f; _keyboard.FoldVeil = 0f; _keyboard.FoldInteractive = false; }
                 LayoutContent();
             }));
             else if (_demo == "keymid") BeginInvoke(new Action(delegate
             {
                 _keyboardProgress = 0.55f;
+                if (_keyboard != null) { _keyboard.FoldEnergy = 0f; _keyboard.FoldVeil = CardFoldMotion.KeyboardVeil(0.55f); _keyboard.FoldInteractive = false; }
                 LayoutContent();
             }));
             else if (_demo == "mousecollapsed") BeginInvoke(new Action(delegate
             {
-                _mouseProgress = 1f;
-                _mouseRailProgress = 1f;
+                _mouseProgress = 0f;
+                _mouseExpanded = false;
                 if (_mousePad != null)
                 {
-                    _mousePad.CollapseProgress = 1f;
-                    _mousePad.RailProgress = 1f;
+                    _mousePad.Openness = 0f;
+                    _mousePad.FoldEnergy = 0f;
+                    _mousePad.FoldInteractive = false;
                 }
-                _mousePadCollapsed = true;
                 LayoutContent();
             }));
             else if (_demo == "mousemid") BeginInvoke(new Action(delegate
             {
-                _mouseProgress = 0.55f;
-                _mouseRailProgress = 0f;
+                _mouseProgress = 0.45f;
+                _mouseExpanded = true;
                 if (_mousePad != null)
                 {
-                    _mousePad.CollapseProgress = 0.55f;
-                    _mousePad.RailProgress = 0f;
+                    _mousePad.Openness = 0.45f;
+                    _mousePad.FoldEnergy = 0f;
+                    _mousePad.FoldInteractive = false;
                 }
                 LayoutContent();
             }));
             else if (_demo == "mousetoggle") BeginInvoke(new Action(delegate
             {
-                StartMouseAnimation(_mouseProgress > 0.5f ? 0f : 1f);
+                ToggleMouse();
             }));
             else if (_demo == "keymenu") BeginInvoke(new Action(ShowMoreMenu));
             else if (_demo == "keytoggle") BeginInvoke(new Action(ToggleKeyboard));
@@ -2280,7 +2452,11 @@ namespace CapsLockLite
                 WindowState = FormWindowState.Maximized;
             if (!Visible) Show();
             if (WindowState == FormWindowState.Minimized)
-                WindowState = _settings.WindowMaximized ? FormWindowState.Maximized : FormWindowState.Normal;
+            {
+                // Restore through the native title-bar path so the original
+                // normal bounds are not inflated by WinForms frame bookkeeping.
+                Native.ShowWindow(Handle, _settings.WindowMaximized ? Native.SW_MAXIMIZE : Native.SW_RESTORE);
+            }
             Activate();
             BringToFront();
         }
@@ -2360,83 +2536,112 @@ namespace CapsLockLite
             get
             {
                 CreateParams cp = base.CreateParams;
-                // Composite the window bottom-up so child controls moved during the
-                // keyboard/mouse collapse animation never expose stale pixels.
-                cp.ExStyle |= 0x02000000;
+                cp.ExStyle |= 0x02000000; // WS_EX_COMPOSITED for fades and drag repaint
                 return cp;
             }
         }
 
-        protected override void WndProc(ref Message m)
-        {
-            if (Native.WM_ACTIVATE_INSTANCE != 0 && m.Msg == Native.WM_ACTIVATE_INSTANCE)
+                protected override void WndProc(ref Message m)
             {
-                // Another copy of the app was started: come back through the
-                // normal WinForms path instead of being poked with ShowWindow
-                // from the outside.
-                if (!_exiting) ShowMainWindow();
-                return;
-            }
-            if (m.Msg == Native.WM_HOTKEY && _engine != null)
-            {
-                int id = m.WParam.ToInt32();
-                if (_engine.HandleHotkeyMessage(id)) return;
-            }
-            if (m.Msg == Native.WM_DPICHANGED && !_exiting)
-            {
-                // Let framework bookkeeping run first, then re-measure our own
-                // layout: AutoScaleMode.None means WinForms will not do it for us.
-                base.WndProc(ref m);
-                OnDpiChanged(m.WParam, m.LParam);
-                return;
-            }
-            base.WndProc(ref m);
-        }
-
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing)
-            {
-                if (_navIndicatorAnim != null) { _navIndicatorAnim.Cancel(); _navIndicatorAnim = null; }
-                DisposeKeyboardAnimation();
-                DisposeMouseAnimation();
-                if (_windowSaveTimer != null) { _windowSaveTimer.Dispose(); _windowSaveTimer = null; }
-                if (_infoTimer != null) { _infoTimer.Dispose(); _infoTimer = null; }
-                if (_tray != null)
+                if (Native.WM_ACTIVATE_INSTANCE != 0 && m.Msg == Native.WM_ACTIVATE_INSTANCE)
                 {
-                    _tray.Visible = false;
-                    _tray.Dispose();
-                    _tray = null;
-                }
-                // The pointer must never stay pinned after the app is gone.
-                PointerPin.Release();
-                // The log writer is a background thread: flush what it still holds.
-                ConfigStore.FlushLog(1500);
-                DispatcherThread input = _inputThread;
-                _inputThread = null;
-                if (input != null)
-                {
-                    MacroRunner runner = _macroRunner;
-                    ActionExecutor executor = _executor;
-                    _macroRunner = null;
-                    _executor = null;
-                    input.Send(delegate
+                    if (!_exiting)
                     {
-                        if (runner != null) runner.Dispose();
-                        if (executor != null) executor.Dispose();
-                    });
-                    input.Dispose();
+                        ShowMainWindow();
+                    }
+                    return;
+                }
+                if (m.Msg == 786 && _engine != null)
+                {
+                    int id = m.WParam.ToInt32();
+                    if (_engine.HandleHotkeyMessage(id))
+                    {
+                        return;
+                    }
+                }
+                if (m.Msg == 736 && !_exiting)
+                {
+                    base.WndProc(ref m);
+                    OnDpiChanged(m.WParam, m.LParam);
                 }
                 else
                 {
-                    if (_macroRunner != null) { _macroRunner.Dispose(); _macroRunner = null; }
-                    if (_executor != null) { _executor.Dispose(); _executor = null; }
+                    base.WndProc(ref m);
                 }
-                if (_engine != null) { _engine.Dispose(); _engine = null; }
-                PluginRuntime.Shutdown();
             }
-            base.Dispose(disposing);
-        }
+
+                protected override void Dispose(bool disposing)
+            {
+                if (disposing)
+                {
+                    if (_navIndicatorAnim != null)
+                    {
+                        _navIndicatorAnim.Cancel();
+                        _navIndicatorAnim = null;
+                    }
+                    DisposeKeyboardAnimation();
+                    DisposeMouseAnimation();
+                    if (_windowSaveTimer != null)
+                    {
+                        _windowSaveTimer.Dispose();
+                        _windowSaveTimer = null;
+                    }
+                    if (_infoTimer != null)
+                    {
+                        _infoTimer.Dispose();
+                        _infoTimer = null;
+                    }
+                    if (_tray != null)
+                    {
+                        _tray.Visible = false;
+                        _tray.Dispose();
+                        _tray = null;
+                    }
+                    PointerPin.Release();
+                    ConfigStore.FlushLog(1500);
+                    DispatcherThread inputThread = _inputThread;
+                    _inputThread = null;
+                    if (inputThread != null)
+                    {
+                        MacroRunner runner = _macroRunner;
+                        ActionExecutor executor = _executor;
+                        _macroRunner = null;
+                        _executor = null;
+                        inputThread.Send(delegate
+                        {
+                            if (runner != null)
+                            {
+                                runner.Dispose();
+                            }
+                            if (executor != null)
+                            {
+                                executor.Dispose();
+                            }
+                        });
+                        inputThread.Dispose();
+                    }
+                    else
+                    {
+                        if (_macroRunner != null)
+                        {
+                            _macroRunner.Dispose();
+                            _macroRunner = null;
+                        }
+                        if (_executor != null)
+                        {
+                            _executor.Dispose();
+                            _executor = null;
+                        }
+                    }
+                    if (_engine != null)
+                    {
+                        _engine.Dispose();
+                        _engine = null;
+                    }
+                    PluginRuntime.Shutdown();
+                }
+                base.Dispose(disposing);
+            }
     }
 
     /// <summary>Loads the original application logo from the embedded resources.</summary>
@@ -2492,7 +2697,9 @@ namespace CapsLockLite
         {
             Graphics g = e.Graphics;
             Theme.Prepare(g);
-            float radius = Theme.SF(9f);
+            // Radius scales with the larger mark so it keeps the soft keycap
+            // silhouette at every rail width (about 9 logical px at 46 px).
+            float radius = Math.Max(Theme.SF(9f), Width * 0.205f);
             bool dark = Theme.IsDark;
             // Pressing pushes the cap down and drops the cast shadow.
             float lift = _pressed ? Theme.SF(2f) : 0f;

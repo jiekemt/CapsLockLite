@@ -53,8 +53,7 @@ namespace CapsLockLite
 
             MCard listCard = new MCard();
             listCard.Padding = new Padding(1);
-            // Full-bleed list: a rounded card would leave a corner ring behind it.
-            listCard.Radius = 0;
+            listCard.Radius = Theme.RadiusCard;
             listCard.SetBounds(Theme.S(24), top + Theme.S(Theme.CtrlHeight) + Theme.S(10),
                 ClientSize.Width - Theme.S(48), ClientSize.Height - top - Theme.S(Theme.CtrlHeight) - Theme.S(112));
             Controls.Add(listCard);
@@ -65,6 +64,7 @@ namespace CapsLockLite
             _list.ItemActivated += delegate { AcceptSelected(); };
             listCard.Controls.Add(_list);
             _list.SetBounds(1, 1, listCard.ClientSize.Width - 2, listCard.ClientSize.Height - 2);
+            Theme.ClipToRounded(_list, Theme.RadiusCard - 1);
 
             // Buttons are sized from their own text: a fixed width clips "浏览…"
             // as soon as the system font renders wider than the design assumed.

@@ -39,8 +39,8 @@ namespace CapsLockLite
         /// <summary>SHA-256 of the source file when it was scanned.</summary>
         public string Hash { get; set; }
 
-        /// <summary>True when the plugin provides its own settings page.</summary>
-        public bool HasSettings { get { return Instance is IPluginWithSettings; } }
+        /// <summary>True when the plugin provides host-drawn or legacy settings.</summary>
+        public bool HasSettings { get { return Instance is IPluginWithSettings || Instance is IPluginWithSettingsSchema; } }
 
         /// <summary>Null when the plugin loaded, otherwise the reason it did not.</summary>
         public string Error { get; set; }
@@ -170,6 +170,23 @@ namespace CapsLockLite
             get { return Path.Combine(PluginDirectory, "trusted.txt"); }
         }
 
+        /// <summary>Notifies loaded theme-aware plugins after a named theme or DPI
+        /// change. Each callback is isolated so a faulty overlay cannot break
+        /// the host's own repaint.</summary>
+        public static void NotifyThemeChanged()
+        {
+            PluginThemePalette palette = PluginThemePalette.Capture();
+            PluginStatus[] snapshot;
+            lock (_sync) { snapshot = _plugins.ToArray(); }
+            for (int i = 0; i < snapshot.Length; i++)
+            {
+                IPluginThemeAware aware = snapshot[i] == null ? null : snapshot[i].Instance as IPluginThemeAware;
+                if (aware == null) continue;
+                try { aware.OnThemeChanged(palette); }
+                catch (Exception ex) { try { ConfigStore.Log("插件换肤通知失败：" + snapshot[i].Id + " - " + ex.Message); } catch { } }
+            }
+        }
+
         public static bool IsValidPluginId(string id)
         {
             return !string.IsNullOrEmpty(id) && id.Length <= 64 && PluginIdPattern.IsMatch(id);
@@ -285,7 +302,7 @@ namespace CapsLockLite
                 {
                     PluginStatus untrusted = UntrustedStatus(file);
                     untrusted.Hash = hash;
-                    untrusted.Error = "插件未信任：请先阅读源码，再点击“信任”。";
+                    untrusted.Error = "插件未信任：请先阅读源码，再在插件页右键该插件并选择“信任此插件…”。";
                     _plugins.Add(untrusted);
                     continue;
                 }

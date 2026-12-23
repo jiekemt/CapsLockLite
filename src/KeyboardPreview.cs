@@ -961,13 +961,41 @@ namespace CapsLockLite
     /// </summary>
     internal sealed class MKeyboardView : Control
     {
-        private const float KeyGapUnit = 0.03f;
+        // A little more breathing room between caps; with the unified 8 px
+        // corners this is what separates soft keycaps from touching tiles.
+        private const float KeyGapUnit = 0.055f;
+
+        // Geometry of the raised keyboard card. The header lives inside the card
+        // (as it does on the mouse card), so the caps get a calm inset on every
+        // side instead of touching the top border. All values are logical px and
+        // scale with the theme DPI.
+        internal const int CardPaddingXLogical = 20;
+        internal const int CardPaddingTopLogical = 10;
+        internal const int CardHeaderHeightLogical = 28;
+        internal const int CardHeaderGapLogical = 6;
+        internal const int CardPaddingBottomLogical = 18;
+        internal const int CollapsedBottomLogical = 14;
+
+        internal static int CardPaddingX { get { return Theme.S(CardPaddingXLogical); } }
+        internal static int CardPaddingTop { get { return Theme.S(CardPaddingTopLogical); } }
+        internal static int CardHeaderHeight { get { return Theme.S(CardHeaderHeightLogical); } }
+        internal static int CardContentTop { get { return Theme.S(CardPaddingTopLogical + CardHeaderHeightLogical + CardHeaderGapLogical); } }
+        internal static int CardPaddingBottom { get { return Theme.S(CardPaddingBottomLogical); } }
+        internal static int CollapsedCardHeight { get { return Theme.S(CardPaddingTopLogical + CardHeaderHeightLogical + CollapsedBottomLogical); } }
 
         private readonly List<KeyCap> _caps = KeyboardLayout.Create();
         private float _revealHeight = float.MaxValue;
         private float _layoutHeight = -1f;
         private float _verticalOffset;
+        private float _foldEnergy;
+        private float _foldVeil;
+        private bool _foldInteractive = true;
         private readonly List<KeyMapping> _mappings = new List<KeyMapping>();
+        private Timer _favoriteTimer;
+        private bool _altHeld;
+        private int _favoritePending = -1;
+        private int _favoriteBurstIndex = -1;
+        private int _favoriteBurstStart;
         private readonly int[] _capCounts;      // exact matches under the selected chord
         private readonly int[] _capAllCounts;   // every mapping on the key, any chord
         private readonly int[] _capEnabled;     // exact matches that are enabled
@@ -1037,6 +1065,7 @@ namespace CapsLockLite
         public event EventHandler SelectionChanged;
         public event EventHandler KeyActivated;
         public event EventHandler KeyContextRequested;
+        public event Action<Keys> FavoriteToggleRequested;
         public event Action<KeyModifier> ModifierToggleRequested;
         /// <summary>Raised when a main key is dropped on another main key.</summary>
         public event Action<Keys, Keys> KeyDragDropped;
@@ -1059,7 +1088,8 @@ namespace CapsLockLite
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
                 ControlStyles.Opaque |
                 ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-            BackColor = Theme.Background;
+            // Surface is also the transparency backdrop for the embedded header.
+            BackColor = Theme.Surface;
             // The board is pointer-driven: it no longer takes keyboard focus, so a
             // stray keystroke cannot be swallowed by a key cap.
             TabStop = false;
@@ -1072,6 +1102,10 @@ namespace CapsLockLite
             _capDisabled = new bool[_caps.Count];
             _capLayouts = new KeyActionLayout[_caps.Count];
             _rects = new RectangleF[_caps.Count];
+            _favoriteTimer = new Timer();
+            _favoriteTimer.Interval = 30;
+            _favoriteTimer.Tick += delegate { OnFavoriteTimerTick(); };
+            _favoriteTimer.Start();
         }
 
         /// <summary>Read-only view of the layout, used by the self-test.</summary>
@@ -1098,10 +1132,9 @@ namespace CapsLockLite
         }
 
         /// <summary>
-        /// Vertical shift of the whole board while the page animates the keyboard.
-        /// The board slides up behind the header on collapse and back down on
-        /// expand, so the keys travel with the clip instead of sitting still while
-        /// rows are cut away underneath them.
+        /// Optional vertical board shift, kept for drag/ghost geometry probes.
+        /// The card fold itself reveals rows from the top down at a fixed origin,
+        /// so keys never peek through beneath the embedded header.
         /// </summary>
         internal float VerticalOffset
         {
@@ -1119,6 +1152,64 @@ namespace CapsLockLite
         /// A cap whose 3D bottom edge falls below this line drops its shadow, so
         /// the clip never exposes a dark horizontal cut through the key row.
         /// </summary>
+        /// <summary>0..1 motion energy used only for the faint accent edge while folding.</summary>
+        internal float FoldEnergy
+        {
+            get { return _foldEnergy; }
+            set
+            {
+                float next = value < 0f ? 0f : (value > 1f ? 1f : value);
+                if (next == 0f)
+                {
+                    if (_foldEnergy == 0f) return;
+                    _foldEnergy = 0f;
+                    Invalidate();
+                    return;
+                }
+                if (Math.Abs(_foldEnergy - next) < 0.002f) return;
+                _foldEnergy = next;
+                Invalidate();
+            }
+        }
+
+        /// <summary>Strength of the soft bottom-edge dissolve while rows are being revealed.</summary>
+        internal float FoldVeil
+        {
+            get { return _foldVeil; }
+            set
+            {
+                float next = value < 0f ? 0f : (value > 1f ? 1f : value);
+                if (next == 0f)
+                {
+                    if (_foldVeil == 0f) return;
+                    _foldVeil = 0f;
+                    Invalidate();
+                    return;
+                }
+                if (Math.Abs(_foldVeil - next) < 0.002f) return;
+                _foldVeil = next;
+                Invalidate();
+            }
+        }
+
+        /// <summary>False while a fold transition is in flight; the header stays usable for reversal.</summary>
+        internal bool FoldInteractive
+        {
+            get { return _foldInteractive; }
+            set
+            {
+                if (_foldInteractive == value) return;
+                _foldInteractive = value;
+                if (!value)
+                {
+                    _hover = -1;
+                    _altHeld = false;
+                }
+                UpdatePointerCursor();
+                Invalidate();
+            }
+        }
+
         internal float RevealHeight
         {
             get { return _revealHeight; }
@@ -1221,6 +1312,65 @@ namespace CapsLockLite
             if (mappings != null) _mappings.AddRange(mappings);
             Recompute();
             Invalidate();
+        }
+
+        /// <summary>
+        /// True only while this main key is marked by the selected exact chord and
+        /// that chord owns a favourite shortcut record. The neutral board shows no
+        /// stars because it does not represent one particular combination.
+        /// </summary>
+        private bool IsFavoriteIndex(int index)
+        {
+            if (index < 0 || index >= _caps.Count || !HasSelection) return false;
+            if (_caps[index].Modifier != KeyModifier.None) return false;
+            return FavoriteKeys.HasFavoriteOnChord(_mappings, _caps[index].Code,
+                _capsFilter, _ctrlFilter, _altFilter, _shiftFilter, _winFilter);
+        }
+
+        private bool CanFavoriteIndex(int index)
+        {
+            if (index < 0 || index >= _caps.Count || !HasSelection) return false;
+            if (_caps[index].Modifier != KeyModifier.None) return false;
+            List<KeyMapping> eligible = FavoriteKeys.EligibleOnChord(_mappings, _caps[index].Code,
+                _capsFilter, _ctrlFilter, _altFilter, _shiftFilter, _winFilter);
+            return eligible.Count > 0;
+        }
+
+        private void UpdatePointerCursor()
+        {
+            if (_dragActive) { Cursor = Cursors.SizeAll; return; }
+            int hot = _favoritePending >= 0 ? _favoritePending : _hover;
+            if (_altHeld && CanFavoriteIndex(hot)) Cursor = FavoriteVisual.SparkleCursor;
+            else Cursor = hot >= 0 ? Cursors.Hand : Cursors.Default;
+        }
+
+        private void OnFavoriteTimerTick()
+        {
+            if (IsDisposed) return;
+            bool alt = (Control.ModifierKeys & Keys.Alt) == Keys.Alt;
+            bool changed = false;
+            if (alt != _altHeld)
+            {
+                _altHeld = alt;
+                if (!alt && _favoritePending >= 0)
+                {
+                    _favoritePending = -1;
+                    if (Capture) Capture = false;
+                }
+                changed = true;
+            }
+            if (_favoriteBurstIndex >= 0)
+            {
+                int elapsed = unchecked(Environment.TickCount - _favoriteBurstStart);
+                if (elapsed < 0 || elapsed >= 190) _favoriteBurstIndex = -1;
+                Invalidate();
+                changed = false;
+            }
+            if (changed)
+            {
+                UpdatePointerCursor();
+                Invalidate();
+            }
         }
 
         public void SetFilter(bool caps, bool ctrl, bool alt, bool shift, bool win)
@@ -1354,18 +1504,19 @@ namespace CapsLockLite
         // ---- geometry ------------------------------------------------------
         private void ComputeLayout()
         {
-            int padX = Theme.S(2);
-            int padY = Theme.S(2);
+            int padX = CardPaddingX;
+            int contentTop = CardContentTop;
+            int padBottom = CardPaddingBottom;
             float layoutHeight = _layoutHeight > 0f ? _layoutHeight : Height;
             float availableWidth = Math.Max(1f, Width - padX * 2);
-            float availableHeight = Math.Max(1f, layoutHeight - padY * 2);
+            float availableHeight = Math.Max(1f, layoutHeight - contentTop - padBottom);
             float previous = _unit;
             _unit = Math.Min(availableWidth / KeyboardLayout.TotalWidth,
                 availableHeight / KeyboardLayout.TotalHeight);
             if (_unit <= 0.1f) _unit = 0.1f;
             if (Math.Abs(previous - _unit) > 0.0001f) _layoutsDirty = true;
             _originX = padX + (availableWidth - _unit * KeyboardLayout.TotalWidth) / 2f;
-            _originY = padY + (availableHeight - _unit * KeyboardLayout.TotalHeight) / 2f
+            _originY = contentTop + (availableHeight - _unit * KeyboardLayout.TotalHeight) / 2f
                 + _verticalOffset;
 
             for (int i = 0; i < _caps.Count; i++)
@@ -1389,7 +1540,12 @@ namespace CapsLockLite
 
         private int IndexAt(Point point)
         {
+            if (!_foldInteractive) return -1;
             ComputeLayout();
+            // The header and the inset frame are not part of the key hit target.
+            // During folding this also keeps partially revealed caps from taking
+            // clicks under the still-visible header.
+            if (point.Y < CardContentTop || point.Y >= Height - CardPaddingBottom) return -1;
             for (int i = 0; i < _rects.Length; i++)
             {
                 if (_rects[i].Contains(point.X, point.Y)) return i;
@@ -1402,15 +1558,56 @@ namespace CapsLockLite
         {
             Graphics g = e.Graphics;
             Theme.Prepare(g);
-            using (SolidBrush back = new SolidBrush(Theme.Background))
-                g.FillRectangle(back, ClientRectangle);
+            // The board is a raised surface in the approved palette, not a hole in
+            // the canvas. Rounded corners let the deeper canvas show through at the
+            // edges; the clipped host can still reveal a shorter slice while folding.
+            g.Clear(Theme.Background);
+            if (Width > 2 && Height > 2)
+            {
+                RectangleF card = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
+                float cardRadius = Theme.SF(Theme.RadiusCard);
+                Theme.FillRound(g, card, cardRadius, Theme.Surface);
+                // The same faint tide-line energy as the mouse card; exactly
+                // Theme.Stroke at rest, so the settled board is unchanged.
+                Color edge = _foldEnergy > 0.001f
+                    ? Theme.Blend(Theme.Stroke, Theme.Accent, 0.35f * _foldEnergy) : Theme.Stroke;
+                Theme.StrokeRound(g, card, cardRadius, edge, 1f);
+            }
 
             ComputeLayout();
             EnsureFonts();
             EnsureLayouts();
-            for (int i = 0; i < _caps.Count; i++) DrawKey(g, i);
-            if (_dragActive) DrawDragOverlay(g);
-            if (_externalDragActive) DrawExternalDragCard(g);
+            // Keys (and lifted caps) are clipped to the content viewport below
+            // the header. While folding, the card shrinks to its title row and
+            // the board slides up behind this boundary rather than over the title.
+            int contentTop = Math.Max(0, Math.Min(Height, CardContentTop));
+            int contentBottom = Math.Max(contentTop, Height - CardPaddingBottom);
+            GraphicsState state = g.Save();
+            g.SetClip(new RectangleF(0f, contentTop, Width, Math.Max(0, contentBottom - contentTop)), CombineMode.Intersect);
+            try
+            {
+                for (int i = 0; i < _caps.Count; i++) DrawKey(g, i);
+                if (_dragActive) DrawDragOverlay(g);
+                if (_externalDragActive) DrawExternalDragCard(g);
+
+                // Tide-line veil: blend the row currently crossing the bottom
+                // edge into the card surface. GDI text has no alpha of its own;
+                // painting the keys first and veiling them with a surface-alpha
+                // gradient dissolves whole shapes cleanly, including glyphs.
+                // It exists only while folding and is exactly absent at rest.
+                int visibleBand = contentBottom - contentTop;
+                if (_foldVeil > 0.001f && visibleBand > 0)
+                {
+                    float fade = Math.Min(Theme.SF(34f), visibleBand);
+                    float bandTop = contentBottom - fade;
+                    using (LinearGradientBrush dissolve = new LinearGradientBrush(
+                        new PointF(0f, bandTop), new PointF(0f, contentBottom),
+                        Color.FromArgb(0, Theme.Surface),
+                        Color.FromArgb((int)Math.Round(255f * _foldVeil), Theme.Surface)))
+                        g.FillRectangle(dissolve, 0f, bandTop, Width, fade);
+                }
+            }
+            finally { g.Restore(state); }
         }
 
         /// <summary>Drop target ring, dimmed source cap and the lifted card under the pointer.</summary>
@@ -1421,7 +1618,7 @@ namespace CapsLockLite
             if (_dragTo >= 0)
             {
                 RectangleF target = TopFace(_dragTo);
-                float radius = Math.Min(Theme.SF(4f), Math.Max(2f, target.Height * 0.18f));
+                float radius = KeyVisual.CornerRadius(target.Height);
                 Theme.FillRound(g, target, radius, Theme.Alpha(Theme.Accent, 42));
                 Theme.StrokeRound(g, new RectangleF(target.X + 0.5f, target.Y + 0.5f,
                     Math.Max(0.5f, target.Width - 1f), Math.Max(0.5f, target.Height - 1f)),
@@ -1431,7 +1628,7 @@ namespace CapsLockLite
             // The source stays faintly visible so the user keeps track of where the
             // shortcuts came from while the card itself travels with the pointer.
             RectangleF source = TopFace(_dragFrom);
-            float sourceRadius = Math.Min(Theme.SF(4f), Math.Max(2f, source.Height * 0.18f));
+            float sourceRadius = KeyVisual.CornerRadius(source.Height);
             Theme.FillRound(g, source, sourceRadius, Theme.Alpha(Theme.Background, 170));
 
             // When the card is dragged past the board edge it is clipped anyway;
@@ -1448,7 +1645,7 @@ namespace CapsLockLite
         /// </summary>
         private void DrawGhostFace(Graphics g, RectangleF ghost)
         {
-            float ghostRadius = Math.Min(Theme.SF(4f), Math.Max(2f, ghost.Height * 0.18f));
+            float ghostRadius = KeyVisual.CornerRadius(ghost.Height);
 
             Theme.FillRound(g, new RectangleF(ghost.X + 1f, ghost.Y + 3f, ghost.Width, ghost.Height),
                 ghostRadius, Theme.Alpha(Color.Black, Theme.IsDark ? 90 : 30));
@@ -1517,8 +1714,15 @@ namespace CapsLockLite
         private RectangleF DragGhostRect()
         {
             RectangleF face = DragGhostFace();
-            PointF topLeft = GhostPlacement.Clamp(face.Location, face.Size, ClientSize);
-            return new RectangleF(topLeft.X, topLeft.Y, face.Width, face.Height);
+            // Keep the lifted key inside the padded content area, clear of the
+            // embedded header and the rounded frame, just like the mouse card.
+            float left = CardPaddingX;
+            float top = CardContentTop;
+            int paneW = Math.Max(1, (int)Math.Round(Width - left * 2));
+            int paneH = Math.Max(1, (int)Math.Round(Height - top - CardPaddingBottom));
+            PointF local = GhostPlacement.Clamp(new PointF(face.X - left, face.Y - top),
+                face.Size, new Size(paneW, paneH));
+            return new RectangleF(local.X + left, local.Y + top, face.Width, face.Height);
         }
 
         /// <summary>
@@ -1535,8 +1739,8 @@ namespace CapsLockLite
             DisposeActionFonts();
             _labelSet = KeyLabel.CreateSet(_unit, _caps);
             _singleLabelSet = KeyLabel.CreateSingleSet(_unit, _labelSet);
-            _countFont = new Font(Theme.Body.FontFamily, Math.Max(5.5f, _unit * 0.155f),
-                FontStyle.Bold, GraphicsUnit.Pixel);
+            // One badge font/rendering rule is shared with the mouse card.
+            _countFont = KeyVisual.CreateBadgeFont(_unit);
             KeyActionText.BuildLadder(_unit, out _actionFonts, out _actionLines);
             _layoutsDirty = true;
         }
@@ -1621,8 +1825,8 @@ namespace CapsLockLite
             if (face.Width < 4f || face.Height < 4f) return;
 
             float depth = Math.Min(face.Height * 0.10f, Math.Max(1.5f, _unit * 0.06f));
-            float radius = Math.Min(Theme.SF(4f), Math.Max(2f, face.Height * 0.18f));
             RectangleF top = new RectangleF(face.X, face.Y, face.Width, face.Height - depth);
+            float radius = KeyVisual.CornerRadius(top.Height);
             RectangleF bottom = new RectangleF(face.X, face.Y + depth, face.Width, face.Height - depth);
 
             bool filtered = HasSelection;
@@ -1641,6 +1845,7 @@ namespace CapsLockLite
                 usedNeutral, hovered);
             Color edgeColor = KeyVisual.EdgeColor(modifierOn, enabledBound, disabledOnly, usedNeutral);
             Color textColor = KeyVisual.TextColor(modifierOn, enabledBound, disabledOnly, usedNeutral);
+            Color actionColor = KeyVisual.ActionColor(modifierOn, enabledBound, disabledOnly, usedNeutral);
 
             Color shadow = Theme.IsDark
                 ? Theme.Blend(faceColor, Color.Black, 0.55f)
@@ -1660,8 +1865,40 @@ namespace CapsLockLite
                 Math.Max(0.5f, top.Width - 1f), Math.Max(0.5f, top.Height - 1f)),
                 radius, edgeColor, 1f);
 
-            DrawKeyText(g, cap, top, textColor, _capLayouts[index]);
+            FavoriteVisualState favoriteState = FavoriteVisualState.None;
+            if (cap.Modifier == KeyModifier.None)
+            {
+                bool favorite = IsFavoriteIndex(index);
+                if (_altHeld)
+                {
+                    if (favorite) favoriteState = FavoriteVisualState.Engaged;
+                    else if (CanFavoriteIndex(index))
+                        favoriteState = hovered ? FavoriteVisualState.HoverHint : FavoriteVisualState.Hint;
+                }
+                else if (favorite) favoriteState = FavoriteVisualState.Resting;
+                // Warm wash and soft halo go UNDER the label; only the crisp outline,
+                // ring and star are painted over it. Text never sits under tint.
+                if (favoriteState != FavoriteVisualState.None)
+                {
+                    using (GraphicsPath outline = Theme.Rounded(top, radius))
+                        FavoriteVisual.DrawBackdrop(g, outline, top, favoriteState);
+                }
+            }
+
+            DrawKeyText(g, cap, top, textColor, actionColor, _capLayouts[index]);
             if (usedNeutral) DrawCountBadge(g, top, _capAllCounts[index]);
+
+            if (favoriteState != FavoriteVisualState.None)
+            {
+                using (GraphicsPath outline = Theme.Rounded(top, radius))
+                    FavoriteVisual.DrawForeground(g, outline, top, favoriteState);
+            }
+            if (index == _favoriteBurstIndex)
+            {
+                int age = unchecked(Environment.TickCount - _favoriteBurstStart);
+                if (age >= 0 && age < 190)
+                    FavoriteVisual.DrawBurst(g, top, age / 190f);
+            }
 
             if (selected)
             {
@@ -1744,11 +1981,11 @@ namespace CapsLockLite
             TextFormatFlags.NoPrefix;
 
         private void DrawKeyText(Graphics g, KeyCap cap, RectangleF face, Color color,
-            KeyActionLayout layout)
+            Color actionColor, KeyActionLayout layout)
         {
             if (layout != null)
             {
-                KeyVisual.DrawActionLayout(g, face, layout, color, false);
+                KeyVisual.DrawActionLayout(g, face, layout, color, actionColor, false);
                 return;
             }
             KeyLabelFontSet set = KeyLabel.IsSingleChar(cap.Label) ? _singleLabelSet : _labelSet;
@@ -1824,6 +2061,14 @@ namespace CapsLockLite
         {
             base.OnMouseMove(e);
 
+            if (_favoritePending >= 0)
+            {
+                int favoriteHover = IndexAt(e.Location);
+                if (favoriteHover != _hover) { _hover = favoriteHover; Invalidate(); }
+                UpdatePointerCursor();
+                return;
+            }
+
             if (_dragArmed)
             {
                 if (!_dragActive)
@@ -1868,13 +2113,14 @@ namespace CapsLockLite
 
             // Every cap responds to the pointer: modifiers toggle the filter, main
             // keys select and narrow the list.
-            Cursor = index >= 0 ? Cursors.Hand : Cursors.Default;
+            UpdatePointerCursor();
         }
 
         protected override void OnMouseLeave(EventArgs e)
         {
             base.OnMouseLeave(e);
             if (_dragActive) return;
+            if (_favoritePending >= 0) return;
             if (_hover == -1) return;
             _hover = -1;
             Invalidate();
@@ -1890,6 +2136,22 @@ namespace CapsLockLite
             KeyCap cap = _caps[index];
             if (e.Button == MouseButtons.Left)
             {
+                if ((Control.ModifierKeys & Keys.Alt) == Keys.Alt)
+                {
+                    _altHeld = true;
+                    if (cap.Modifier != KeyModifier.None) return;
+                    _favoritePending = index;
+                    _dragArmed = false;
+                    _dragActive = false;
+                    _hover = index;
+                    _lastClickIndex = -1;
+                    _lastClickTick = 0;
+                    Capture = true;
+                    UpdatePointerCursor();
+                    Invalidate();
+                    return;
+                }
+                _favoritePending = -1;
                 if (cap.Modifier != KeyModifier.None)
                 {
                     Action<KeyModifier> handler = ModifierToggleRequested;
@@ -1911,6 +2173,11 @@ namespace CapsLockLite
                     // With several main keys picked only deletion is available, so a
                     // plain press narrows the selection instead of lifting a card.
                     if (_selectedSet.Count > 1)
+                    {
+                        ApplyLeftClick(index, Environment.TickCount, false);
+                        return;
+                    }
+                    if (IsFavoriteIndex(index))
                     {
                         ApplyLeftClick(index, Environment.TickCount, false);
                         return;
@@ -1943,6 +2210,30 @@ namespace CapsLockLite
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
+            if (e.Button == MouseButtons.Left && _favoritePending >= 0)
+            {
+                int pending = _favoritePending;
+                _favoritePending = -1;
+                if (Capture) Capture = false;
+                int hit = IndexAt(e.Location);
+                _hover = hit;
+                bool stillAlt = (Control.ModifierKeys & Keys.Alt) == Keys.Alt;
+                if (stillAlt && hit == pending && pending >= 0 && pending < _caps.Count)
+                {
+                    bool wasFavorite = IsFavoriteIndex(pending);
+                    bool eligible = CanFavoriteIndex(pending);
+                    Action<Keys> handler = FavoriteToggleRequested;
+                    if (handler != null) handler(_caps[pending].Code);
+                    if (!wasFavorite && eligible && Motion.AnimationsEnabled)
+                    {
+                        _favoriteBurstIndex = pending;
+                        _favoriteBurstStart = Environment.TickCount;
+                    }
+                }
+                UpdatePointerCursor();
+                Invalidate();
+                return;
+            }
             if (!_dragArmed || e.Button != MouseButtons.Left) return;
 
             int from = _dragFrom;
@@ -1969,6 +2260,14 @@ namespace CapsLockLite
         protected override void OnMouseCaptureChanged(EventArgs e)
         {
             base.OnMouseCaptureChanged(e);
+            if (_favoritePending >= 0 && !Capture)
+            {
+                _favoritePending = -1;
+                _hover = IndexAt(PointToClient(System.Windows.Forms.Cursor.Position));
+                UpdatePointerCursor();
+                Invalidate();
+                return;
+            }
             // Losing capture mid-drag means the release happened elsewhere:
             // complete the drop instead of leaving a floating cap behind.
             if (!_dragActive || Capture) return;
@@ -1984,6 +2283,7 @@ namespace CapsLockLite
 
         private void ArmDrag(int index, Point location)
         {
+            if (IsFavoriteIndex(index)) return;
             _dragArmed = true;
             _dragActive = false;
             _dragDirtyValid = false;
@@ -2182,6 +2482,7 @@ namespace CapsLockLite
             if (Parent != null && local.Y >= Parent.ClientSize.Height) return Keys.None;
             int index = IndexAt(local);
             if (index < 0 || _caps[index].Modifier != KeyModifier.None) return Keys.None;
+            if (IsFavoriteIndex(index)) return Keys.None;
             return _caps[index].Code;
         }
 
@@ -2223,6 +2524,7 @@ namespace CapsLockLite
             int index = IndexAt(point);
             if (index < 0 || index == _dragFrom) return -1;
             if (_caps[index].Modifier != KeyModifier.None) return -1;
+            if (IsFavoriteIndex(index)) return -1;
             return index;
         }
 
@@ -2239,9 +2541,11 @@ namespace CapsLockLite
         private void SetExternalDrop(Keys key)
         {
             if (key == _externalDropKey) return;
+            int targetIndex = key == Keys.None ? -1 : IndexOfKey(key);
+            if (targetIndex >= 0 && IsFavoriteIndex(targetIndex)) key = Keys.None;
             int before = _externalDrop;
             _externalDropKey = key;
-            _externalDrop = key == Keys.None ? -1 : IndexOfKey(key);
+            _externalDrop = key == Keys.None ? -1 : targetIndex;
             if (ExternalTargetChanged != null) ExternalTargetChanged(key);
             // A mouse zone has no cap on the board, so nothing here changes and the
             // board must not repaint at all (the card draws its own ring).
@@ -2430,6 +2734,7 @@ namespace CapsLockLite
         {
             base.OnMouseDoubleClick(e);
             if (e.Button != MouseButtons.Left) return;
+            if ((Control.ModifierKeys & Keys.Alt) == Keys.Alt || _favoritePending >= 0) return;
 
             int index = IndexAt(e.Location);
             if (index < 0 || _caps[index].Modifier != KeyModifier.None) return;
@@ -2491,6 +2796,7 @@ namespace CapsLockLite
                     _singleLabelSet = null;
                 }
                 if (_countFont != null) _countFont.Dispose();
+                if (_favoriteTimer != null) { _favoriteTimer.Stop(); _favoriteTimer.Dispose(); _favoriteTimer = null; }
                 DisposeActionFonts();
             }
             base.Dispose(disposing);

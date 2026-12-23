@@ -27,6 +27,13 @@ namespace CapsLockLite
         public string TriggerMode { get; set; }
         public bool Enabled { get; set; }
 
+        /// <summary>
+        /// True when this exact shortcut record is a favourite. The star appears on
+        /// its main key only while the modifiers of this chord are selected. The
+        /// flag belongs to the record, so another chord on the same key is unrelated.
+        /// </summary>
+        public bool Favorite { get; set; }
+
         public KeyMapping()
         {
             Id = Guid.NewGuid().ToString("N");
@@ -84,6 +91,7 @@ namespace CapsLockLite
             Note = other.Note;
             TriggerMode = other.TriggerMode;
             Enabled = other.Enabled;
+            Favorite = other.Favorite;
         }
     }
 
@@ -223,7 +231,12 @@ namespace CapsLockLite
         public bool RunAtStartup { get; set; }
         public bool StartMinimized { get; set; }
         public bool MacroRunLog { get; set; }
+        /// <summary>Legacy two-theme switch. Kept as a synchronised mirror so an
+        /// older build can still read the config; ThemeId is authoritative.</summary>
         public bool DarkMode { get; set; }
+        /// <summary>One of the six named Tidal Layers themes. Null in a v7 file
+        /// written before themes were selectable, which is migrated from DarkMode.</summary>
+        public string ThemeId { get; set; }
         public bool ReduceMotion { get; set; }
 
         public string TapAction { get; set; }
@@ -269,12 +282,15 @@ namespace CapsLockLite
 
         public AppSettings()
         {
-            ConfigVersion = 6;
+            ConfigVersion = 7;
             Enabled = true;
             RunAtStartup = false;
             StartMinimized = false;
             MacroRunLog = false;
             DarkMode = false;
+            // Deliberately null here: JavaScriptSerializer runs this constructor
+            // before reading a legacy file. CreateDefault/Normalize choose a name.
+            ThemeId = null;
             ReduceMotion = false;
             TapAction = "caps";
             LongPressMs = 350;
@@ -336,6 +352,8 @@ namespace CapsLockLite
                     if (Mappings[i] != null) copy.Mappings.Add(Mappings[i].Clone());
                 }
             }
+            // Every mapping is cloned including its own Favorite flag, so a new preset
+            // inherits the global stars as independent records.
             return copy;
         }
     }

@@ -35,6 +35,18 @@ namespace CapsLockLite
     /// </summary>
     internal static class KeyVisual
     {
+        /// <summary>
+        /// One corner language for every cap: a generous 8 logical px curve
+        /// (the approved boards use 7.2–7.5), never the old 4 px square-ish cap.
+        /// Tiny caps fall back proportionally so the corner never exceeds half
+        /// the face. Normal, wide and tall keys share the same absolute radius.
+        /// </summary>
+        public const float KeyRadiusLogical = 8f;
+        public static float CornerRadius(float height)
+        {
+            return Math.Min(Theme.SF(KeyRadiusLogical), Math.Max(Theme.SF(2f), height * 0.25f));
+        }
+
         /// <summary>Key face fill for the current state (hover applied last).</summary>
         public static Color FaceColor(bool modifierOn, bool enabledBound, bool disabledOnly,
             bool usedNeutral, bool hovered)
@@ -46,7 +58,10 @@ namespace CapsLockLite
             }
             else if (enabledBound)
             {
-                faceColor = Theme.IsDark
+                // The four studio themes calibrate their bound face separately
+                // from the accent so the key name and action stay quiet and legible.
+                if (Theme.KeyBoundFace.A != 0) faceColor = Theme.KeyBoundFace;
+                else faceColor = Theme.IsDark
                     ? Theme.Blend(Theme.Accent, Theme.SurfaceAlt, 0.72f)
                     : Theme.AccentSoft;
             }
@@ -70,9 +85,9 @@ namespace CapsLockLite
             bool usedNeutral)
         {
             if (modifierOn) return Theme.Accent;
-            if (enabledBound) return Theme.Alpha(Theme.Accent, 190);
+            if (enabledBound) return Theme.KeyBoundEdge;
             if (disabledOnly) return Theme.StrokeStrong;
-            if (usedNeutral) return Theme.Alpha(Theme.Accent, 90);
+            if (usedNeutral) return Theme.Alpha(Theme.Accent, 105);
             return Theme.StrokeStrong;
         }
 
@@ -84,9 +99,22 @@ namespace CapsLockLite
             bool usedNeutral)
         {
             if (modifierOn) return Theme.IsDark ? Theme.Accent : Theme.AccentPressed;
-            if (enabledBound) return Theme.Accent;
+            if (enabledBound) return Theme.KeyBoundText;
             if (disabledOnly) return Theme.TextSecondary;
             return Theme.IsDark ? Theme.TextPrimary : Theme.TextSecondary;
+        }
+
+        /// <summary>
+        /// Secondary action line on a bound cap. Keeping the key name in a cool
+        /// porcelain ink and the action in the brighter glass colour gives every
+        /// bound key two readable levels without changing the face colour rules.
+        /// </summary>
+        public static Color ActionColor(bool modifierOn, bool enabledBound, bool disabledOnly,
+            bool usedNeutral)
+        {
+            if (enabledBound) return Theme.KeyBoundAction;
+            if (modifierOn) return Theme.IsDark ? Theme.Accent : Theme.AccentPressed;
+            return TextColor(modifierOn, enabledBound, disabledOnly, usedNeutral);
         }
 
         /// <summary>Grey hatch for "the shortcuts exist but all are disabled".</summary>
@@ -111,17 +139,27 @@ namespace CapsLockLite
             }
         }
 
-        /// <summary>Pixel font for a count badge, sized from the key unit.</summary>
+        /// <summary>Pixel font for a count badge, sized from the key unit.
+        /// Badges use Segoe UI Semibold rather than the body face: Microsoft YaHei
+        /// UI Bold's very small GDI numeral "2" has a coarse, stair-stepped crown.
+        /// Segoe UI's open numeral shapes stay rounded at these pixel sizes.</summary>
         public static Font CreateBadgeFont(float unit)
         {
-            return new Font(Theme.Body.FontFamily, Math.Max(5.5f, unit * 0.155f),
-                FontStyle.Bold, GraphicsUnit.Pixel);
+            float pixels = Math.Max(5.5f, unit * 0.155f);
+            try { return new Font("Segoe UI Semibold", pixels, FontStyle.Regular, GraphicsUnit.Pixel); }
+            catch (ArgumentException)
+            {
+                // Font fallback for an installation without the Semibold face.
+                return new Font("Segoe UI", pixels, FontStyle.Bold, GraphicsUnit.Pixel);
+            }
         }
 
         /// <summary>
         /// Count badge: a true circle in the bottom-right corner. Two-digit counts
-        /// grow the circle, and the digit is drawn with the pixel font so it stays
-        /// optically centred at any DPI.
+        /// grow the circle. The numeral is filled as an anti-aliased vector outline
+        /// instead of TextRenderer/GDI ClearType: at 11–20px GDI grid-fitting broke
+        /// the round crown of "2" into flat steps and colored subpixel fringes.
+        /// Centering the actual outline bounds keeps every digit/DPI balanced.
         /// </summary>
         public static void DrawBadge(Graphics g, RectangleF face, int count, float unit, Font font)
         {
@@ -129,16 +167,38 @@ namespace CapsLockLite
 
             string text = count.ToString();
             float textWidth = Theme.Measure(text, font).Width;
-            float diameter = Math.Max(9f, Math.Max(unit * 0.26f, textWidth + 4f));
-            float inset = Math.Max(1f, unit * 0.04f);
+            float diameter = Math.Max(9f, Math.Max(unit * 0.245f, textWidth + 4f));
+            // The count bubble must clear the new rounded corner, not sit on
+            // its curve. Pulling the centre inward by 36% of the corner radius
+            // keeps the full circle inside the face for one- and two-digit counts
+            // while retaining the familiar bottom-right corner address.
+            float inset = Math.Max(Math.Max(1f, unit * 0.04f), CornerRadius(face.Height) * 0.36f);
             RectangleF circle = new RectangleF(face.Right - diameter - inset,
                 face.Bottom - diameter - inset, diameter, diameter);
             if (circle.X < face.X + 1f || circle.Y < face.Y + 1f) return;
 
             Theme.FillRound(g, circle, diameter / 2f, Theme.Accent);
-            TextRenderer.DrawText(g, text, font, Rectangle.Round(circle), Theme.OnAccent,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
-                TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+            GraphicsState state = g.Save();
+            try
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                using (GraphicsPath outline = new GraphicsPath())
+                using (SolidBrush ink = new SolidBrush(Theme.OnAccent))
+                {
+                    outline.AddString(text, font.FontFamily, (int)font.Style, font.Size,
+                        new PointF(0, 0), StringFormat.GenericTypographic);
+                    RectangleF bounds = outline.GetBounds();
+                    if (bounds.Width <= 0f || bounds.Height <= 0f) return;
+                    using (Matrix move = new Matrix())
+                    {
+                        move.Translate(circle.X + (circle.Width - bounds.Width) / 2f - bounds.X,
+                            circle.Y + (circle.Height - bounds.Height) / 2f - bounds.Y);
+                        outline.Transform(move);
+                    }
+                    g.FillPath(ink, outline);
+                }
+            }
+            finally { g.Restore(state); }
         }
 
         // ---- label and action rows (the exact rules of MKeyboardView) ---------
@@ -215,6 +275,17 @@ namespace CapsLockLite
         public static void DrawActionLayout(Graphics g, RectangleF face, KeyActionLayout layout,
             Color color, bool hideSymbol)
         {
+            DrawActionLayout(g, face, layout, color, color, hideSymbol);
+        }
+
+        /// <summary>
+        /// As above with a separate action-line colour. The key name keeps
+        /// <paramref name="labelColor"/> while the smaller lower row uses
+        /// <paramref name="actionColor"/> for an extra level of hierarchy.
+        /// </summary>
+        public static void DrawActionLayout(Graphics g, RectangleF face, KeyActionLayout layout,
+            Color labelColor, Color actionColor, bool hideSymbol)
+        {
             if (layout == null) return;
             int width = Math.Max(1, (int)face.Width + 2);
             int y = (int)face.Y + layout.LabelTop;
@@ -225,7 +296,7 @@ namespace CapsLockLite
                 if (!hideSymbol)
                 {
                     TextRenderer.DrawText(g, layout.RowText[i], layout.RowFont[i], row,
-                        color, LineFlags);
+                        labelColor, LineFlags);
                 }
                 y += layout.RowHeight[i];
             }
@@ -233,7 +304,7 @@ namespace CapsLockLite
             if (!layout.HasAction) return;
             Rectangle action = ActionRowRect(face, layout);
             TextRenderer.DrawText(g, layout.ActionText, layout.ActionFont, action,
-                Theme.Alpha(color, 205), ActionFlags);
+                Theme.Alpha(actionColor, 232), ActionFlags);
         }
 
         /// <summary>
@@ -273,7 +344,7 @@ namespace CapsLockLite
         {
             RectangleF bounds = GhostBounds(shape);
             bool round = shape.Length == 4 && IsAxisAlignedRect(shape);
-            float radius = Math.Min(Theme.SF(4f), Math.Max(2f, bounds.Height * 0.18f));
+            float radius = CornerRadius(bounds.Height);
 
             PointF[] shadow = new PointF[shape.Length];
             for (int i = 0; i < shape.Length; i++)

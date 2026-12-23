@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text;
 using System.Windows.Forms;
 
 namespace CapsLockLite
@@ -37,9 +38,49 @@ namespace CapsLockLite
         /// <summary>Human labels of a drop-down parameter, parallel to <see cref="ChoiceValues"/>.</summary>
         public string[] ChoiceLabels { get; private set; }
 
+        private const int ParamLabelLimit = 24;
+        private const int ParamUnitLimit = 24;
+        private const int SummaryLimit = 120;
+        private IPluginActionPresentation _presentation;
+        private string _paramLabelOverride;
+        private string _paramUnitOverride;
+        private bool _hasParamUnitOverride;
+        private readonly Dictionary<string, string> _summaryCache =
+            new Dictionary<string, string>(StringComparer.Ordinal);
+        private readonly object _summaryGate = new object();
+
         public int ChoiceCount
         {
             get { return ChoiceValues == null ? 0 : ChoiceValues.Length; }
+        }
+
+        /// <summary>
+        /// Caption for this action's parameter editor. A plugin implementing
+        /// <see cref="IPluginActionPresentation"/> may replace the host default;
+        /// native and legacy plugin actions keep the original wording.
+        /// </summary>
+        public string ParamLabel
+        {
+            get
+            {
+                if (ParamKind != ActionParamKind.None
+                    && !string.IsNullOrEmpty(_paramLabelOverride)) return _paramLabelOverride;
+                return ActionCatalog.DefaultParamLabel(ParamKind);
+            }
+        }
+
+        /// <summary>
+        /// Suffix beside a Count number box. Null from the optional interface means
+        /// "use the host default"; whitespace means "explicitly no suffix".
+        /// </summary>
+        public string ParamUnit
+        {
+            get
+            {
+                if (ParamKind != ActionParamKind.Count) return "";
+                if (_hasParamUnitOverride) return _paramUnitOverride ?? "";
+                return ActionCatalog.DefaultParamUnit(ParamKind);
+            }
         }
 
         public ActionDef(string id, string category, string name, string description,
@@ -70,6 +111,7 @@ namespace CapsLockLite
             def.PluginAction = action;
             if (action.ParamKind == ActionParamKind.Select)
                 def.UseChoices(action as IPluginParamChoices);
+            def.UsePresentation(action as IPluginActionPresentation);
             return def;
         }
 
@@ -116,6 +158,62 @@ namespace CapsLockLite
             }
             ChoiceValues = values.ToArray();
             ChoiceLabels = labels.ToArray();
+        }
+
+        /// <summary>
+        /// Captures the optional display overrides once, when the action is
+        /// registered. A broken optional property must not prevent an action from
+        /// loading: only that override falls back to the host wording.
+        /// </summary>
+        private void UsePresentation(IPluginActionPresentation source)
+        {
+            if (source == null) return;
+            _presentation = source;
+            try
+            {
+                _paramLabelOverride = ActionCatalog.NormalizePresentationText(
+                    source.ParamLabel, ParamLabelLimit);
+            }
+            catch
+            {
+                _paramLabelOverride = null;
+            }
+            try
+            {
+                string unit = source.ParamUnit;
+                _hasParamUnitOverride = unit != null;
+                _paramUnitOverride = unit == null ? null
+                    : ActionCatalog.NormalizePresentationText(unit, ParamUnitLimit);
+            }
+            catch
+            {
+                _hasParamUnitOverride = false;
+                _paramUnitOverride = null;
+            }
+        }
+
+        /// <summary>
+        /// Calls the optional summary formatter with the canonical stored
+        /// parameter, returns its sanitised single-line text, or null to use the
+        /// host default. Successful and failed results are cached per parameter so
+        /// a repaint never keeps re-entering plugin code, and a throwing callback
+        /// can never break list painting.
+        /// </summary>
+        internal string CustomSummary(string canonicalParam)
+        {
+            if (_presentation == null || ParamKind == ActionParamKind.None) return null;
+            string key = canonicalParam ?? "";
+            lock (_summaryGate)
+            {
+                string cached;
+                if (_summaryCache.TryGetValue(key, out cached)) return cached;
+            }
+            string raw = null;
+            try { raw = _presentation.FormatSummary(key); }
+            catch { raw = null; }
+            string formatted = ActionCatalog.NormalizePresentationText(raw, SummaryLimit);
+            lock (_summaryGate) { _summaryCache[key] = formatted; }
+            return formatted;
         }
 
         /// <summary>Label shown for a stored drop-down value (falls back to the value).</summary>
@@ -173,6 +271,8 @@ namespace CapsLockLite
     internal static class ActionCatalog
     {
         public const string None = "none";
+        public const int CountMinimum = 1;
+        public const int CountMaximum = 100;
 
         /// <summary>Every plugin action id starts with this prefix.</summary>
         public const string PluginIdPrefix = "plugin.";
@@ -420,11 +520,17 @@ namespace CapsLockLite
 
         public static string Describe(string id, string param)
         {
-            ActionDef def = Get(id);
+            return Describe(Get(id), param);
+        }
+
+        internal static string Describe(ActionDef def, string param)
+        {
             if (def.Id == None) return "不执行任何操作";
-            if (def.Missing) return def.IsMacro ? "宏动作不存在" : "插件动作未加载：" + Shorten(id, 80);
+            if (def.Missing) return def.IsMacro ? "宏动作不存在" : "插件动作未加载：" + Shorten(def.Id, 80);
             int count = ParseCount(param, 1);
             string name = def.Name;
+            string custom = def.CustomSummary(CanonicalParam(def, param));
+            if (!string.IsNullOrEmpty(custom)) return custom;
             switch (def.ParamKind)
             {
                 case ActionParamKind.Count:
@@ -499,7 +605,21 @@ namespace CapsLockLite
 
         public static string NormalizeParam(string action, string param)
         {
-            ActionDef def = Get(action);
+            return CanonicalParam(Get(action), param);
+        }
+
+        internal static string NormalizeParam(ActionDef def, string param)
+        {
+            return CanonicalParam(def, param);
+        }
+
+        /// <summary>
+        /// The stored value shape for an already-resolved action definition.
+        /// Keeping this separate from the id lookup lets display formatting and
+        /// tests resolve a plugin definition without touching the live registry.
+        /// </summary>
+        private static string CanonicalParam(ActionDef def, string param)
+        {
             switch (def.ParamKind)
             {
                 case ActionParamKind.Count:
@@ -533,11 +653,65 @@ namespace CapsLockLite
             int n;
             if (int.TryParse(param, out n))
             {
-                if (n < 1) return 1;
-                if (n > 100) return 100;
+                if (n < CountMinimum) return CountMinimum;
+                if (n > CountMaximum) return CountMaximum;
                 return n;
             }
             return fallback;
+        }
+
+        /// <summary>Host fallback caption for a parameter kind.</summary>
+        public static string DefaultParamLabel(ActionParamKind kind)
+        {
+            switch (kind)
+            {
+                case ActionParamKind.Count: return "次数";
+                case ActionParamKind.Path: return "路径";
+                case ActionParamKind.Folder: return "文件夹";
+                case ActionParamKind.Url: return "网址";
+                case ActionParamKind.Text: return "文本";
+                case ActionParamKind.KeyCombo: return "组合键";
+                case ActionParamKind.MouseClick: return "点击设置";
+                case ActionParamKind.MousePoint: return "目标坐标";
+                case ActionParamKind.Select: return "选项";
+                default: return "参数";
+            }
+        }
+
+        /// <summary>Host fallback suffix for a Count number box.</summary>
+        public static string DefaultParamUnit(ActionParamKind kind)
+        {
+            return kind == ActionParamKind.Count ? "次" : "";
+        }
+
+        /// <summary>
+        /// Turns optional plugin presentation text into safe single-line copy:
+        /// trims and collapses whitespace, replaces control whitespace with ordinary
+        /// spaces, and truncates to <paramref name="limit"/> with an ellipsis.
+        /// Returns null when nothing visible remains.
+        /// </summary>
+        internal static string NormalizePresentationText(string value, int limit)
+        {
+            if (value == null) return null;
+            StringBuilder clean = new StringBuilder();
+            bool gap = false;
+            for (int i = 0; i < value.Length; i++)
+            {
+                char c = value[i];
+                if (char.IsWhiteSpace(c) || char.IsControl(c))
+                {
+                    if (clean.Length > 0) gap = true;
+                    continue;
+                }
+                if (gap) clean.Append(' ');
+                gap = false;
+                clean.Append(c);
+            }
+            if (clean.Length == 0) return null;
+            if (clean.Length <= limit) return clean.ToString();
+            int keep = Math.Max(0, limit - 1);
+            if (keep > 0 && char.IsHighSurrogate(clean[keep - 1])) keep--;
+            return clean.ToString(0, keep).TrimEnd() + "…";
         }
 
         private static string Shorten(string text, int max)

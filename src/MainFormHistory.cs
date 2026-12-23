@@ -3,17 +3,28 @@ using System.Collections.Generic;
 
 namespace CapsLockLite
 {
-    // Undo for the shortcut page. Every edit path (list, keyboard, clipboard,
-    // context menu) funnels into MappingList — the selected preset, or the global
-    // list — so a snapshot of that one list makes Ctrl+Z work everywhere on the
-    // page without mixing presets.
+    // Undo for the shortcut page. A favourite edit is one transaction spanning
+    // the global list and every preset, so a snapshot records all those lists.
+    // Ordinary local edits still touch only MappingList; restoring all lists is
+    // harmless and makes Undo/Redo of propagated edits one atomic step.
     internal sealed partial class MainForm
     {
         private const int MappingHistoryLimit = 50;
 
+        private sealed class ListState
+        {
+            // ConfigStore.Save normalizes each list into a fresh List instance.
+            // Stable position (global first, then presets in order) therefore
+            // identifies the live list; never retain a stale list reference.
+            public int ListIndex;
+            public List<KeyMapping> Mappings;
+        }
+
         private sealed class MappingSnapshot
         {
-            public List<KeyMapping> Mappings;
+            // Each list keeps its own identity and row order. Records are deep clones
+            // including Favorite, Enabled, position, trigger and own Id.
+            public List<ListState> Lists;
             public string Label;
         }
 
@@ -42,8 +53,16 @@ namespace CapsLockLite
         private MappingSnapshot CaptureMappings(string label)
         {
             MappingSnapshot snapshot = new MappingSnapshot();
-            snapshot.Mappings = CloneMappings();
             snapshot.Label = label;
+            snapshot.Lists = new List<ListState>();
+            List<List<KeyMapping>> liveLists = ShortcutSets.All(_settings);
+            for (int listIndex = 0; listIndex < liveLists.Count; listIndex++)
+            {
+                List<KeyMapping> list = liveLists[listIndex];
+                ListState state = new ListState(); state.ListIndex = listIndex; state.Mappings = new List<KeyMapping>();
+                foreach (KeyMapping mapping in list) if (mapping != null) state.Mappings.Add(mapping.Clone());
+                snapshot.Lists.Add(state);
+            }
             return snapshot;
         }
 
@@ -78,19 +97,21 @@ namespace CapsLockLite
 
             // The state being replaced becomes the opposite stack's next entry, so
             // Ctrl+Z / Ctrl+Y can be pressed back and forth.
-            MappingSnapshot current = new MappingSnapshot();
-            current.Mappings = CloneMappings();
-            current.Label = snapshot.Label;
+            MappingSnapshot current = CaptureMappings(snapshot.Label);
             List<MappingSnapshot> to = undo ? _mappingRedo : _mappingUndo;
             to.Add(current);
             if (to.Count > MappingHistoryLimit) to.RemoveAt(0);
 
-            // Rewrite in place: the active list may be a preset's list, and
-            // replacing settings.Mappings would silently leave that preset behind.
-            List<KeyMapping> target = MappingList;
-            target.Clear();
-            for (int i = 0; i < snapshot.Mappings.Count; i++)
-                target.Add(snapshot.Mappings[i].Clone());
+            // Rewrite every captured list in place. This restores a propagated
+            // edit across presets in one step and never swaps a preset's list object.
+            List<List<KeyMapping>> targets = ShortcutSets.All(_settings);
+            foreach (ListState state in snapshot.Lists)
+            {
+                if (state.ListIndex < 0 || state.ListIndex >= targets.Count) continue;
+                List<KeyMapping> target = targets[state.ListIndex];
+                target.Clear();
+                for (int i = 0; i < state.Mappings.Count; i++) target.Add(state.Mappings[i].Clone());
+            }
             SaveAndApply();
             RefreshList();
             ShowStatus((undo ? "已撤回：" : "已重做：") + snapshot.Label, MInfoSeverity.Success);

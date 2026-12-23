@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 
 namespace CapsLockLite
@@ -26,8 +28,16 @@ namespace CapsLockLite
         internal long Started;
         internal MotionEase Ease;
         internal Action<float> Apply;
+        internal Action<float, float> ApplySpring;
+        internal CardFoldSpring Spring;
         internal Action Complete;
         internal bool Cancelled;
+
+        /// <summary>Latest real-time spring position; meaningful only for spring handles.</summary>
+        internal float SpringValue { get { return Spring == null ? From : Spring.Value; } }
+
+        /// <summary>Current spring velocity in openness units per second (kept when retargeting).</summary>
+        internal float SpringVelocity { get { return Spring == null ? 0f : Spring.Velocity; } }
 
         public void Cancel()
         {
@@ -141,6 +151,42 @@ namespace CapsLockLite
             return handle;
         }
 
+        /// <summary>
+        /// Real-time damped spring. Unlike AnimateFrames this samples elapsed
+        /// time rather than the number of timer ticks, so a busy paint can only
+        /// lower the frame rate, never change the duration or trajectory.
+        /// initialVelocity is in the same units per second as from/to.
+        /// </summary>
+        public static MotionHandle AnimateSpring(float from, float to, float initialVelocity,
+            float angularFrequency, float dampingRatio, Action<float, float> apply, Action complete)
+        {
+            MotionHandle handle = new MotionHandle();
+            handle.From = from;
+            handle.To = to;
+            handle.DurationMs = 0;
+            handle.ApplySpring = apply;
+            handle.Complete = complete;
+            handle.Started = Stopwatch.GetTimestamp();
+            handle.Spring = new CardFoldSpring(from, to, initialVelocity, angularFrequency, dampingRatio);
+            if (angularFrequency <= 0f || dampingRatio <= 0f
+                || (Math.Abs(to - from) < 0.00005f && Math.Abs(initialVelocity) < 0.0005f)
+                || !AnimationsEnabled)
+            {
+                handle.Cancelled = true;
+                handle.Spring.Value = to;
+                handle.Spring.Velocity = 0f;
+                SafeInvokeSpring(apply, to, 0f);
+                SafeComplete(complete);
+                return handle;
+            }
+            lock (Sync)
+            {
+                Active.Add(handle);
+                EnsureTimer();
+            }
+            return handle;
+        }
+
         internal static void Remove(MotionHandle handle)
         {
             lock (Sync) { Active.Remove(handle); }
@@ -185,6 +231,21 @@ namespace CapsLockLite
             {
                 MotionHandle h = list[i];
                 if (h.Cancelled) continue;
+                if (h.Spring != null)
+                {
+                    double elapsed = (now - h.Started) / frequency;
+                    h.Started = now;
+                    bool landed = h.Spring.Advance((float)elapsed);
+                    if (landed)
+                    {
+                        lock (Sync) { Active.Remove(h); }
+                        h.Cancelled = true;
+                        SafeInvokeSpring(h.ApplySpring, h.To, 0f);
+                        SafeComplete(h.Complete);
+                    }
+                    else SafeInvokeSpring(h.ApplySpring, h.Spring.Value, h.Spring.Velocity);
+                    continue;
+                }
                 float linear;
                 if (h.FrameCount > 0)
                 {
@@ -216,6 +277,14 @@ namespace CapsLockLite
         {
             if (apply == null) return;
             try { apply(value); }
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }
+        }
+
+        private static void SafeInvokeSpring(Action<float, float> apply, float value, float velocity)
+        {
+            if (apply == null) return;
+            try { apply(value, velocity); }
             catch (ObjectDisposedException) { }
             catch (InvalidOperationException) { }
         }

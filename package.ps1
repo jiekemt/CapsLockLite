@@ -108,7 +108,7 @@ try {
     foreach ($name in @('app.ico', 'app-dark.ico', 'logo.png', 'logo-dark.png', 'logo-option-1.png', 'make_final_icon.py')) {
         Copy-Item (Join-Path $root ('assets\' + $name)) (Join-Path $stage ('assets\' + $name))
     }
-    foreach ($name in @('app.manifest', 'build.ps1', 'package.ps1', 'sign.ps1', 'PACKAGING.md', 'LICENSE', 'README.md', 'README.en.md', 'SOURCE.md', 'PLUGIN.md', 'CONTRIBUTING.md', 'CHANGELOG.md', 'SECURITY.md', 'CODE_OF_CONDUCT.md', '.gitignore')) {
+    foreach ($name in @('app.manifest', 'build.ps1', 'package.ps1', 'sign.ps1', 'PACKAGING.md', 'LICENSE', 'README.md', 'README.en.md', 'SOURCE.md', 'PLUGIN.md', 'CONTRIBUTING.md', 'CHANGELOG.md', 'SECURITY.md', 'CODE_OF_CONDUCT.md', 'ROLLBACK.md', 'REAPPLIED-CHANGES.md', '.gitignore')) {
         $path = Join-Path $root $name
         if (Test-Path $path) { Copy-Item $path $stage }
     }

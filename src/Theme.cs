@@ -15,23 +15,107 @@ namespace CapsLockLite
         void ApplyPalette();
     }
 
+    internal static class ThemeIds
+    {
+        public const string Obsidian = "obsidian";
+        public const string Porcelain = "porcelain";
+        public const string Graphite = "graphite";
+        public const string Oat = "oat";
+        public const string Terracotta = "terracotta";
+        public const string Mulberry = "mulberry";
+        /// <summary>Theme used by fresh installs and when no valid choice exists.</summary>
+        public const string Default = Oat;
+    }
+
+    /// <summary>User-facing metadata for one of the six Tidal Layers themes.</summary>
+    internal sealed class ThemeChoice
+    {
+        public string Id;
+        public string Name;
+        public string EnglishName;
+        public string Code;
+        public string Character;
+        public bool IsDark;
+        public Color Accent;
+        public Color Canvas;
+        public Color Card;
+        public Color Ink;
+        public Color RailColor;
+        public Color AltColor;
+        public Color StrokeColor;
+        public Color OnAccentColor;
+    }
+
     /// <summary>
-    /// Fluent / Windows 11 design tokens: one static palette, one metric scale.
-    /// Everything visual is expressed here so a theme switch is a palette swap.
+    /// Tidal Layers design tokens: one active palette, six complete themes and
+    /// one metric scale. Everything visual is expressed here so a theme switch
+    /// is a palette swap across every window, menu, dialog and custom control.
     /// </summary>
-    internal static class Theme
+    internal static partial class Theme
     {
         public static bool IsDark { get; private set; }
+        public static string CurrentId { get; private set; }
+        public static string CurrentName { get { ThemeChoice c = Current; return c == null ? "" : c.Name; } }
+
+        private static readonly ThemeChoice[] _choices = new ThemeChoice[]
+        {
+            new ThemeChoice { Id = ThemeIds.Oat, Name = "燕麦", EnglishName = "Oat", Character = "温暖纸感 · 橄榄", Code = "OAT", RailColor = Color.FromArgb(230,220,203), AltColor = Color.FromArgb(235,226,210), StrokeColor = Color.FromArgb(217,204,184), OnAccentColor = Color.White, IsDark = false,
+                Accent = Color.FromArgb(100,114,76), Canvas = Color.FromArgb(239,233,222), Card = Color.FromArgb(255,253,248), Ink = Color.FromArgb(47,42,35) },
+            new ThemeChoice { Id = ThemeIds.Graphite, Name = "石墨", EnglishName = "Graphite", Character = "低调研磨 · 雾蓝", Code = "GRAPHITE", RailColor = Color.FromArgb(20,23,25), AltColor = Color.FromArgb(48,54,59), StrokeColor = Color.FromArgb(55,63,70), OnAccentColor = Color.FromArgb(16,35,46), IsDark = true,
+                Accent = Color.FromArgb(134,176,210), Canvas = Color.FromArgb(28,32,36), Card = Color.FromArgb(36,40,44), Ink = Color.FromArgb(236,239,241) },
+            new ThemeChoice { Id = ThemeIds.Porcelain, Name = "晨雾瓷", EnglishName = "Morning Porcelain", Character = "冷调浅色 · 深松青", Code = "PORCELAIN", RailColor = Color.FromArgb(215,231,236), AltColor = Color.FromArgb(227,239,242), StrokeColor = Color.FromArgb(196,214,220), OnAccentColor = Color.White, IsDark = false,
+                Accent = Color.FromArgb(8,127,117), Canvas = Color.FromArgb(234,242,244), Card = Color.White, Ink = Color.FromArgb(18,39,48) },
+            new ThemeChoice { Id = ThemeIds.Obsidian, Name = "深海曜石", EnglishName = "Tidal Obsidian", Character = "冷调深色 · 海玻璃青", Code = "OBSIDIAN", RailColor = Color.FromArgb(7,18,25), AltColor = Color.FromArgb(29,54,70), StrokeColor = Color.FromArgb(41,67,83), OnAccentColor = Color.FromArgb(5,43,41), IsDark = true,
+                Accent = Color.FromArgb(78,217,196), Canvas = Color.FromArgb(12,24,33), Card = Color.FromArgb(19,37,50), Ink = Color.FromArgb(242,248,247) },
+            new ThemeChoice { Id = ThemeIds.Terracotta, Name = "赤陶", EnglishName = "Terracotta", Character = "大地暖色 · 陶红", Code = "TERRACOTTA", RailColor = Color.FromArgb(232,211,195), AltColor = Color.FromArgb(240,226,213), StrokeColor = Color.FromArgb(217,193,175), OnAccentColor = Color.White, IsDark = false,
+                Accent = Color.FromArgb(180,86,60), Canvas = Color.FromArgb(241,231,221), Card = Color.FromArgb(255,252,247), Ink = Color.FromArgb(51,37,30) },
+            new ThemeChoice { Id = ThemeIds.Mulberry, Name = "莓紫", EnglishName = "Mulberry", Character = "暮色莓紫 · 烟粉", Code = "MULBERRY", RailColor = Color.FromArgb(24,18,29), AltColor = Color.FromArgb(58,45,68), StrokeColor = Color.FromArgb(72,56,82), OnAccentColor = Color.FromArgb(42,19,32), IsDark = true,
+                Accent = Color.FromArgb(215,155,176), Canvas = Color.FromArgb(31,23,37), Card = Color.FromArgb(43,34,51), Ink = Color.FromArgb(248,240,245) },
+        };
+
+        public static IList<ThemeChoice> Choices { get { return _choices; } }
+        public static ThemeChoice Current { get; private set; }
+
+        public static string NormalizeId(string id, bool legacyDark)
+        {
+            if (string.IsNullOrEmpty(id)) return legacyDark ? ThemeIds.Obsidian : ThemeIds.Default;
+            for (int i = 0; i < _choices.Length; i++)
+                if (string.Equals(_choices[i].Id, id, StringComparison.OrdinalIgnoreCase)) return _choices[i].Id;
+            // Accept the user-facing names for hand-edited configs as well.
+            for (int i = 0; i < _choices.Length; i++)
+                if (string.Equals(_choices[i].Name, id, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(_choices[i].EnglishName, id, StringComparison.OrdinalIgnoreCase)) return _choices[i].Id;
+            return legacyDark ? ThemeIds.Obsidian : ThemeIds.Default;
+        }
+
+        public static ThemeChoice Find(string id)
+        {
+            string canonical = NormalizeId(id, false);
+            for (int i = 0; i < _choices.Length; i++) if (_choices[i].Id == canonical) return _choices[i];
+            return _choices[0];
+        }
+
+        public static bool IsDarkId(string id) { return Find(id).IsDark; }
+        public static string NextId(string id)
+        {
+            string canonical = NormalizeId(id, false);
+            for (int i = 0; i < _choices.Length; i++)
+                if (_choices[i].Id == canonical) return _choices[(i + 1) % _choices.Length].Id;
+            return ThemeIds.Default;
+        }
 
         private static float _dpi = 1f;
         private static int _dpiValue = 96;
         private sealed class Palette
         {
             public Color Background, Surface, SurfaceAlt, SurfaceHover, SurfacePressed, Layer;
+            public Color Sidebar, SidebarTop, SidebarBottom, Field, Well;
             public Color Stroke, StrokeStrong, TextPrimary, TextSecondary, TextTertiary, TextDisabled;
-            public Color Accent, AccentHover, AccentPressed, AccentSoft, OnAccent;
-            public Color Success, Warning, Danger, DangerSoft, ScrollThumb, ScrollThumbHover;
-            public Color Shadow, NavHover, TitleBarText;
+            public Color Accent, AccentHover, AccentPressed, AccentSoft, AccentBorder, OnAccent;
+            public Color Success, Warning, Danger, DangerSoft, SuccessSoft, WarningSoft;
+            public Color ScrollThumb, ScrollThumbHover, Shadow, NavHover, NavActive, NavActiveBorder;
+            public Color NavActiveText, NavActiveIcon, NavIndicator, Row, RowHover, RowSelected, RowSelectedBorder;
+            public Color ToggleKnob, KeyBoundFace, KeyBoundEdge, KeyBoundText, KeyBoundAction, TitleBarText;
         }
         private sealed class LabelToken
         {
@@ -46,12 +130,21 @@ namespace CapsLockLite
         public static int Dpi { get { return _dpiValue; } }
 
         // ---- palette -------------------------------------------------------
-        public static Color Background;
-        public static Color Surface;        // cards, inputs
-        public static Color SurfaceAlt;     // selected nav, chips
+        // Tidal interface palette, V1. Existing role names stay stable so every
+        // page, popup and dialog follows a theme switch; the added roles below
+        // give navigation, rows, fields and keycaps their own calibrated tones
+        // instead of making one gray serve several different depths.
+        public static Color Background;     // main canvas (the sidebar has its own rail gradient)
+        public static Color Surface;        // raised white/obsidian cards
+        public static Color SurfaceAlt;     // raised secondary surfaces, neutral chips and dark key faces
         public static Color SurfaceHover;
         public static Color SurfacePressed;
-        public static Color Layer;          // inset wells
+        public static Color Layer;          // recessed controls, toggles and inset pills
+        public static Color Sidebar;
+        public static Color SidebarTop;
+        public static Color SidebarBottom;
+        public static Color Field;          // editable text wells (white on light, ink on dark)
+        public static Color Well;           // the recessed mouse body / soft inset panels
         public static Color Stroke;
         public static Color StrokeStrong;
         public static Color TextPrimary;
@@ -62,39 +155,64 @@ namespace CapsLockLite
         public static Color AccentHover;
         public static Color AccentPressed;
         public static Color AccentSoft;
+        public static Color AccentBorder;
         public static Color OnAccent;
         public static Color Success;
         public static Color Warning;
         public static Color Danger;
         public static Color DangerSoft;
+        public static Color SuccessSoft;
+        public static Color WarningSoft;
         public static Color ScrollThumb;
         public static Color ScrollThumbHover;
         public static Color Shadow;
         public static Color NavHover;
+        public static Color NavActive;
+        public static Color NavActiveBorder;
+        public static Color NavActiveText;
+        public static Color NavActiveIcon;
+        public static Color NavIndicator;
+        public static Color Row;
+        public static Color RowHover;
+        public static Color RowSelected;
+        public static Color RowSelectedBorder;
+        public static Color ToggleKnob;
+        public static Color KeyBoundFace;
+        public static Color KeyBoundEdge;
+        public static Color KeyBoundText;
+        public static Color KeyBoundAction;
         public static Color TitleBarText;
 
         // ---- type ----------------------------------------------------------
-        public static readonly Font Display = new Font("Microsoft YaHei UI", 19f, FontStyle.Bold, GraphicsUnit.Point);
-        public static readonly Font Title = new Font("Microsoft YaHei UI", 13f, FontStyle.Bold, GraphicsUnit.Point);
-        public static readonly Font Subtitle = new Font("Microsoft YaHei UI", 10.5f, FontStyle.Bold, GraphicsUnit.Point);
-        public static readonly Font Body = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Regular, GraphicsUnit.Point);
-        public static readonly Font BodyStrong = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold, GraphicsUnit.Point);
-        public static readonly Font Caption = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Regular, GraphicsUnit.Point);
-        public static readonly Font CaptionStrong = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Bold, GraphicsUnit.Point);
-        public static readonly Font KeyCap = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold, GraphicsUnit.Point);
-        public static readonly Font Mono = new Font("Consolas", 9.5f, FontStyle.Regular, GraphicsUnit.Point);
+        // Studio type scale: a printed, unhurried hierarchy rather than a dense
+        // utility font stack. Point sizes scale with GDI DPI automatically.
+        public static readonly Font Display = new Font("Microsoft YaHei UI", 23f, FontStyle.Bold, GraphicsUnit.Point);
+        public static readonly Font Title = new Font("Microsoft YaHei UI", 15f, FontStyle.Bold, GraphicsUnit.Point);
+        public static readonly Font Subtitle = new Font("Microsoft YaHei UI", 11.25f, FontStyle.Bold, GraphicsUnit.Point);
+        public static readonly Font Body = new Font("Microsoft YaHei UI", 10f, FontStyle.Regular, GraphicsUnit.Point);
+        public static readonly Font BodyStrong = new Font("Microsoft YaHei UI", 10f, FontStyle.Bold, GraphicsUnit.Point);
+        public static readonly Font Caption = new Font("Microsoft YaHei UI", 9f, FontStyle.Regular, GraphicsUnit.Point);
+        public static readonly Font CaptionStrong = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold, GraphicsUnit.Point);
+        public static readonly Font KeyCap = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold, GraphicsUnit.Point);
+        public static readonly Font Mono = new Font("Consolas", 10f, FontStyle.Regular, GraphicsUnit.Point);
 
         // ---- metrics (logical px; multiply with S) -------------------------
-        public const int RadiusCard = 8;
-        public const int RadiusControl = 4;
-        public const int RadiusChip = 6;
-        public const int PagePadding = 28;
-        public const int RowHeight = 56;
-        public const int CtrlHeight = 32;
+        // Tidal Studio radii: softer cards, concentric controls, pill navigation,
+        // and a roomier 36 px action height, matched to the approved boards.
+        public const int RadiusCard = 18;
+        public const int RadiusControl = 10;
+        public const int RadiusChip = 7;
+        public const int RadiusNav = 12;
+        public const int RadiusRow = 11;
+        public const int PagePadding = 40;
+        public const int RowHeight = 58;
+        public const int CtrlHeight = 36;
 
         static Theme()
         {
-            Apply(false);
+            // Paint with the product default before settings load; MainForm applies
+            // the saved named ThemeId once configuration is available.
+            ApplyTheme(ThemeIds.Default);
         }
 
         /// <summary>Called once per process with the monitor DPI.</summary>
@@ -115,80 +233,122 @@ namespace CapsLockLite
             return logical * _dpi;
         }
 
+        /// <summary>Legacy two-theme entry point (also used by the visual tests).
+        /// New code names one of the six themes explicitly.</summary>
         public static void Apply(bool dark)
         {
-            IsDark = dark;
-            Color accent = ReadSystemAccent();
-            ApplyPalette(dark ? BuildDark(accent) : BuildLight(accent));
-            RefreshLabelColors();
+            ApplyTheme(dark ? ThemeIds.Obsidian : ThemeIds.Porcelain);
         }
 
         private static Palette BuildLight(Color accent)
         {
+            // 晨雾瓷 / Morning Porcelain. Mist-tinted rail and canvas recede,
+            // pure-white cards rise, ink-teal text carries the reading hierarchy
+            // and deep pine is reserved for primary actions and live selection.
             Palette p = new Palette();
-            // Light pages need a clearly darker canvas so white cards and the
-            // inset wells separate from it at a glance; every page reads the same
-            // palette, so the contrast change lands on all of them together.
-            p.Background = Color.FromArgb(233, 233, 233);
+            p.Background = Color.FromArgb(234, 242, 244);
             p.Surface = Color.FromArgb(255, 255, 255);
-            p.SurfaceAlt = Color.FromArgb(222, 222, 222);
-            p.SurfaceHover = Color.FromArgb(245, 245, 245);
-            p.SurfacePressed = Color.FromArgb(235, 235, 235);
-            p.Layer = Color.FromArgb(242, 242, 242);
-            p.Stroke = Color.FromArgb(216, 216, 216);
-            p.StrokeStrong = Color.FromArgb(188, 188, 188);
-            p.TextPrimary = Color.FromArgb(26, 26, 26);
-            p.TextSecondary = Color.FromArgb(93, 93, 93);
-            p.TextTertiary = Color.FromArgb(130, 130, 130);
-            p.TextDisabled = Color.FromArgb(170, 170, 170);
-            p.Accent = accent;
-            p.AccentHover = Blend(accent, Color.Black, 0.10f);
-            p.AccentPressed = Blend(accent, Color.Black, 0.22f);
-            p.AccentSoft = Blend(accent, Color.White, 0.86f);
-            p.OnAccent = Luminance(accent) > 0.62 ? Color.FromArgb(20, 20, 20) : Color.White;
-            p.Success = Color.FromArgb(15, 123, 15);
-            p.Warning = Color.FromArgb(157, 93, 0);
-            p.Danger = Color.FromArgb(196, 43, 28);
-            p.DangerSoft = Color.FromArgb(253, 240, 238);
-            p.ScrollThumb = Color.FromArgb(150, 150, 150);
-            p.ScrollThumbHover = Color.FromArgb(110, 110, 110);
-            p.Shadow = Color.FromArgb(18, 0, 0, 0);
-            p.NavHover = Color.FromArgb(225, 225, 225);
-            p.TitleBarText = Color.FromArgb(26, 26, 26);
+            p.SurfaceAlt = Color.FromArgb(227, 239, 242);
+            p.SurfaceHover = Color.FromArgb(242, 249, 248);
+            p.SurfacePressed = Color.FromArgb(221, 236, 239);
+            p.Layer = Color.FromArgb(227, 239, 242);
+            p.Sidebar = Color.FromArgb(219, 234, 238);
+            p.SidebarTop = Color.FromArgb(215, 231, 236);
+            p.SidebarBottom = Color.FromArgb(223, 236, 239);
+            p.Field = Color.FromArgb(255, 255, 255);
+            p.Well = Color.FromArgb(234, 243, 245);
+            p.Stroke = Color.FromArgb(196, 214, 220);
+            p.StrokeStrong = Color.FromArgb(141, 171, 183);
+            p.TextPrimary = Color.FromArgb(18, 39, 48);
+            p.TextSecondary = Color.FromArgb(72, 99, 110);
+            p.TextTertiary = Color.FromArgb(113, 139, 150);
+            p.TextDisabled = Color.FromArgb(126, 151, 162);
+            p.Accent = Color.FromArgb(8, 127, 117);
+            p.AccentHover = Color.FromArgb(6, 106, 98);
+            p.AccentPressed = Color.FromArgb(5, 86, 79);
+            p.AccentSoft = Color.FromArgb(216, 241, 237);
+            p.AccentBorder = Color.FromArgb(106, 191, 180);
+            p.OnAccent = Color.White;
+            p.Success = Color.FromArgb(10, 124, 89);
+            p.Warning = Color.FromArgb(152, 91, 8);
+            p.Danger = Color.FromArgb(185, 56, 72);
+            p.DangerSoft = Color.FromArgb(252, 235, 237);
+            p.SuccessSoft = Color.FromArgb(225, 244, 234);
+            p.WarningSoft = Color.FromArgb(255, 243, 217);
+            p.ScrollThumb = Color.FromArgb(135, 165, 176);
+            p.ScrollThumbHover = Color.FromArgb(107, 138, 150);
+            p.Shadow = Color.FromArgb(38, 9, 32, 40);
+            p.NavHover = Color.FromArgb(207, 225, 230);
+            p.NavActive = p.Accent;
+            p.NavActiveBorder = p.AccentHover;
+            p.NavActiveText = Color.White;
+            p.NavActiveIcon = Color.FromArgb(217, 250, 243);
+            p.NavIndicator = Color.FromArgb(138, 232, 216);
+            p.Row = Color.FromArgb(247, 250, 251);
+            p.RowHover = Color.FromArgb(237, 247, 246);
+            p.RowSelected = Color.FromArgb(223, 242, 238);
+            p.RowSelectedBorder = Color.FromArgb(117, 197, 186);
+            p.ToggleKnob = Color.White;
+            p.KeyBoundEdge = Color.FromArgb(85, 183, 171);
+            p.KeyBoundText = Color.FromArgb(11, 94, 91);
+            p.KeyBoundAction = Color.FromArgb(10, 129, 119);
+            p.TitleBarText = Color.FromArgb(20, 42, 51);
             return p;
         }
 
         private static Palette BuildDark(Color accent)
         {
-            // Lift the accent so it stays readable on dark surfaces.
-            accent = Blend(accent, Color.White, 0.28f);
+            // 深海曜石 / Tidal Obsidian. Blue-black depths climb from the rail
+            // through the canvas and cards to a lifted keycap. Cool porcelain
+            // text does the reading work; sea-glass is the single live light.
             Palette p = new Palette();
-            p.Background = Color.FromArgb(32, 32, 32);
-            p.Surface = Color.FromArgb(43, 43, 43);
-            p.SurfaceAlt = Color.FromArgb(58, 58, 58);
-            p.SurfaceHover = Color.FromArgb(52, 52, 52);
-            p.SurfacePressed = Color.FromArgb(60, 60, 60);
-            p.Layer = Color.FromArgb(38, 38, 38);
-            p.Stroke = Color.FromArgb(64, 64, 64);
-            p.StrokeStrong = Color.FromArgb(82, 82, 82);
-            p.TextPrimary = Color.FromArgb(255, 255, 255);
-            p.TextSecondary = Color.FromArgb(200, 200, 200);
-            p.TextTertiary = Color.FromArgb(158, 158, 158);
-            p.TextDisabled = Color.FromArgb(120, 120, 120);
-            p.Accent = accent;
-            p.AccentHover = Blend(accent, Color.White, 0.12f);
-            p.AccentPressed = Blend(accent, Color.White, 0.24f);
-            p.AccentSoft = Blend(accent, Color.FromArgb(43, 43, 43), 0.78f);
-            p.OnAccent = Luminance(accent) > 0.62 ? Color.FromArgb(20, 20, 20) : Color.White;
-            p.Success = Color.FromArgb(108, 203, 95);
-            p.Warning = Color.FromArgb(252, 225, 0);
-            p.Danger = Color.FromArgb(255, 153, 164);
-            p.DangerSoft = Color.FromArgb(66, 34, 34);
-            p.ScrollThumb = Color.FromArgb(130, 130, 130);
-            p.ScrollThumbHover = Color.FromArgb(170, 170, 170);
-            p.Shadow = Color.FromArgb(40, 0, 0, 0);
-            p.NavHover = Color.FromArgb(48, 48, 48);
-            p.TitleBarText = Color.White;
+            p.Background = Color.FromArgb(12, 24, 33);
+            p.Surface = Color.FromArgb(19, 37, 50);
+            p.SurfaceAlt = Color.FromArgb(29, 54, 70);
+            p.SurfaceHover = Color.FromArgb(33, 62, 80);
+            p.SurfacePressed = Color.FromArgb(41, 75, 94);
+            p.Layer = Color.FromArgb(11, 24, 34);
+            p.Sidebar = Color.FromArgb(8, 20, 28);
+            p.SidebarTop = Color.FromArgb(7, 18, 25);
+            p.SidebarBottom = Color.FromArgb(10, 23, 32);
+            p.Field = Color.FromArgb(11, 24, 34);
+            p.Well = Color.FromArgb(11, 24, 34);
+            p.Stroke = Color.FromArgb(41, 67, 83);
+            p.StrokeStrong = Color.FromArgb(60, 94, 112);
+            p.TextPrimary = Color.FromArgb(242, 248, 247);
+            p.TextSecondary = Color.FromArgb(168, 193, 202);
+            p.TextTertiary = Color.FromArgb(122, 152, 165);
+            p.TextDisabled = Color.FromArgb(100, 130, 145);
+            p.Accent = Color.FromArgb(78, 217, 196);
+            p.AccentHover = Color.FromArgb(117, 231, 214);
+            p.AccentPressed = Color.FromArgb(47, 188, 169);
+            p.AccentSoft = Color.FromArgb(22, 61, 64);
+            p.AccentBorder = Color.FromArgb(44, 114, 109);
+            p.OnAccent = Color.FromArgb(5, 43, 41);
+            p.Success = Color.FromArgb(98, 214, 162);
+            p.Warning = Color.FromArgb(242, 198, 108);
+            p.Danger = Color.FromArgb(255, 143, 159);
+            p.DangerSoft = Color.FromArgb(58, 32, 40);
+            p.SuccessSoft = Color.FromArgb(22, 51, 44);
+            p.WarningSoft = Color.FromArgb(58, 51, 32);
+            p.ScrollThumb = Color.FromArgb(71, 101, 117);
+            p.ScrollThumbHover = Color.FromArgb(103, 138, 153);
+            p.Shadow = Color.FromArgb(120, 0, 0, 0);
+            p.NavHover = Color.FromArgb(19, 39, 51);
+            p.NavActive = Color.FromArgb(23, 61, 64);
+            p.NavActiveBorder = Color.FromArgb(44, 104, 101);
+            p.NavActiveText = Color.FromArgb(233, 252, 247);
+            p.NavActiveIcon = p.Accent;
+            p.NavIndicator = p.Accent;
+            p.Row = Color.FromArgb(21, 43, 56);
+            p.RowHover = Color.FromArgb(27, 52, 67);
+            p.RowSelected = Color.FromArgb(23, 59, 62);
+            p.RowSelectedBorder = Color.FromArgb(46, 117, 109);
+            p.ToggleKnob = Color.FromArgb(243, 251, 249);
+            p.KeyBoundEdge = Color.FromArgb(73, 189, 178);
+            p.KeyBoundText = Color.FromArgb(209, 245, 239);
+            p.KeyBoundAction = Color.FromArgb(114, 227, 210);
+            p.TitleBarText = Color.FromArgb(217, 233, 236);
             return p;
         }
 
@@ -196,12 +356,20 @@ namespace CapsLockLite
         {
             Background = p.Background; Surface = p.Surface; SurfaceAlt = p.SurfaceAlt;
             SurfaceHover = p.SurfaceHover; SurfacePressed = p.SurfacePressed; Layer = p.Layer;
+            Sidebar = p.Sidebar; SidebarTop = p.SidebarTop; SidebarBottom = p.SidebarBottom;
+            Field = p.Field; Well = p.Well;
             Stroke = p.Stroke; StrokeStrong = p.StrokeStrong; TextPrimary = p.TextPrimary;
             TextSecondary = p.TextSecondary; TextTertiary = p.TextTertiary; TextDisabled = p.TextDisabled;
             Accent = p.Accent; AccentHover = p.AccentHover; AccentPressed = p.AccentPressed;
-            AccentSoft = p.AccentSoft; OnAccent = p.OnAccent; Success = p.Success; Warning = p.Warning;
-            Danger = p.Danger; DangerSoft = p.DangerSoft; ScrollThumb = p.ScrollThumb;
-            ScrollThumbHover = p.ScrollThumbHover; Shadow = p.Shadow; NavHover = p.NavHover;
+            AccentSoft = p.AccentSoft; AccentBorder = p.AccentBorder; OnAccent = p.OnAccent;
+            Success = p.Success; Warning = p.Warning; Danger = p.Danger; DangerSoft = p.DangerSoft;
+            SuccessSoft = p.SuccessSoft; WarningSoft = p.WarningSoft;
+            ScrollThumb = p.ScrollThumb; ScrollThumbHover = p.ScrollThumbHover; Shadow = p.Shadow;
+            NavHover = p.NavHover; NavActive = p.NavActive; NavActiveBorder = p.NavActiveBorder;
+            NavActiveText = p.NavActiveText; NavActiveIcon = p.NavActiveIcon; NavIndicator = p.NavIndicator;
+            Row = p.Row; RowHover = p.RowHover; RowSelected = p.RowSelected; RowSelectedBorder = p.RowSelectedBorder;
+            ToggleKnob = p.ToggleKnob; KeyBoundFace = p.KeyBoundFace;
+            KeyBoundEdge = p.KeyBoundEdge; KeyBoundText = p.KeyBoundText; KeyBoundAction = p.KeyBoundAction;
             TitleBarText = p.TitleBarText;
         }
 
@@ -214,6 +382,11 @@ namespace CapsLockLite
             if (SurfaceHover.ToArgb() == v) return delegate { return SurfaceHover; };
             if (SurfacePressed.ToArgb() == v) return delegate { return SurfacePressed; };
             if (Layer.ToArgb() == v) return delegate { return Layer; };
+            if (Sidebar.ToArgb() == v) return delegate { return Sidebar; };
+            if (SidebarTop.ToArgb() == v) return delegate { return SidebarTop; };
+            if (SidebarBottom.ToArgb() == v) return delegate { return SidebarBottom; };
+            if (Field.ToArgb() == v) return delegate { return Field; };
+            if (Well.ToArgb() == v) return delegate { return Well; };
             if (Stroke.ToArgb() == v) return delegate { return Stroke; };
             if (StrokeStrong.ToArgb() == v) return delegate { return StrokeStrong; };
             if (TextPrimary.ToArgb() == v) return delegate { return TextPrimary; };
@@ -224,15 +397,32 @@ namespace CapsLockLite
             if (AccentHover.ToArgb() == v) return delegate { return AccentHover; };
             if (AccentPressed.ToArgb() == v) return delegate { return AccentPressed; };
             if (AccentSoft.ToArgb() == v) return delegate { return AccentSoft; };
+            if (AccentBorder.ToArgb() == v) return delegate { return AccentBorder; };
             if (OnAccent.ToArgb() == v) return delegate { return OnAccent; };
             if (Success.ToArgb() == v) return delegate { return Success; };
             if (Warning.ToArgb() == v) return delegate { return Warning; };
             if (Danger.ToArgb() == v) return delegate { return Danger; };
             if (DangerSoft.ToArgb() == v) return delegate { return DangerSoft; };
+            if (SuccessSoft.ToArgb() == v) return delegate { return SuccessSoft; };
+            if (WarningSoft.ToArgb() == v) return delegate { return WarningSoft; };
             if (ScrollThumb.ToArgb() == v) return delegate { return ScrollThumb; };
             if (ScrollThumbHover.ToArgb() == v) return delegate { return ScrollThumbHover; };
             if (Shadow.ToArgb() == v) return delegate { return Shadow; };
             if (NavHover.ToArgb() == v) return delegate { return NavHover; };
+            if (NavActive.ToArgb() == v) return delegate { return NavActive; };
+            if (NavActiveBorder.ToArgb() == v) return delegate { return NavActiveBorder; };
+            if (NavActiveText.ToArgb() == v) return delegate { return NavActiveText; };
+            if (NavActiveIcon.ToArgb() == v) return delegate { return NavActiveIcon; };
+            if (NavIndicator.ToArgb() == v) return delegate { return NavIndicator; };
+            if (Row.ToArgb() == v) return delegate { return Row; };
+            if (RowHover.ToArgb() == v) return delegate { return RowHover; };
+            if (RowSelected.ToArgb() == v) return delegate { return RowSelected; };
+            if (RowSelectedBorder.ToArgb() == v) return delegate { return RowSelectedBorder; };
+            if (ToggleKnob.ToArgb() == v) return delegate { return ToggleKnob; };
+            if (KeyBoundFace.ToArgb() == v) return delegate { return KeyBoundFace; };
+            if (KeyBoundEdge.ToArgb() == v) return delegate { return KeyBoundEdge; };
+            if (KeyBoundText.ToArgb() == v) return delegate { return KeyBoundText; };
+            if (KeyBoundAction.ToArgb() == v) return delegate { return KeyBoundAction; };
             if (TitleBarText.ToArgb() == v) return delegate { return TitleBarText; };
             return null;
         }
@@ -309,6 +499,30 @@ namespace CapsLockLite
         }
 
         // ---- drawing helpers ----------------------------------------------
+        /// <summary>
+        /// Clips a full-bleed child (normally an <c>MListView</c> inside an inset
+        /// <c>MCard</c>) to the same rounded outline as its card. The handler runs
+        /// on every resize so DPI, window resizing and layout animations never
+        /// expose square child corners over the rounded parent.
+        /// </summary>
+        public static void ClipToRounded(Control control, int logicalRadius)
+        {
+            if (control == null) return;
+            EventHandler apply = delegate
+            {
+                if (control.IsDisposed || control.Width <= 1 || control.Height <= 1) return;
+                using (GraphicsPath path = Rounded(new RectangleF(0.5f, 0.5f,
+                    control.Width - 1f, control.Height - 1f), Theme.SF(Math.Max(1, logicalRadius))))
+                {
+                    Region old = control.Region;
+                    control.Region = new Region(path);
+                    if (old != null) old.Dispose();
+                }
+            };
+            control.Resize += apply;
+            apply(control, EventArgs.Empty);
+        }
+
         public static GraphicsPath Rounded(RectangleF r, float radius)
         {
             GraphicsPath path = new GraphicsPath();

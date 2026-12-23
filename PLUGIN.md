@@ -21,7 +21,7 @@
 
 | 限制 | 说明 |
 | --- | --- |
-| 不能新增导航页 | 插件不能往左侧导航加条目；需要配置界面时实现可选的 `IPluginWithSettings`（见 4.5），宿主会给它一个二级页面 |
+| 不能新增导航页 | 插件不能往左侧导航加条目；需要配置界面时实现 `IPluginWithSettingsSchema`，只声明字段、由宿主统一绘制（见 4.5；旧 `IPluginWithSettings` 仅兼容） |
 | 不能修改内置动作 | 插件动作强制带 `plugin.` 前缀，不会覆盖内置 ID |
 | 不能拆成多个文件 | 一个 `.cs` 文件即一个插件；目录里每个**已信任**的 `.cs` 都会被当成独立插件单独编译 |
 | 不能使用 C# 6+ 语法 | 宿主按 `langversion:5` 编译（无字符串插值、无 `?.`、无 `nameof`） |
@@ -32,7 +32,7 @@
 
 1. 新建文件 `hello.cs`（UTF-8 编码）。
 2. 粘贴第 12 节的「最小模板」。
-3. 打开 CapsLock Lite →「插件」页 →「启用插件」并阅读风险提示 →「导入插件…」→ 选择 `hello.cs`。
+3. 打开 CapsLock Lite →「插件」页 → 将 `hello.cs` 拖进窗口（或在插件列表/空白处右键选「导入插件…」）并阅读风险提示。
 4. 确认框会显示文件名与 SHA-256；确认信任后，列表里出现该插件，状态「已加载」。
 5. 去「快捷键」页 →「新增」→「执行动作」→ 选到「示例 · 打招呼」→ 绑定一个键 → 保存。
 6. 按住 `Caps Lock` 再按该键，状态条会显示插件发出的消息。
@@ -63,13 +63,15 @@ plugins\
     settings.json         ← 宿主存 context.Get/Set 的值（如果用了设置页的存储）
 ```
 
-「插件」页会显示根目录，「打开目录」可直接打开它。
+「插件」页会显示根目录，右上角「打开目录」可直接打开它。
 
 导入方式有三种：
 
-1. 「插件」页 →「导入插件…」，选择 `.cs` 或 `.zip`；
-2. 把 `.cs` 或 `.zip` **直接拖进软件窗口**任意位置；
-3. 手工把 `.cs` 放进 `plugins\<插件 Id>\`，选中「未信任」的行并点「信任」。
+1. 把 `.cs` 或 `.zip` **直接拖进插件页窗口**；
+2. 在插件列表或空白处右键 →「导入插件…」，选择 `.cs` 或 `.zip`；
+3. 手工把 `.cs` 放进 `plugins\<插件 Id>\`，在插件行右键选择「信任此插件…」。
+
+插件页工具条只保留「重新加载」和「打开目录」；信任、导入、设置、卸载不再各占一个页内按钮。右键菜单和拖放入口仍然可用；带设置页的插件在名称后会显示「设置」气泡，双击插件行进入设置。
 
 规则：
 
@@ -85,7 +87,7 @@ plugins\
 
 ### 3.2 加载与编译
 
-插件在以下时机加载：**插件已启用且启动时**、**信任/导入后**、**点击「重新加载」时**。每次加载都会重新编译所有**已信任**插件：
+插件在以下时机加载：**启动时**、**导入并确认信任后**、**点击右上角「重新加载」时**。每次加载都会重新编译所有**已信任**插件：
 
 1. 用 .NET Framework 自带的 `csc.exe` 直接编译（不经过 `cmd.exe`），等价于：
 
@@ -239,95 +241,341 @@ public sealed class ThemeAction : IPluginAction, IPluginParamChoices
   快捷键仍保留原值，等你把它加回来就自动恢复；所以请保持值字符串稳定，显示名可以随时改。
 - 第 1.25.2 版之前的宿主不认识 `Select`，插件文件在旧版上会编译失败（`CS0117`）。
 
-### 4.5 可选：插件设置页
+### 4.4.2 自定义参数文案与列表摘要（`IPluginActionPresentation`，1.28.0 之后）
 
-> 一个插件通常只该暴露 1–2 个动作，其余配置放进它自己的设置页——例如「屏幕准心」只有
-> 一个开关动作，样式、颜色、尺寸、显示器都在设置页里。
+宿主的通用输入控件按 `ParamKind` 给默认标题和单位：`Count` 控件是「次数」和
+「次」，快捷键/宏的列表行对 `Count` 使用 `动作名 ×数值`。这些是**按输入类型**
+给的默认文案，不代表每个插件的参数语义。例如「目标字数」用 `Count` 承载时，
+「次数／次／×24」会让用户误以为它表示重复执行 24 次。
 
-需要设置界面的插件**额外**实现 `IPluginWithSettings`。不要改 `IPlugin`：给已有接口加成员会让
-所有旧插件编译失败，而可选接口对不实现它的插件完全无影响。
+需要改写这些**由宿主派生**的文案时，在动作类上额外实现可选接口：
 
 ```csharp
-public interface IPluginWithSettings
+public interface IPluginActionPresentation
 {
-    IPluginSettingsPage CreateSettingsPage();
-}
-
-public interface IPluginSettingsPage
-{
-    string Title { get; }                                  // 页面标题，如「准心」
-    Control CreateView(IPluginSettingsContext context);    // 返回自己的界面
-}
-
-public interface IPluginSettingsContext
-{
-    string Get(string key, string defaultValue);
-    void Set(string key, string value);
-    bool Save();
-    void Report(string message);
-    void Error(string message);
-    void Log(string message);
-    bool DarkMode { get; }
-    Color AccentColor { get; }
-    int Dpi { get; }
+    string ParamLabel { get; }                 // 参数标题
+    string ParamUnit { get; }                  // Count 数字框旁的单位
+    string FormatSummary(string param);        // 列表行显示的整行文字
 }
 ```
 
-宿主行为：
-
-- 「插件」页选中带设置页的插件后，「设置」按钮可用；点击后在插件页内切换到二级页面，
-  顶部有「← 返回」和页面标题。
-- 每次打开调用一次 `CreateSettingsPage()`，再调用 `CreateView(context)`；离开时宿主销毁
-  返回的控件；页面若实现 `IDisposable`，宿主也会调用 `Dispose()`。
-- 内容放在宿主提供的滚动容器里：**宽度由宿主设置，高度请自己设置**（例如
-  `view.Height = ...`），超出时滚动，滚动条与主界面同一套自绘样式。
-- 离开页面时，如果通过 `Set` 改过值，宿主会自动 `Save()` 一次。
-- 主题或 DPI 变化会重建界面并关闭已打开的设置页，重新打开即可。
-- `CreateSettingsPage` / `CreateView` 抛出的异常会被宿主捕获并在状态条提示，页面不会打开，
-  主程序不受影响。
-
-编写建议：
-
-1. **不要**通过反射或遍历控件去改宿主界面——宿主一改就坏；只用本节的公开接口。
-2. 用 `context.DarkMode` / `context.AccentColor` / `context.Dpi` 让页面与宿主观感一致。
-3. 持久化二选一：
-   - 宿主存储（推荐）：`context.Get/Set/Save`，宿主写入
-     `plugins\<插件 Id>\settings.json`，与插件源码同目录；
-   - 自己写文件：适合需要在**宿主启动时**就恢复状态的插件（例如常驻覆盖层）。实现
-     `IPluginHosted`（见 4.6）拿到 `DataDirectory`，把文件写在那里。
-4. 交互复杂（实时预览、拖拽）时，逻辑放在自己的控件里；宿主只负责承载与滚动。
-
-最小示例：
+以每行目标字数为参数的动作可这样写（仍实现原来的 `IPluginAction`）：
 
 ```csharp
-public sealed class MyPlugin : IPlugin, IPluginWithSettings
+internal sealed class FormatAction : IPluginAction, IPluginActionPresentation
 {
-    public IPluginSettingsPage CreateSettingsPage() { return new MySettingsPage(); }
-}
+    public string Id { get { return "format"; } }
+    public string Category { get { return "自动排版"; } }
+    public string Name { get { return "一键字幕排版"; } }
+    public string Description { get { return "按每行目标字数将文字排成短句列表。"; } }
+    public ActionParamKind ParamKind { get { return ActionParamKind.Count; } }
+    public string DefaultParam { get { return "20"; } }
+    public bool Repeatable { get { return false; } }
+    public void Execute(PluginContext context) { /* 读取 context.Param 排版 */ }
 
-internal sealed class MySettingsPage : IPluginSettingsPage
-{
-    public string Title { get { return "我的插件"; } }
-
-    public Control CreateView(IPluginSettingsContext context)
+    public string ParamLabel { get { return "每行字数"; } }
+    public string ParamUnit { get { return "字"; } }
+    public string FormatSummary(string param)
     {
-        Panel view = new Panel();
-        view.Height = context.Dpi * 60 / 96;        // 高度由插件决定
-
-        CheckBox box = new CheckBox();
-        box.Text = "启用某某功能";
-        box.Checked = context.Get("enabled", "1") == "1";
-        box.CheckedChanged += delegate
-        {
-            context.Set("enabled", box.Checked ? "1" : "0");
-            context.Save();
-            context.Report("已" + (box.Checked ? "启用" : "停用") + "某某功能");
-        };
-        view.Controls.Add(box);
-        return view;
+        return "一键字幕排版 · 每行约 " + param + " 字";
     }
 }
 ```
+
+编辑器显示「每行字数 [20] 字」，快捷键列表和宏步骤摘要显示
+「一键字幕排版 · 每行约 20 字」，不再出现「次数」「次」或「×20」。规则：
+
+- `ParamLabel`：对除了 `None` 以外的所有参数类型生效；返回 `null` 或空白时用
+  上表的宿主默认标题。适合写清参数实际是什么，不建议填整句说明（说明用 `Description`）。
+- `ParamUnit`：只影响 `Count` 的数字框；`null` 用默认「次」，空串或空白表示
+  **不显示单位**，非空文字替换「次」。其它参数类型忽略该成员。
+- `FormatSummary(param)`：返回快捷键列表、鼠标卡片以及宏步骤/摘要中该动作的
+  **完整一行文字**，无需自己加省略号。返回 `null` 或空白则使用宿主默认格式。
+  `param` 是规范化后的已存参数：`Count` 为 1–100 的十进制整数，`Select` 为选中项
+  的值，其它类型为保存的文本；它仅用于展示，不会由回调写回配置。
+- 宿主在加载动作时读取 `ParamLabel` / `ParamUnit`，在首次需要某参数的摘要时调用
+  `FormatSummary` 并缓存结果。回调可能在 UI/重绘线程上执行，应快速、无副作用、
+  可重入，不要在其中做重活或阻塞。抛异常、返回空白由宿主安全回退到默认文案。
+- 展示文字会去除首尾空白、把换行/控制空白折叠为空格；标题/单位最长 24 个字符，
+  摘要最长 120 个字符，超出会截断并加省略号。省略该接口的旧插件、使用其它
+  `ParamKind` 的动作，以及内置动作的默认标题和摘要不变；宏步骤编辑器也会给
+  `Count` 数字框显示同一单位（默认「次」，或插件给出的单位）。
+- 该接口只改展示，不改参数类型、默认值、已存参数或传给 `Execute` 的
+  `context.Param`；快捷方式和宏两个编辑器的 `Count` 数字框统一为 1–100。
+  无需修改已保存的快捷键或宏。
+
+
+### 4.5 可选：插件设置页（宿主统一绘制）
+
+> 设置页属于 CapsLockLite 本体界面，不是插件的独立窗口。**新插件只描述配置元素，颜色、字体、圆角、间距、控件和绘制全部由宿主管理。**
+
+#### 4.5.1 新契约：`IPluginWithSettingsSchema`
+
+需要设置界面的新插件在实现 `IPlugin` 之外，**额外实现** `IPluginWithSettingsSchema`：
+
+```csharp
+public interface IPluginWithSettingsSchema
+{
+    PluginSettingsSchema CreateSettingsSchema();   // 返回 null 表示没有可配置项
+}
+
+public sealed class PluginSettingsSchema
+{
+    public string Title { get; set; }              // 省略时用插件名
+    public string Description { get; set; }        // 可选：页面顶部的一句说明
+    public List<PluginSettingsSection> Sections { get; set; }
+}
+
+public sealed class PluginSettingsSection
+{
+    public string Title { get; set; }
+    public string Description { get; set; }        // 可选：分组说明
+    public List<PluginSettingField> Fields { get; set; }
+}
+
+public enum PluginSettingKind { Toggle, Text, MultilineText, Number, Choice }
+
+public sealed class PluginSettingField
+{
+    public string Key { get; set; }                // 必填，同一 schema 内唯一，建议用稳定英文键
+    public string Label { get; set; }              // 必填，设置项名称
+    public string Description { get; set; }        // 可选，说明效果；不要写颜色/样式标记
+    public PluginSettingKind Kind { get; set; }
+    public string DefaultValue { get; set; }       // 初始值；Toggle 用 "1" / "0"
+    public string Placeholder { get; set; }        // Text 的输入提示，可选
+    public string Unit { get; set; }               // Number 的后缀，如 "px"、"毫秒"
+    public int Minimum { get; set; }               // Number 的闭区间，默认 0
+    public int Maximum { get; set; }               // 默认 100，必须 >= Minimum
+    public int Increment { get; set; }             // 步进，默认 1，必须 > 0
+    public List<PluginSettingOption> Options { get; set; } // Choice 必填且至少一项
+}
+
+public sealed class PluginSettingOption
+{
+    public string Value { get; set; }              // 写回配置、传给插件动作的内部值
+    public string Label { get; set; }              // 用户看到的文字
+}
+```
+
+五种基本字段已经覆盖绝大多数插件选项：
+
+| Kind | 宿主绘制的控件 | 存储的字符串 |
+| --- | --- | --- |
+| `Toggle` | 本体同款自绘开关 | `"1"` / `"0"` |
+| `Text` | 单行主题输入框，可带 Placeholder | 原文 |
+| `MultilineText` | 可内部滚动的多行主题文本域 | 原文（保留换行） |
+| `Number` | 主题数字步进框 + 可选 Unit | 十进制整数；超出 Minimum/Maximum 时夹取 |
+| `Choice` | 主题下拉菜单，显示 Option.Label | 选中项的 Option.Value |
+
+最小示例（省略 `IPlugin` 的动作成员）：
+
+```csharp
+public sealed class CrosshairPlugin : IPlugin, IPluginWithSettingsSchema
+{
+    public PluginSettingsSchema CreateSettingsSchema()
+    {
+        PluginSettingField shape = new PluginSettingField
+        {
+            Key = "shape", Label = "准心形状", Description = "选择准心的轮廓。",
+            Kind = PluginSettingKind.Choice, DefaultValue = "cross"
+        };
+        shape.Options.Add(new PluginSettingOption { Value = "dot", Label = "圆点" });
+        shape.Options.Add(new PluginSettingOption { Value = "cross", Label = "十字" });
+
+        PluginSettingsSection display = new PluginSettingsSection { Title = "显示与外观" };
+        display.Fields.Add(new PluginSettingField
+        {
+            Key = "enabled", Label = "启用屏幕准心", Description = "关闭后不占用绘制资源。",
+            Kind = PluginSettingKind.Toggle, DefaultValue = "1"
+        });
+        display.Fields.Add(shape);
+        display.Fields.Add(new PluginSettingField
+        {
+            Key = "size", Label = "准心大小", Kind = PluginSettingKind.Number,
+            DefaultValue = "24", Minimum = 4, Maximum = 96, Increment = 2, Unit = "px"
+        });
+        display.Fields.Add(new PluginSettingField
+        {
+            Key = "label", Label = "中心标签", Kind = PluginSettingKind.Text,
+            DefaultValue = "Caps Lock Lite", Placeholder = "可留空"
+        });
+
+        PluginSettingsSchema schema = new PluginSettingsSchema
+        {
+            Title = "屏幕准心",
+            Description = "选择准心的显示方式；外观随 CapsLockLite 当前主题。"
+        };
+        schema.Sections.Add(display);
+        return schema;
+    }
+    // 其余 IPlugin 成员照常实现……
+}
+```
+
+宿主行为与校验：
+
+- `CreateSettingsSchema()` 在打开设置页时调用；返回值只当作数据读取。Throw、返回无效 schema、Key 为空或重复（忽略大小写）、Label 为空、未知 Kind、Choice 没有 Options / Value 重复、Minimum > Maximum、Increment < 1 都会被捕获，状态栏提示具体原因，页面不会打开，主程序不受影响。
+- 每个字段读写现有的插件键值存储（`plugins/<id>/settings.json`）。初次读取 Key 不存在时使用 DefaultValue；Toggle 缺省为关，Number 非整数或越界会安全回退/夹取，Choice 找不到存储值时用 DefaultValue 对应的选项，否则第一项。
+- 每次有效编辑会写入并立即保存；离开页面时若仍有未保存改动，原有自动 `Save()` 规则照常执行。写入失败通过设置上下文报错。
+- 页面由 `PluginSchemaSettingsView` 用本体的 `MCard`、`MToggle`、`MTextBox`、`MTextArea`、`MNumberBox`、`MComboBox` 绘制：间距、字体层级、圆角、焦点环、禁用态、滚动条、键盘操作、DPI 缩放全部继承宿主。改变主题后重建页面，已存值不丢。
+- 插件**不能**在声明式页面里夹带自建 `Control`、GDI 绘制、颜色、字体名、图标文件或 HTML；这些字段表达不了的复杂可视化才考虑兼容接口，并先按下节约束设计。
+
+#### 4.5.2 配色接口：给确实需要自绘的页面
+
+旧契约继续可用，但已标为**兼容/自绘**。宿主在插件页二级标题明确显示「由 CapsLockLite 统一绘制」或「插件自绘设置页（旧接口）」。
+
+`IPluginSettingsContext` 的旧成员不改；宿主上下文额外实现可选的：
+
+```csharp
+public interface IPluginThemedSettingsContext
+{
+    PluginThemePalette Palette { get; }            // 每次读取都是当前主题的不可变快照
+}
+
+public sealed class PluginThemePalette
+{
+    public string Id { get; }                      // obsidian / porcelain / graphite / oat / terracotta / mulberry
+    public string Name { get; }                    // 深海曜石 / 晨雾瓷 / 石墨 / 燕麦 / 赤陶 / 莓紫
+    public bool IsDark { get; }
+    public int Dpi { get; }
+    public Color Canvas { get; }                   // 页面背景
+    public Color Surface { get; }                  // 卡片
+    public Color SurfaceAlt { get; }               // 次级面 / 凹槽
+    public Color SurfaceHover { get; }
+    public Color SurfacePressed { get; }
+    public Color Field { get; }                    // 输入井
+    public Color Layer { get; }
+    public Color Border { get; }                   // 常规描边
+    public Color BorderStrong { get; }
+    public Color TextPrimary { get; }
+    public Color TextSecondary { get; }
+    public Color TextMuted { get; }
+    public Color Accent { get; }
+    public Color AccentHover { get; }
+    public Color AccentPressed { get; }
+    public Color AccentSoft { get; }               // 选中/提示软底
+    public Color AccentBorder { get; }
+    public Color OnAccent { get; }                 // 强调实底上的文字
+    public Color Success { get; }
+    public Color Warning { get; }
+    public Color Danger { get; }
+    public Color DangerSoft { get; }
+    public int RadiusCard { get; }                 // 已乘 DPI 的像素值
+    public int RadiusControl { get; }
+    public int RadiusChip { get; }
+    public int ControlHeight { get; }
+}
+```
+
+用法（旧式页面也可以只拿配色）：
+
+```csharp
+IPluginThemedSettingsContext themed = context as IPluginThemedSettingsContext;
+if (themed != null)
+{
+    PluginThemePalette p = themed.Palette;
+    view.BackColor = p.Canvas;
+    card.BackColor = p.Surface;
+    title.ForeColor = p.TextPrimary;
+    hint.ForeColor = p.TextSecondary;
+    button.BackColor = p.Accent;
+    button.ForeColor = p.OnAccent;
+    button.FlatAppearance.BorderColor = p.AccentBorder;
+    // p.RadiusCard / p.RadiusControl / p.ControlHeight 已经按 p.Dpi 缩放
+}
+```
+
+`PluginHostInfo.Theme` 是插件加载时的同型快照，供 `IPluginHosted.Initialize` 初始化常驻预览时使用；设置页打开时应读取 `themed.Palette` 得到当时主题。`context.DarkMode` 与 `context.AccentColor` 仍保留给旧插件，分别等于 `Palette.IsDark` / `Palette.Accent`；新代码不要用布尔值自己拼第二套色板。
+
+#### 4.5.3 设置页界面约束（规范）
+
+1. **默认且优先使用 4.5.1 声明式接口。** 能用 Toggle / Text / MultilineText / Number / Choice 表达的设置，不得自绘、不得引入 WinForms 原生 `CheckBox` / `ComboBox` / `TextBox` 混搭。新插件提交若仍用旧接口自建整套页面，应改为 schema。
+2. **自绘只用于声明式覆盖不了的真实可视化**（例如实时预览、拾色盘、波形或拖拽排序）。常规标题、说明、分组卡、保存/重置按钮仍服从宿主框架；不复制窗口标题栏、返回按钮、左侧导航或插件列表。
+3. **颜色只能来自 `PluginThemePalette` 的语义角色。** 禁止写死十六进制、`Color.White/Black`、`SystemColors`、Windows 系统强调色、按 `DarkMode` 硬分支的两套手调色；不要假设某个主题的 Surface 一定是白或黑。需要透明叠色时从语义色 `Color.FromArgb(alpha, role)` 派生。语义色采用六套宿主主题：两套冷调元老（深海曜石／晨雾瓷）、低调研磨（石墨／燕麦）、大地暖色（赤陶）、烟莓暮色（莓紫）。
+4. **控件几何服从宿主。** 卡片圆角用 `RadiusCard`、常规控件用 `RadiusControl`、胶囊/小标签用 `RadiusChip`；行高、控件高度、边距、图标和字体大小乘 `Dpi/96`，随 `ControlHeight` 对齐。不要在页面内固定像素导致 125%/150% 截断。
+5. **材质克制。** 大面积使用 Canvas / Surface / SurfaceAlt 的静息面，Accent 只标焦点、主操作与开启状态，Success / Warning / Danger 只表达语义；不用霓虹发光、彩虹渐变、强投影、纯黑纯白硬边、每行独立色块或自带亮/暗模式切换。
+6. **同一页面必须通过六套主题检查。** 文字在所属底色上保持足够对比（正文建议不低于 4.5:1，辅助说明不低于 3:1），焦点可通过键盘到达且有清晰焦点环；禁用、悬停、按下态不得只靠色相区分。页面宽度变化时应能换行或重排，不得横向裁掉控件。
+7. **只用公开契约，不反射宿主私有成员。** 不遍历宿主控件树去强改 `Theme` 或 WinForms 属性；需要新增角色或控件类型时走可选接口与宿主实现，不让每个插件重复造轮子。
+
+`IPluginWithSettings` / `IPluginSettingsPage.CreateView` 是兼容入口：旧的 `CreateView(context)` 会得到宿主提供的滚动容器和页面框架，离开时返回控件被销毁，页面 `IDisposable` 也会被释放。新页面不应再以该路径为起点。
+
+
+
+
+#### 4.5.4 契约 v2：滑杆、配色、动作、受控预览与自管运行态
+
+v2 是向后兼容的扩展：v1 的字段、键值存储、默认值与校验行为不变。新增成员都在 `PluginSettingsSchema.cs`，全部是公开契约。
+
+```csharp
+public enum PluginSettingKind { Toggle, Text, MultilineText, Number, Choice, Slider, Color }
+public enum PluginSettingEditor { Automatic, Dropdown, Segmented } // 仅 Choice；默认 Automatic=下拉
+public enum PluginSettingActionStyle { Secondary, Primary, Danger }
+
+public sealed class PluginSettingField {
+    public PluginSettingEditor Editor { get; set; } // Choice 可用 Segmented 画成分段选择
+    // Slider 复用 Minimum / Maximum / Increment / Unit / DefaultValue，值存整数字符串
+    // Color 存 "#RRGGBB"；DefaultValue 必须为六位 RGB；Options 是可选预设色样（Value 为颜色、Label 为名称）
+}
+public sealed class PluginSettingAction {
+    public string Id, Label, Description; public PluginSettingActionStyle Style;
+    public bool RequiresConfirmation; public string ConfirmationText;
+}
+public sealed class PluginSettingsSchema {
+    public List<PluginSettingAction> Actions { get; set; } // 底部由宿主 MButton 绘制
+    public bool UseHostStorage { get; set; }               // 默认 true，旧通用 settings.json
+    public string PreviewTitle { get; set; } public int PreviewHeight { get; set; } // 逻辑像素，0=无预览
+}
+public interface IPluginSettingsSchemaController { // 可选，与 IPlugin 实现在同一个类上
+    string ApplySetting(string key, string value);  // 校验→应用运行态→写自己的 INI→返回规范化值；抛异常=拒绝
+    void RunSettingAction(string actionId);         // 成功返回后宿主重新调用 CreateSettingsSchema()
+}
+public interface IPluginSettingsPreview {            // 可选；仅 schema 声明 PreviewHeight>0 时创建视口
+    void PaintPreview(Graphics g, Rectangle bounds, PluginThemePalette palette);
+}
+public interface IPluginThemeAware {                 // 可选；换主题或 DPI 重建时通知已加载实例
+    void OnThemeChanged(PluginThemePalette palette);
+}
+```
+
+**校验（打开页面时针对实例检查）**
+
+- `Slider` 与 Number 一样要求 Minimum ≤ Maximum、Increment > 0；滑杆支持拖动、点击轨道、滚轮、方向键、PageUp/PageDown、Home/End，按 Increment 离散、夹取到闭区间并显示 Unit。Number 仍接受范围内的任意整数，不被强制吸附到步进点。
+- `Color` 的默认值与每个预设色样必须是 `#RRGGBB`；控件显示预设圆形色样、独立当前色样与十六进制值，点击/空格/回车打开宿主主题取色弹层（预设格、可键盘编辑的十六进制值、应用/取消）。宿主不解释颜色语义；某色是否有特殊含义由插件控制器自己拒绝并回滚。
+- `Editor != Automatic` 只能用于 Choice；`Segmented` 最多 8 项，超过请用下拉。
+- `Actions` 不能为空项，Id 非空且不重复，Label 非空，Style 必须是已定义枚举值。危险样式或 `RequiresConfirmation=true` 时宿主显示主题确认框，文案用 `ConfirmationText`，缺省则询问是否执行该动作。
+- `UseHostStorage=false` 或声明了动作，实例必须实现 `IPluginSettingsSchemaController`；`PreviewHeight` 必须在 0–800 且大于 0 时必须实现 `IPluginSettingsPreview`。不满足时按无效 schema 处理：页面不打开，状态栏说明原因。
+
+**自管运行态（高级插件）**
+
+- `UseHostStorage=true`（默认）：沿用 v1，每次有效编辑写入 `plugins/<id>/settings.json`；此时初始值来自该存储。
+- `UseHostStorage=false`：宿主完全不读也不写该通用文件；初始/当前值来自 schema 的 DefaultValue（插件应从自己的实时配置生成它们）。每次控件提交调用 `ApplySetting(key, 规范化前值)`。插件负责验证、应用到内存运行态并写已有 INI；先写成功再替换内存，失败抛异常。返回值可以是规范化后的字符串（颜色大写/缩写、夹取结果等），宿主用其显示并作为下次值。抛异常（或返回 null）时宿主恢复旧控件值、在状态栏报告异常消息，不保存通用存储；插件必须保持旧运行态以及磁盘旧配置，不能部分应用。
+- 动作 `RunSettingAction(actionId)` 成功返回后，宿主重建声明式页面并重读 `CreateSettingsSchema()`；因此“显示/隐藏准心”的按钮文案、显示器列表或动态可选项会随状态更新。抛异常则只提示，不刷新成半成功状态。按钮执行中不可重入刷新；页面本身在动作后关闭旧实例再重开。
+- 即时回调只应在验证通过后应用；不要把同步回调排到后台线程再返回成功。宿主控件更新期间不重复提交（防止 `ValueChanged` 递归）。
+
+**受控预览（唯一允许插件拿 Graphics 的声明式入口）**
+
+- 只有 `PreviewHeight>0` 且实例实现 `IPluginSettingsPreview` 时，宿主才在页面顶部创建带标题的 `MCard` 与双缓冲、按 DPI 的只读 `PluginPreviewViewport`；插件只画传给它的 `bounds` 内的内容（例如准心形状/颜色），用传入的只读 `palette` 取背景。不要创建控件、不清整页背景、不画卡片标题/按钮或页面边框；不要依赖具体窗口尺寸、读取宿主私有成员或把 Graphics 保存到回调之后。
+- 宿主清理背景、建立裁剪并以异常隔离调用；插件绘制异常只记日志，不拖垮主程序。预览在每次成功提交后失效重绘；主题切换时宿主用新主题重建整页与新调色板快照。
+
+**换肤通知与 DPI**
+
+```csharp
+public sealed class ExampleOverlay : IPlugin, IPluginThemeAware, IPluginHosted {
+    PluginThemePalette _palette;
+    public void Initialize(PluginHostInfo host) { _palette = host.Theme; } // 加载时快照
+    public void OnThemeChanged(PluginThemePalette palette) { _palette = palette; if (_window != null) _window.Invalidate(); }
+}
+```
+
+`PluginThemePalette` 与 `IPluginThemedSettingsContext.Palette` 同型，含六套命名主题的语义色、IsDark、Dpi 与已按 DPI 缩放的圆角/控件高度。`PluginRuntime` 在宿主换肤/DPI 重建后逐个通知已加载且实现 `IPluginThemeAware` 的实例；每个回调独立 try/catch 并写日志，一个叠加层抛错不影响其他插件或主窗口。通知在 UI 线程调用，可用 `Invalidate` / `ReloadOptions` 立即重绘；耗时工作仍自行排队。没有实现该接口的插件不受影响。
+
+**随安装迁入的三个真实页面**
+
+- **屏幕准心（schema v2 + controller + preview）**：顶部宿主实时预览卡；「形状」卡用分段选择样式、色样字段（10 个准心预设色 + 自定义）、5 个主题滑杆（线宽、长度、空隙、描边、中心点大小）；「位置」卡为动态显示器下拉与水平/垂直偏移 Number；底部主按钮按实时可见状态显示「显示准心/隐藏准心」，以及需确认的「恢复默认样式」。控制器先写原 `crosshair.ini` 成功再替换运行态并刷新叠加层；纯洋红 `#FF00FF` 是覆盖层键控透明色，由准心控制器拒绝并回滚，宿主配色控件不硬编码此规则。
+- **屏幕放大镜（schema v2 + controller + theme-aware）**：四张宿主卡「画面」（倍数下拉、尺寸/形状分段）、「画质」（平滑放大、十字准心）、「跟随」（缓冲强度 0–100%、镜片距离 0–1000 px 滑杆）、「显示行为」（捕获排除、遮挡光标；后者优先于距离的说明保留）。每项先保存原 `magnifier.ini` 再替换 `LensOptions`，失败不改运行态；旧自绘页不参与加载。镜片窗口的镜框、强调边线与空画面取当前主题调色板并随通知即时重绘；屏幕放大内容和用于在任意截图上保持对比的十字颜色不属于主题装饰，不改。
+- **屏幕数字小键盘（schema v2 + controller + theme-aware）**：仅保留一张「按键外观」宿主卡和底部需确认的「恢复默认大小」；大小是 80/90/100/110/120/130% 六档分段选择，仍写原 `numpad.ini`。旧版“跟随/深色/浅色”三选一和叠加层月亮/太阳切换退役：读取旧 INI 时强制色模式忽略为 0（跟随宿主），旧大小保留；下次写入将 `theme=auto` 并保留 `scale`。渐变/键面/悬停/按下/边框/文字与语义强调色全部从当前主题 Palette 派生，收到换肤通知立刻重排当前叠加层；小键盘布局、发送的按键和关闭/回车键不变。
+
+实现顺序建议：先只读描述与校验，再实现 `CreateSettingsSchema`；需要自管 INI 或动作时先做控制器与事务回滚，最后才实现受控预览/换肤。不要用旧 `IPluginWithSettings` 包一层新页面来绕过契约。
 
 ---
 
@@ -495,8 +743,10 @@ plugin.<插件 Id>.<动作 Id>
 ## 10. 兼容性
 
 - 契约版本：`PluginRuntime.ApiVersion = 1`。
-- 宿主新增能力时优先使用**可选接口**（例如 `IPluginWithSettings`）：不实现它的插件完全不受
-  影响，只有实现了的插件才需要跟进。
+- 宿主新增能力时优先使用**可选接口**（例如 `IPluginWithSettings`、
+  `IPluginParamChoices`、`IPluginActionPresentation`）：不实现它的插件完全不受
+  影响，只有实现了的插件才需要跟进。`IPluginActionPresentation` 是纯展示扩展，
+  不改变参数语义或存储格式。
 - 插件每次加载都会针对**当前版本**的宿主编译：
   - 宿主新增接口成员、删除枚举值、改签名 → 插件会得到**明确的编译错误**，而不是运行期崩溃；
   - 因此升级 CapsLock Lite 后，请打开「插件」页确认状态，必要时更新插件源码。

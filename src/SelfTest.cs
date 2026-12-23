@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
@@ -15,7 +16,7 @@ namespace CapsLockLite
     /// formats and core routing; one-off regression checks were removed after
     /// they served their purpose (they remain in git history).
     /// </summary>
-    internal static class SelfTest
+    internal static partial class SelfTest
     {
         private static readonly StringBuilder _log = new StringBuilder();
         private static int _failed;
@@ -59,6 +60,9 @@ namespace CapsLockLite
                 TestConflicts();
                 TestPresets();
                 TestMappingClipboard();
+                TestFavorites();
+                TestFavoriteVisuals();
+                TestInterfaceTheme();
                 TestPlugins();
                 TestDriverInstaller();
             }
@@ -500,6 +504,473 @@ namespace CapsLockLite
                 released == 1 && sent.Count == 1, released + "/" + sent.Count);
 
             ModifierGuard.ResetForTest();
+        }
+
+        private static void TestFavorites()
+        {
+            int pipe = FavoriteKeys.CanonicalKey(Keys.OemPipe);
+            int backslash = FavoriteKeys.CanonicalKey(Keys.OemBackslash);
+            Check("favorites recognize the two OEM backslash aliases",
+                pipe != 0 && backslash != 0 && pipe == backslash, "pipe=" + pipe + " backslash=" + backslash);
+
+            bool mouseMain = true;
+            foreach (Keys mouseKey in MouseKeys.All)
+            {
+                if (FavoriteKeys.CanonicalKey(mouseKey) != (int)mouseKey) mouseMain = false;
+            }
+            Check("favorites recognize all five mouse zones as main keys", mouseMain && MouseKeys.All.Length == 5, "");
+            Check("favorites reject modifiers and virtual button codes as main keys",
+                FavoriteKeys.CanonicalKey(Keys.LControlKey) == 0
+                && FavoriteKeys.CanonicalKey(Keys.LButton) == 0, "");
+
+            KeyMapping disabled = new KeyMapping { Key = (int)Keys.A, Action = "input.keys", Enabled = false };
+            KeyMapping plugin = new KeyMapping { Key = (int)Keys.C, Action = "plugin.not-currently-loaded" };
+            KeyMapping alias = new KeyMapping { Key = (int)Keys.OemPipe, Action = "input.keys" };
+            KeyMapping wheel = new KeyMapping { Key = (int)MouseKeys.WheelDown, Action = "input.keys" };
+            KeyMapping interceptOnly = new KeyMapping { Key = (int)Keys.B, Action = ActionCatalog.None };
+            KeyMapping blank = new KeyMapping { Key = (int)Keys.D, Action = "" };
+            KeyMapping nullAction = new KeyMapping { Key = (int)Keys.E, Action = null };
+            KeyMapping modifier = new KeyMapping { Key = (int)Keys.LControlKey, Action = "input.keys" };
+            KeyMapping missingKey = new KeyMapping { Key = 0, Action = "input.keys" };
+            Check("favorite eligibility needs a real main key and action; disabled/plugin/aliases still qualify",
+                FavoriteKeys.IsActionable(disabled) && FavoriteKeys.IsActionable(plugin)
+                && FavoriteKeys.IsActionable(alias) && FavoriteKeys.IsActionable(wheel), "");
+            Check("favorite eligibility rejects none, blank, null, modifier and missing keys",
+                !FavoriteKeys.IsActionable(interceptOnly) && !FavoriteKeys.IsActionable(blank)
+                && !FavoriteKeys.IsActionable(nullAction) && !FavoriteKeys.IsActionable(modifier)
+                && !FavoriteKeys.IsActionable(missingKey) && !FavoriteKeys.IsActionable(null), "");
+
+            KeyMapping capsA = new KeyMapping { Key = (int)Keys.A, Action = "input.keys", Caps = true };
+            KeyMapping capsADuplicate = new KeyMapping { Key = (int)Keys.A, Action = "input.keys", Caps = true };
+            KeyMapping altA = new KeyMapping { Key = (int)Keys.A, Action = "input.keys", Caps = true, Alt = true };
+            KeyMapping ctrlA = new KeyMapping { Key = (int)Keys.A, Action = "input.keys", Caps = false, Ctrl = true };
+            KeyMapping capsB = new KeyMapping { Key = (int)Keys.B, Action = ActionCatalog.None, Caps = true };
+            KeyMapping altB = new KeyMapping { Key = (int)Keys.B, Action = "input.keys", Caps = true, Alt = true };
+            KeyMapping leftCaps = new KeyMapping { Key = (int)MouseKeys.Left, Action = "input.keys", Caps = true };
+            KeyMapping leftAlt = new KeyMapping { Key = (int)MouseKeys.Left, Action = "input.keys", Caps = true, Alt = true };
+            KeyMapping rightCaps = new KeyMapping { Key = (int)MouseKeys.Right, Action = "input.keys", Caps = true };
+            KeyMapping aliasBackslash = new KeyMapping { Key = (int)Keys.OemBackslash, Action = "input.keys", Caps = true };
+            KeyMapping disabledD = new KeyMapping { Key = (int)Keys.D, Action = "input.keys", Caps = true, Enabled = false };
+            List<KeyMapping> mappings = new List<KeyMapping> { capsA, capsADuplicate, altA, ctrlA, capsB,
+                altB, leftCaps, leftAlt, rightCaps, aliasBackslash, disabledD };
+
+            Check("neutral overview offers no eligible favorite chord",
+                FavoriteKeys.EligibleOnChord(mappings, Keys.A, false, false, false, false, false).Count == 0
+                && !FavoriteKeys.HasFavoriteOnChord(mappings, Keys.A, false, false, false, false, false), "");
+            Check("modifier selection is exact: Caps only selects Caps+A, never Caps+Alt+A or Ctrl+A",
+                FavoriteKeys.EligibleOnChord(mappings, Keys.A, true, false, false, false, false).Count == 2
+                && FavoriteKeys.EligibleOnChord(mappings, Keys.A, true, false, true, false, false).Count == 1
+                && FavoriteKeys.EligibleOnChord(mappings, Keys.A, true, true, false, false, false).Count == 0, "");
+            Check("actionless marked rows cannot be favorited",
+                FavoriteKeys.EligibleOnChord(mappings, Keys.B, true, false, false, false, false).Count == 0
+                && FavoriteKeys.EligibleOnChord(mappings, Keys.E, true, false, false, false, false).Count == 0, "");
+            Check("disabled actionable control still qualifies for pinning",
+                FavoriteKeys.EligibleOnChord(mappings, Keys.D, true, false, false, false, false).Count == 1, "");
+            Check("OEM aliases select the same favorite chord",
+                FavoriteKeys.EligibleOnChord(mappings, Keys.OemPipe, true, false, false, false, false).Count == 1
+                && FavoriteKeys.EligibleOnChord(mappings, Keys.OemBackslash, true, false, false, false, false).Count == 1, "");
+            Check("mouse zones select only their own chord",
+                FavoriteKeys.EligibleOnChord(mappings, (Keys)MouseKeys.Left, true, false, false, false, false).Count == 1
+                && FavoriteKeys.EligibleOnChord(mappings, (Keys)MouseKeys.Left, true, false, true, false, false).Count == 1
+                && FavoriteKeys.EligibleOnChord(mappings, (Keys)MouseKeys.Left, true, false, true, false, true).Count == 0
+                && FavoriteKeys.EligibleOnChord(mappings, (Keys)MouseKeys.Right, true, false, false, false, false).Count == 1, "");
+
+            bool now;
+            Check("toggle refuses neutral, mismatched modifiers and actionless chords without changing flags",
+                !FavoriteKeys.ToggleChord(mappings, Keys.A, false, false, false, false, false, out now)
+                && !FavoriteKeys.ToggleChord(mappings, Keys.A, true, true, false, false, false, out now)
+                && !FavoriteKeys.ToggleChord(mappings, Keys.B, true, false, false, false, false, out now)
+                && !capsA.Favorite && !capsB.Favorite, "");
+            Check("toggle favorites only the exact Caps+A records, covering duplicates but not sibling chords",
+                FavoriteKeys.ToggleChord(mappings, Keys.A, true, false, false, false, false, out now)
+                && now && capsA.Favorite && capsADuplicate.Favorite && !altA.Favorite && !ctrlA.Favorite, "");
+            altA.Favorite = true;
+            Check("another chord on the same physical key keeps its own favorite state",
+                FavoriteKeys.ToggleChord(mappings, Keys.A, true, false, false, false, false, out now)
+                && !now && !capsA.Favorite && !capsADuplicate.Favorite && altA.Favorite, "");
+            Check("unfavoriting Caps+Alt+A leaves Caps+A and mouse favorites untouched",
+                FavoriteKeys.ToggleChord(mappings, Keys.A, true, false, true, false, false, out now)
+                && !now && !altA.Favorite && !capsB.Favorite, "");
+            Check("mouse left Caps is distinct from mouse left Caps+Alt and mouse right",
+                FavoriteKeys.ToggleChord(mappings, (Keys)MouseKeys.Left, true, false, false, false, false, out now)
+                && now && leftCaps.Favorite && !leftAlt.Favorite && !rightCaps.Favorite, "");
+            Check("mouse Caps+Alt can be pinned independently",
+                FavoriteKeys.ToggleChord(mappings, (Keys)MouseKeys.Left, true, false, true, false, false, out now)
+                && now && leftAlt.Favorite && leftCaps.Favorite, "");
+            Check("disabled Caps+D and OEM alias can be pinned",
+                FavoriteKeys.ToggleChord(mappings, Keys.D, true, false, false, false, false, out now) && now && disabledD.Favorite
+                && FavoriteKeys.ToggleChord(mappings, Keys.OemBackslash, true, false, false, false, false, out now)
+                && now && aliasBackslash.Favorite, "");
+            capsA.Favorite = true;
+            Check("any favorite among duplicate chord records toggles the whole marked chord off",
+                FavoriteKeys.ToggleChord(mappings, Keys.A, true, false, false, false, false, out now)
+                && !now && !capsA.Favorite && !capsADuplicate.Favorite && leftCaps.Favorite, "");
+
+            KeyMapping clone = disabledD.Clone();
+            clone.Favorite = false;
+            KeyMapping badAlias = new KeyMapping { Key = (int)Keys.LControlKey, Action = "input.keys", Favorite = true };
+            KeyMapping badAction = new KeyMapping { Key = (int)MouseKeys.Right, Action = ActionCatalog.None, Favorite = true };
+            List<KeyMapping> cleaning = new List<KeyMapping> { capsA, altA, disabledD, badAlias, badAction };
+            capsA.Favorite = false;
+            altA.Favorite = true;
+            int kept = FavoriteKeys.Normalize(cleaning);
+            Check("normalization keeps stars only on actionable main-key records",
+                kept == 2 && altA.Favorite && disabledD.Favorite && !badAlias.Favorite && !badAction.Favorite, "kept=" + kept);
+            Check("cloning a shortcut carries its own favorite flag and stays independent",
+                disabledD.Favorite && !clone.Favorite && disabledD.Clone().Favorite && !badAction.Favorite, "");
+
+            AppSettings settings = ConfigStore.CreateDefault();
+            KeyMapping favCapsA = new KeyMapping { Key = (int)Keys.A, Action = "input.keys", Param = "fav-caps-a", Favorite = true };
+            KeyMapping normalAltA = new KeyMapping { Key = (int)Keys.A, Action = "input.keys", Param = "normal-alt-a", Alt = true };
+            KeyMapping favAltA = new KeyMapping { Key = (int)Keys.A, Action = "input.keys", Param = "fav-alt-a", Alt = true, Favorite = true };
+            KeyMapping favMouseLeft = new KeyMapping { Key = (int)MouseKeys.Left, Action = "input.keys", Param = "fav-mouse-left", Favorite = true };
+            KeyMapping favPlugin = new KeyMapping { Key = (int)Keys.C, Action = "plugin.not-currently-loaded", Param = "fav-plugin", Favorite = true };
+            KeyMapping invalidFavorite = new KeyMapping { Key = (int)Keys.D, Action = ActionCatalog.None, Param = "bad-favorite", Favorite = true };
+            settings.Mappings.Add(favCapsA);
+            settings.Mappings.Add(normalAltA);
+            settings.Mappings.Add(favAltA);
+            settings.Mappings.Add(favMouseLeft);
+            settings.Mappings.Add(favPlugin);
+            settings.Mappings.Add(invalidFavorite);
+            ShortcutPreset child = new ShortcutPreset();
+            child.Name = "Favorites self-test";
+            child.Mappings.Add(new KeyMapping { Key = (int)Keys.A, Action = "input.keys", Param = "fav-caps-a", Favorite = true });
+            child.Mappings.Add(new KeyMapping { Key = (int)Keys.A, Action = "input.keys", Param = "child-alt-a", Alt = true });
+            settings.Presets = new List<ShortcutPreset>();
+            settings.Presets.Add(child);
+
+            string path = Path.Combine(ConfigStore.ConfigDirectory, "selftest-favorites.json");
+            try
+            {
+                ConfigStore.Export(settings, path);
+                AppSettings restored = ConfigStore.Import(path);
+                bool flagsByRecord = true;
+                foreach (KeyMapping m in restored.Mappings)
+                {
+                    if (m.Param == "fav-caps-a" && !m.Favorite) flagsByRecord = false;
+                    if (m.Param == "fav-alt-a" && !m.Favorite) flagsByRecord = false;
+                    if (m.Param == "fav-mouse-left" && !m.Favorite) flagsByRecord = false;
+                    if (m.Param == "fav-plugin" && !m.Favorite) flagsByRecord = false;
+                    if (m.Param == "normal-alt-a" && m.Favorite) flagsByRecord = false;
+                    if (m.Param == "bad-favorite" && m.Favorite) flagsByRecord = false;
+                }
+                Check("favorite flags survive export/import on their own shortcut records",
+                    restored.ConfigVersion == 7 && flagsByRecord
+                    && FavoriteKeys.CountProtected(restored.Mappings) == 4, "count=" + FavoriteKeys.CountProtected(restored.Mappings));
+                Check("imported favorite flags still belong to exact chords, not whole keys",
+                    restored.Mappings.Find(delegate(KeyMapping m) { return m.Param == "fav-alt-a"; }).Favorite
+                    && !restored.Mappings.Find(delegate(KeyMapping m) { return m.Param == "normal-alt-a"; }).Favorite, "");
+                Check("preset import keeps its own record flags and clears actionless ones",
+                    restored.Presets.Count == 1 && restored.Presets[0].Mappings.Count == 2
+                    && restored.Presets[0].Mappings[0].Favorite && !restored.Presets[0].Mappings[1].Favorite, "");
+            }
+            finally { try { File.Delete(path); } catch { } }
+
+            ShortcutPreset original = new ShortcutPreset();
+            original.Mappings.Add(new KeyMapping { Key = (int)Keys.A, Action = "input.keys", Favorite = true });
+            original.Mappings.Add(new KeyMapping { Key = (int)Keys.A, Action = "input.keys", Alt = true });
+            ShortcutPreset copy = original.Clone();
+            copy.Mappings[0].Favorite = false;
+            copy.Mappings[1].Favorite = true;
+            Check("new preset copies global favorite records into independent mappings",
+                original.Mappings[0].Favorite && !original.Mappings[1].Favorite
+                && !copy.Mappings[0].Favorite && copy.Mappings[1].Favorite
+                && !ReferenceEquals(original.Mappings[0], copy.Mappings[0]), "");
+
+            List<KeyMapping> rowSource = new List<KeyMapping>();
+            rowSource.Add(new KeyMapping { Key = (int)Keys.A, Action = "input.keys", Param = "a", Note = "收藏动作", Favorite = true });
+            List<KeyMapping> rowClipboard = MappingClipboard.Copy(rowSource);
+            Check("copying a favorite shortcut strips the lock from the clipboard copy",
+                rowClipboard.Count == 1 && !rowClipboard[0].Favorite && rowSource[0].Favorite
+                && rowClipboard[0].Action == "input.keys" && rowClipboard[0].Note == "收藏动作", "");
+            List<KeyMapping> rowList = new List<KeyMapping>(rowSource);
+            List<KeyMapping> rowPasted = MappingClipboard.PasteInto(rowList, 1, rowClipboard);
+            rowClipboard[0].Favorite = true;
+            List<KeyMapping> manualList = new List<KeyMapping>();
+            List<KeyMapping> manualPasted = MappingClipboard.PasteInto(manualList, 0, rowClipboard);
+            Check("pasted copies are ordinary records and never inherit a favorite lock",
+                rowPasted.Count == 1 && !rowPasted[0].Favorite && rowList.Count == 2 && rowList[0].Favorite
+                && manualPasted.Count == 1 && !manualPasted[0].Favorite, "");
+            KeyMapping relocated = rowSource[0].Clone();
+            relocated.KeyCode = Keys.D;
+            relocated.Ctrl = true;
+            relocated.Favorite = false;
+            Check("a copied favorite moved to an ordinary key/chord is no longer protected",
+                !FavoriteKeys.IsProtected(relocated) && FavoriteKeys.IsActionable(relocated), "");
+        }
+
+        private static GraphicsPath PolygonPath(PointF[] points)
+        {
+            GraphicsPath path = new GraphicsPath();
+            path.AddPolygon(points);
+            return path;
+        }
+
+        private static void TestFavoriteVisuals()
+        {
+            bool ok = true;
+            string detail = "";
+            try
+            {
+                for (int mode = 0; mode < 2; mode++)
+                {
+                    Theme.Apply(mode == 1);
+                    using (Bitmap bitmap = new Bitmap(180, 96, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+                    using (Graphics g = Graphics.FromImage(bitmap))
+                    using (GraphicsPath face = Theme.Rounded(new RectangleF(12f, 10f, 140f, 68f), 12f))
+                    {
+                        g.Clear(Color.Transparent);
+                        foreach (FavoriteVisualState state in Enum.GetValues(typeof(FavoriteVisualState)))
+                            FavoriteVisual.Draw(g, face, new RectangleF(12f, 10f, 140f, 68f), state);
+                        FavoriteVisual.Draw(g, face, new RectangleF(12f, 10f, 140f, 68f), FavoriteVisualState.HoverHint);
+                        FavoriteVisual.DrawBurst(g, new RectangleF(12f, 10f, 140f, 68f), 0f);
+                        FavoriteVisual.DrawBurst(g, new RectangleF(12f, 10f, 140f, 68f), 0.5f);
+                        FavoriteVisual.DrawBurst(g, new RectangleF(12f, 10f, 140f, 68f), 1f);
+                        FavoriteVisual.DrawSmallStar(g, 22f, 22f, 7f, FavoriteVisual.StarFill);
+                        if (bitmap.GetPixel(22, 22).A == 0) { ok = false; detail = "star pixel is transparent, mode=" + mode; }
+                    }
+
+                    // A wide regular cap (space bar / Shift length) must keep its solid
+                    // star at the top-right rounded corner. The inset is tied to the
+                    // short side, not proportional to width: the old width-based inset
+                    // put this star about 53 px farther left, around the bar's middle.
+                    RectangleF wide = new RectangleF(8f, 8f, 380f, 60f);
+                    using (Bitmap wideBitmap = new Bitmap(400, 80, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+                    using (Graphics wideGraphics = Graphics.FromImage(wideBitmap))
+                    using (GraphicsPath wideFace = Theme.Rounded(wide, 12f))
+                    {
+                        wideGraphics.Clear(Color.Transparent);
+                        FavoriteVisual.Draw(wideGraphics, wideFace, wide, FavoriteVisualState.Resting);
+                        float expectedInset = Math.Max(Theme.SF(8f), Math.Min(wide.Width, wide.Height) * 0.165f);
+                        int expectedX = (int)Math.Round(wide.Right - expectedInset);
+                        int expectedY = (int)Math.Round(wide.Top + expectedInset);
+                        Color cornerStar = wideBitmap.GetPixel(expectedX, expectedY);
+                        int oldWidthBasedInsetX = (int)Math.Round(wide.Right - Math.Max(Theme.SF(8f), wide.Width * 0.165f));
+                        Color middleArea = wideBitmap.GetPixel(oldWidthBasedInsetX, expectedY);
+                        if (cornerStar.A < 220 || cornerStar.R <= cornerStar.B || middleArea.A >= 160)
+                        {
+                            ok = false;
+                            detail = "wide cap star is not at the top-right corner, mode=" + mode
+                                + " expected=" + cornerStar + " middle=" + middleArea + " at=" + expectedX + "," + expectedY;
+                        }
+                    }
+
+                    // Actual irregular mouse buttons: flat top beside the wheel, then a
+                    // long sloping outer shoulder. The mirrored pair must place each
+                    // star on its interior top corner and keep all decoration clipped.
+                    PointF[] leftPoints = new PointF[] { new PointF(30f, 20f), new PointF(150f, 20f),
+                        new PointF(150f, 86f), new PointF(32f, 86f), new PointF(20f, 74f),
+                        new PointF(20f, 48f), new PointF(28f, 30f) };
+                    PointF[] rightPoints = new PointF[] { new PointF(168f, 20f), new PointF(288f, 20f),
+                        new PointF(290f, 30f), new PointF(298f, 48f), new PointF(298f, 74f),
+                        new PointF(286f, 86f), new PointF(168f, 86f) };
+                    RectangleF leftFace = new RectangleF(20f, 20f, 130f, 66f);
+                    RectangleF rightFace = new RectangleF(168f, 20f, 130f, 66f);
+                    using (Bitmap mouseBitmap = new Bitmap(320, 104, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+                    using (Graphics mouse = Graphics.FromImage(mouseBitmap))
+                    using (GraphicsPath leftButton = PolygonPath(leftPoints))
+                    using (GraphicsPath rightButton = PolygonPath(rightPoints))
+                    {
+                        foreach (FavoriteVisualState state in Enum.GetValues(typeof(FavoriteVisualState)))
+                        {
+                            FavoriteVisual.DrawIrregular(mouse, leftButton, leftFace, state, true);
+                            FavoriteVisual.DrawIrregular(mouse, rightButton, rightFace, state, false);
+                        }
+                        for (int p = 0; p < 3; p++)
+                        {
+                            FavoriteVisual.DrawIrregularBurst(mouse, leftButton, leftFace, true, p * 0.5f);
+                            FavoriteVisual.DrawIrregularBurst(mouse, rightButton, rightFace, false, p * 0.5f);
+                        }
+
+                    }
+                    using (Bitmap anchorBitmap = new Bitmap(320, 104, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+                    using (Graphics mouse = Graphics.FromImage(anchorBitmap))
+                    using (GraphicsPath leftButton = PolygonPath(leftPoints))
+                    using (GraphicsPath rightButton = PolygonPath(rightPoints))
+                    {
+                        mouse.Clear(Color.Transparent);
+                        FavoriteVisual.DrawIrregular(mouse, leftButton, leftFace, FavoriteVisualState.Resting, true);
+                        Color leftStar = anchorBitmap.GetPixel(138, 32);
+                        if (leftStar.A < 220 || leftStar.R <= leftStar.B)
+                        {
+                            ok = false; detail = "left irregular anchor has no solid warm star, mode=" + mode + " pixel=" + leftStar;
+                        }
+                        mouse.Clear(Color.Transparent);
+                        FavoriteVisual.DrawIrregular(mouse, rightButton, rightFace, FavoriteVisualState.Resting, false);
+                        Color rightStar = anchorBitmap.GetPixel(180, 32);
+                        Color outsideShoulder = anchorBitmap.GetPixel(295, 25);
+                        if (rightStar.A < 220 || rightStar.R <= rightStar.B)
+                        {
+                            ok = false; detail = "right irregular anchor has no solid warm star, mode=" + mode + " pixel=" + rightStar;
+                        }
+                        if (outsideShoulder.A != 0)
+                        {
+                            ok = false; detail = "right irregular shoulder spilled glow outside contour, mode=" + mode + " pixel=" + outsideShoulder;
+                        }
+                        mouse.Clear(Color.Transparent);
+                        FavoriteVisual.DrawIrregular(mouse, rightButton, rightFace, FavoriteVisualState.HoverHint, false);
+                        if (anchorBitmap.GetPixel(295, 25).A != 0)
+                        {
+                            ok = false; detail = "right irregular Alt hint spilled outside contour, mode=" + mode;
+                        }
+                    }
+                }
+            }
+            catch (Exception ex) { ok = false; detail = ex.GetType().Name + ": " + ex.Message; }
+            finally { Theme.Apply(false); }
+            Check("favorite painter renders every state and reveal in light and dark themes", ok, detail);
+            try
+            {
+                Theme.Apply(true);
+                Check("V1 dark palette: muted brass resting, champagne only when engaged",
+                    FavoriteVisual.RestLine == Color.FromArgb(194, 163, 110)
+                    && FavoriteVisual.EngagedLine == Color.FromArgb(240, 209, 142)
+                    && FavoriteVisual.StarFill == Color.FromArgb(210, 178, 116)
+                    && FavoriteVisual.StarFacet == Color.FromArgb(241, 224, 180)
+                    && FavoriteVisual.EngagedStar == Color.FromArgb(231, 200, 131)
+                    && FavoriteVisual.EngagedFacet == Color.FromArgb(255, 241, 200)
+                    && FavoriteVisual.HintColor == Color.FromArgb(215, 183, 122)
+                    && FavoriteVisual.Glow == Color.FromArgb(214, 163, 92)
+                    && FavoriteVisual.Tint == Color.FromArgb(214, 163, 92)
+                    && FavoriteVisual.EngagedGlow == Color.FromArgb(240, 194, 110)
+                    && FavoriteVisual.Ink == Color.FromArgb(38, 31, 21), "");
+                Theme.Apply(false);
+                Check("V1 light palette: luminous honey line/star and peach-apricot wash",
+                    FavoriteVisual.RestLine == Color.FromArgb(221, 160, 51)
+                    && FavoriteVisual.EngagedLine == Color.FromArgb(242, 163, 24)
+                    && FavoriteVisual.StarFill == Color.FromArgb(255, 190, 61)
+                    && FavoriteVisual.StarFacet == Color.FromArgb(255, 240, 176)
+                    && FavoriteVisual.EngagedStar == Color.FromArgb(255, 202, 74)
+                    && FavoriteVisual.EngagedFacet == Color.FromArgb(255, 248, 211)
+                    && FavoriteVisual.HintColor == Color.FromArgb(217, 152, 39)
+                    && FavoriteVisual.Glow == Color.FromArgb(255, 181, 46)
+                    && FavoriteVisual.Tint == Color.FromArgb(255, 173, 92)
+                    && FavoriteVisual.EngagedGlow == Color.FromArgb(255, 173, 36)
+                    && FavoriteVisual.Ink == Color.FromArgb(166, 102, 13), "");
+
+                RectangleF probeFace = new RectangleF(20f, 16f, 160f, 72f);
+                using (Bitmap back = new Bitmap(200, 110, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+                using (Bitmap front = new Bitmap(200, 110, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+                using (Graphics gb = Graphics.FromImage(back))
+                using (Graphics gf = Graphics.FromImage(front))
+                using (GraphicsPath probePath = Theme.Rounded(probeFace, 10f))
+                {
+                    gb.Clear(Color.Transparent);
+                    gf.Clear(Color.Transparent);
+                    FavoriteVisual.DrawBackdrop(gb, probePath, probeFace, FavoriteVisualState.Resting);
+                    FavoriteVisual.DrawForeground(gf, probePath, probeFace, FavoriteVisualState.Resting);
+                    // The wash is translucent and never paints the opaque star; the foreground
+                    // carries the solid marker. This is what lets labels sit above the wash.
+                    Color washed = back.GetPixel(100, 58);
+                    Color starArea = back.GetPixel(168, 28);
+                    Color fgTextArea = front.GetPixel(100, 52);
+                    Color fgStar = front.GetPixel(168, 28);
+                    Check("V1 split painter: translucent wash underneath, opaque foreground marker only",
+                        washed.A >= 50 && washed.A <= 70 && starArea.A >= 50 && starArea.A <= 80
+                        && fgTextArea.A == 0 && fgStar.A >= 220,
+                        "wash=" + washed.A + "/" + starArea.A + " front=" + fgTextArea.A + "/" + fgStar.A);
+                }
+
+                Theme.Apply(true);
+                using (Bitmap back = new Bitmap(200, 110, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+                using (Graphics gb = Graphics.FromImage(back))
+                using (GraphicsPath probePath = Theme.Rounded(probeFace, 10f))
+                {
+                    gb.Clear(Color.Transparent);
+                    FavoriteVisual.DrawBackdrop(gb, probePath, probeFace, FavoriteVisualState.Resting);
+                    Color washed = back.GetPixel(100, 58);
+                    Color starArea = back.GetPixel(168, 28);
+                    Check("V1 dark resting wash stays near 9 percent and does not paint the star",
+                        washed.A >= 18 && washed.A <= 26 && starArea.A >= 18 && starArea.A <= 26, "alpha=" + washed.A + "/" + starArea.A);
+                }
+                Check("V1 palette and split-layer probes execute", true, "");
+            }
+            catch (Exception ex) { Check("V1 palette and split-layer probes execute", false, ex.GetType().Name + ": " + ex.Message); }
+            finally { Theme.Apply(false); }
+            try
+            {
+                Cursor sparkle = FavoriteVisual.SparkleCursor;
+                Check("favorite sparkle cursor can be created", sparkle != null && sparkle.Handle != IntPtr.Zero, "");
+            }
+            catch (Exception ex) { Check("favorite sparkle cursor can be created", false, ex.GetType().Name + ": " + ex.Message); }
+        }
+
+        private static void TestInterfaceTheme()
+        {
+            try
+            {
+                Theme.Apply(true);
+                bool dark = Theme.Background.R == 12 && Theme.Background.G == 24 && Theme.Background.B == 33
+                    && Theme.SidebarTop.R == 7 && Theme.SidebarTop.G == 18 && Theme.SidebarTop.B == 25
+                    && Theme.Surface.R == 19 && Theme.Surface.G == 37 && Theme.Surface.B == 50
+                    && Theme.SurfaceAlt.R == 29 && Theme.SurfaceAlt.G == 54 && Theme.SurfaceAlt.B == 70
+                    && Theme.Field.R == 11 && Theme.Field.G == 24 && Theme.Field.B == 34
+                    && Theme.TextPrimary.R == 242 && Theme.TextPrimary.G == 248 && Theme.TextPrimary.B == 247
+                    && Theme.TextSecondary.R == 168 && Theme.TextSecondary.G == 193 && Theme.TextSecondary.B == 202
+                    && Theme.TextTertiary.R == 122 && Theme.TextTertiary.G == 152 && Theme.TextTertiary.B == 165
+                    && Theme.Accent.R == 78 && Theme.Accent.G == 217 && Theme.Accent.B == 196
+                    && Theme.OnAccent.R == 5 && Theme.OnAccent.G == 43 && Theme.OnAccent.B == 41
+                    && Theme.AccentSoft.R == 22 && Theme.AccentSoft.G == 61 && Theme.AccentSoft.B == 64
+                    && Theme.NavActive.R == 23 && Theme.NavActive.G == 61 && Theme.NavActive.B == 64
+                    && Theme.NavActiveIcon.R == 78 && Theme.NavActiveIcon.G == 217 && Theme.NavActiveIcon.B == 196
+                    && Theme.Row.R == 21 && Theme.Row.G == 43 && Theme.Row.B == 56
+                    && Theme.RowSelected.R == 23 && Theme.RowSelected.G == 59 && Theme.RowSelected.B == 62
+                    && Theme.RowSelectedBorder.R == 46 && Theme.RowSelectedBorder.G == 117 && Theme.RowSelectedBorder.B == 109
+                    && Theme.ToggleKnob.R == 243 && Theme.ToggleKnob.G == 251 && Theme.ToggleKnob.B == 249
+                    && Theme.KeyBoundEdge.R == 73 && Theme.KeyBoundEdge.G == 189 && Theme.KeyBoundEdge.B == 178
+                    && Theme.KeyBoundText.R == 209 && Theme.KeyBoundText.G == 245 && Theme.KeyBoundText.B == 239
+                    && Theme.KeyBoundAction.R == 114 && Theme.KeyBoundAction.G == 227 && Theme.KeyBoundAction.B == 210
+                    && Theme.Success.R == 98 && Theme.Success.G == 214 && Theme.Success.B == 162
+                    && Theme.Warning.R == 242 && Theme.Warning.G == 198 && Theme.Warning.B == 108
+                    && Theme.Danger.R == 255 && Theme.Danger.G == 143 && Theme.Danger.B == 159
+                    && Theme.DangerSoft.R == 58 && Theme.DangerSoft.G == 32 && Theme.DangerSoft.B == 40
+                    && Theme.SuccessSoft.R == 22 && Theme.SuccessSoft.G == 51 && Theme.SuccessSoft.B == 44
+                    && Theme.WarningSoft.R == 58 && Theme.WarningSoft.G == 51 && Theme.WarningSoft.B == 32;
+                Check("Tidal Obsidian palette: layered blue-ink surfaces, porcelain ink and sea-glass focus", dark, "");
+                Check("bound key painter keeps name, action and edge on the dark calibrated roles",
+                    KeyVisual.EdgeColor(false, true, false, false) == Theme.KeyBoundEdge
+                    && KeyVisual.TextColor(false, true, false, false) == Theme.KeyBoundText
+                    && KeyVisual.ActionColor(false, true, false, false) == Theme.KeyBoundAction, "");
+
+                Label tokenLabel = Theme.MakeLine("palette token probe", Theme.Caption, Theme.TextPrimary, 0, 0, 180);
+                Theme.Apply(false);
+                Check("theme switch follows existing labels through the expanded role table",
+                    tokenLabel.ForeColor.R == 18 && tokenLabel.ForeColor.G == 39 && tokenLabel.ForeColor.B == 48, "");
+                tokenLabel.Dispose();
+                bool light = Theme.Background.R == 234 && Theme.Background.G == 242 && Theme.Background.B == 244
+                    && Theme.SidebarTop.R == 215 && Theme.SidebarTop.G == 231 && Theme.SidebarTop.B == 236
+                    && Theme.Surface.R == 255 && Theme.Surface.G == 255 && Theme.Surface.B == 255
+                    && Theme.SurfaceAlt.R == 227 && Theme.SurfaceAlt.G == 239 && Theme.SurfaceAlt.B == 242
+                    && Theme.Field.R == 255 && Theme.Field.G == 255 && Theme.Field.B == 255
+                    && Theme.TextPrimary.R == 18 && Theme.TextPrimary.G == 39 && Theme.TextPrimary.B == 48
+                    && Theme.TextSecondary.R == 72 && Theme.TextSecondary.G == 99 && Theme.TextSecondary.B == 110
+                    && Theme.TextTertiary.R == 113 && Theme.TextTertiary.G == 139 && Theme.TextTertiary.B == 150
+                    && Theme.Accent.R == 8 && Theme.Accent.G == 127 && Theme.Accent.B == 117
+                    && Theme.OnAccent.R == 255 && Theme.OnAccent.G == 255 && Theme.OnAccent.B == 255
+                    && Theme.AccentSoft.R == 216 && Theme.AccentSoft.G == 241 && Theme.AccentSoft.B == 237
+                    && Theme.NavActive.R == 8 && Theme.NavActive.G == 127 && Theme.NavActive.B == 117
+                    && Theme.NavActiveText.R == 255 && Theme.NavActiveText.G == 255 && Theme.NavActiveText.B == 255
+                    && Theme.Row.R == 247 && Theme.Row.G == 250 && Theme.Row.B == 251
+                    && Theme.RowSelected.R == 223 && Theme.RowSelected.G == 242 && Theme.RowSelected.B == 238
+                    && Theme.RowSelectedBorder.R == 117 && Theme.RowSelectedBorder.G == 197 && Theme.RowSelectedBorder.B == 186
+                    && Theme.ToggleKnob.R == 255 && Theme.ToggleKnob.G == 255 && Theme.ToggleKnob.B == 255
+                    && Theme.KeyBoundEdge.R == 85 && Theme.KeyBoundEdge.G == 183 && Theme.KeyBoundEdge.B == 171
+                    && Theme.KeyBoundText.R == 11 && Theme.KeyBoundText.G == 94 && Theme.KeyBoundText.B == 91
+                    && Theme.KeyBoundAction.R == 10 && Theme.KeyBoundAction.G == 129 && Theme.KeyBoundAction.B == 119
+                    && Theme.Success.R == 10 && Theme.Success.G == 124 && Theme.Success.B == 89
+                    && Theme.Warning.R == 152 && Theme.Warning.G == 91 && Theme.Warning.B == 8
+                    && Theme.Danger.R == 185 && Theme.Danger.G == 56 && Theme.Danger.B == 72
+                    && Theme.DangerSoft.R == 252 && Theme.DangerSoft.G == 235 && Theme.DangerSoft.B == 237
+                    && Theme.SuccessSoft.R == 225 && Theme.SuccessSoft.G == 244 && Theme.SuccessSoft.B == 234
+                    && Theme.WarningSoft.R == 255 && Theme.WarningSoft.G == 243 && Theme.WarningSoft.B == 217;
+                Check("Morning Porcelain palette: mist surfaces, ink-teal copy and deep-pine focus", light, "");
+                Check("bound key painter keeps name, action and edge on the light calibrated roles",
+                    KeyVisual.EdgeColor(false, true, false, false) == Theme.KeyBoundEdge
+                    && KeyVisual.TextColor(false, true, false, false) == Theme.KeyBoundText
+                    && KeyVisual.ActionColor(false, true, false, false) == Theme.KeyBoundAction, "");
+            }
+            catch (Exception ex) { Check("Tidal Layers palette probes execute", false, ex.GetType().Name + ": " + ex.Message); }
+            finally { Theme.Apply(false); }
         }
 
         private static void TestPlugins()
