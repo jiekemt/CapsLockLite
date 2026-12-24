@@ -95,6 +95,23 @@ namespace CapsLockLite
             }
             TextRenderer.DrawText(g, text, font, textRect, fore, textFlags);
         }
+
+        /// <summary>Single-line ellipsis that can sit in front of a compact type bubble.</summary>
+        public static string Ellipsize(string text, Font font, int maxWidth)
+        {
+            if (string.IsNullOrEmpty(text) || maxWidth <= 0) return "";
+            if (Theme.Measure(text, font).Width <= maxWidth) return text;
+            const string ellipsis = "…";
+            if (Theme.Measure(ellipsis, font).Width > maxWidth) return "";
+            int low = 0, high = text.Length;
+            while (low < high)
+            {
+                int mid = (low + high + 1) / 2;
+                if (Theme.Measure(text.Substring(0, mid) + ellipsis, font).Width <= maxWidth) low = mid;
+                else high = mid - 1;
+            }
+            return low <= 0 ? ellipsis : text.Substring(0, low).TrimEnd() + ellipsis;
+        }
     }
 
     /// <summary>Row for one key mapping in the main list.</summary>
@@ -413,12 +430,14 @@ namespace CapsLockLite
         private readonly Macro _macro;
         private readonly int _bound;
         private readonly bool _running;
+        private readonly string _runningPhase;
 
-        public MacroListItem(Macro macro, int bound, bool running)
+        public MacroListItem(Macro macro, int bound, bool running, string runningPhase)
         {
             _macro = macro;
             _bound = bound;
             _running = running;
+            _runningPhase = runningPhase ?? "";
         }
 
         public Macro Macro { get { return _macro; } }
@@ -439,12 +458,39 @@ namespace CapsLockLite
             int textX = bounds.X + Theme.S(16);
             int textWidth = Math.Max(Theme.S(60), countRect.X - Theme.S(12) - textX);
 
-            string meta = _macro.StepCount + " 个动作";
+            string meta;
+            if (_macro.IsHighOrder)
+            {
+                int press = _macro.PressSteps == null ? 0 : _macro.PressSteps.Count;
+                int hold = _macro.HoldSteps == null ? 0 : _macro.HoldSteps.Count;
+                int release = _macro.ReleaseSteps == null ? 0 : _macro.ReleaseSteps.Count;
+                meta = "按下 " + press + " · 按住 " + hold + " · 抬起 " + release + " 个动作";
+            }
+            else meta = _macro.StepCount + " 个动作";
             if (_macro.RestoreCursor) meta += "  ·  返回原位";
             if (!string.IsNullOrEmpty(_macro.Note)) meta += "  ·  " + _macro.Note;
-            Theme.DrawText(g, _macro.Name, Theme.BodyStrong,
-                new Rectangle(textX, bounds.Y + Theme.S(6), textWidth, Theme.S(22)),
-                Theme.TextPrimary, TextFormatFlags.EndEllipsis | TextFormatFlags.PreserveGraphicsClipping);
+            string displayName = _macro.Name ?? "";
+            if (_macro.IsHighOrder)
+            {
+                const int badgeWidth = 50;
+                const int badgeGap = 8;
+                int nameWidth = Math.Max(0, textWidth - Theme.S(badgeWidth) - Theme.S(badgeGap));
+                displayName = RowPaint.Ellipsize(displayName, Theme.BodyStrong, nameWidth);
+                Theme.DrawText(g, displayName, Theme.BodyStrong,
+                    new Rectangle(textX, bounds.Y + Theme.S(6), nameWidth, Theme.S(22)),
+                    Theme.TextPrimary, TextFormatFlags.EndEllipsis | TextFormatFlags.PreserveGraphicsClipping);
+                int nameWidthUsed = Theme.Measure(displayName, Theme.BodyStrong).Width;
+                Rectangle badge = new Rectangle(textX + nameWidthUsed + Theme.S(badgeGap),
+                    bounds.Y + Theme.S(7), Theme.S(badgeWidth), Theme.S(20));
+                RowPaint.Chip(g, badge, "高阶", Theme.CaptionStrong, Theme.AccentSoft,
+                    Theme.Alpha(Theme.Accent, 110), Theme.Accent);
+            }
+            else
+            {
+                Theme.DrawText(g, displayName, Theme.BodyStrong,
+                    new Rectangle(textX, bounds.Y + Theme.S(6), textWidth, Theme.S(22)),
+                    Theme.TextPrimary, TextFormatFlags.EndEllipsis | TextFormatFlags.PreserveGraphicsClipping);
+            }
             Theme.DrawText(g, meta, Theme.Caption,
                 new Rectangle(textX, bounds.Y + Theme.S(28), textWidth, Theme.S(20)),
                 Theme.TextTertiary, TextFormatFlags.EndEllipsis | TextFormatFlags.PreserveGraphicsClipping);
@@ -455,7 +501,7 @@ namespace CapsLockLite
 
             if (_running)
             {
-                RowPaint.Chip(g, usedRect, "运行中", Theme.Caption,
+                RowPaint.Chip(g, usedRect, string.IsNullOrEmpty(_runningPhase) ? "运行中" : "运行中 · " + _runningPhase, Theme.Caption,
                     Theme.AccentSoft, Theme.Alpha(Theme.Accent, 110), Theme.Accent);
             }
             else if (_bound > 0)
@@ -476,14 +522,16 @@ namespace CapsLockLite
     {
         private readonly MacroStep _step;
         private readonly bool _missing;
+        private readonly ActionDef _def;
 
         /// <summary>1-based position of this step in the list; refreshed on every rebuild.</summary>
         public int StepNumber { get; set; }
 
-        public MacroStepListItem(MacroStep step, bool missing)
+        public MacroStepListItem(MacroStep step, bool missing, ActionDef def)
         {
             _step = step;
             _missing = missing;
+            _def = def;
         }
 
         public MacroStep Step { get { return _step; } }
@@ -520,30 +568,48 @@ namespace CapsLockLite
                 TextFormatFlags.PreserveGraphicsClipping);
 
             int textX = bounds.X + Theme.S(74);
-            bool macroStep = ActionCatalog.IsMacroActionId(_step.Action);
-            if (macroStep)
-            {
-                Rectangle chipRect = new Rectangle(textX, bounds.Y + (bounds.Height - Theme.S(20)) / 2,
-                    Theme.S(34), Theme.S(20));
-                RowPaint.Chip(g, chipRect, "宏", Theme.Caption,
-                    Theme.AccentSoft, Theme.Alpha(Theme.Accent, 110), Theme.Accent);
-                textX = chipRect.Right + Theme.S(10);
-            }
-
+            bool macroStep = _def != null && _def.IsMacro;
             int textWidth = Math.Max(Theme.S(40), paramRect.X - Theme.S(10) - textX);
             string note = (_step.Note ?? "").Trim();
             // A named step shows only the user's label in the action column: the name
             // replaces the action text instead of stacking on top of it. The parameter
             // column keeps showing the real value either way.
             string label = note.Length > 0 ? note : ActionCatalog.Describe(_step.Action, _step.Param);
-            Theme.DrawText(g, label, note.Length > 0 ? Theme.BodyStrong : Theme.Body,
-                new Rectangle(textX, bounds.Y, textWidth, bounds.Height),
-                _missing ? Theme.Danger : Theme.TextPrimary,
-                TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis |
-                TextFormatFlags.PreserveGraphicsClipping);
+            Font labelFont = note.Length > 0 ? Theme.BodyStrong : Theme.Body;
+            Color labelColor = _missing ? Theme.Danger : Theme.TextPrimary;
+            if (macroStep)
+            {
+                // The type stands after the name, never before it. Trim only the
+                // action column so a long name can never push the bubble away.
+                const int chipWidth = 58;
+                const int chipGap = 8;
+                int labelMax = Math.Max(0, textWidth - Theme.S(chipWidth) - Theme.S(chipGap));
+                string visible = RowPaint.Ellipsize(label, labelFont, labelMax);
+                Theme.DrawText(g, visible, labelFont,
+                    new Rectangle(textX, bounds.Y, labelMax, bounds.Height), labelColor,
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.PreserveGraphicsClipping);
+                int used = Math.Min(labelMax, Theme.Measure(visible, labelFont).Width);
+                Rectangle chipRect = new Rectangle(textX + used + Theme.S(chipGap),
+                    bounds.Y + (bounds.Height - Theme.S(20)) / 2, Theme.S(chipWidth), Theme.S(20));
+                RowPaint.Chip(g, chipRect, _def.IsHighOrderMacro ? "高阶宏" : "标准宏", Theme.CaptionStrong,
+                    Theme.AccentSoft, Theme.Alpha(Theme.Accent, 110), Theme.Accent);
+            }
+            else
+            {
+                Theme.DrawText(g, label, labelFont,
+                    new Rectangle(textX, bounds.Y, textWidth, bounds.Height), labelColor,
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.PreserveGraphicsClipping);
+            }
 
             string param = _step.Param ?? "";
-            if (param.Length > 0 && !macroStep)
+            if (macroStep)
+            {
+                if (_def.MacroStepCount > 0)
+                    Theme.DrawText(g, _def.MacroStepCount + " 个步骤", Theme.Caption,
+                        new Rectangle(paramRect.X, bounds.Y, paramRect.Width, bounds.Height), Theme.TextTertiary,
+                        TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.PreserveGraphicsClipping);
+            }
+            else if (param.Length > 0)
             {
                 Theme.DrawText(g, param, Theme.Caption,
                     new Rectangle(paramRect.X, bounds.Y, paramRect.Width, bounds.Height),

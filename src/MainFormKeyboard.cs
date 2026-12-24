@@ -187,8 +187,10 @@ namespace CapsLockLite
             _keyboard.LayoutHeight = fullHeight;
             // Trailing content: caps keep their final geometry and descend by
             // a small amount toward the bottom fold while the frame leads.
-            _keyboard.VerticalOffset = CardFoldMotion.KeyboardTrailDown(
-                _keyboardProgress, Theme.SF(CardFoldMotion.KeyboardTrailLogical));
+            // The cached fold frame translates on whole pixels; use the same
+            // step for live frames so the two paths never disagree by a pixel.
+            _keyboard.VerticalOffset = (float)Math.Round(CardFoldMotion.KeyboardTrailDown(
+                _keyboardProgress, Theme.SF(CardFoldMotion.KeyboardTrailLogical)));
             _keyboard.RevealHeight = visible;
             _keyboard.SetBounds(0, 0, width, visible);
             _keyboardHost.SetBounds(0, headerTop, width, visible);
@@ -251,7 +253,7 @@ namespace CapsLockLite
                 _mousePad.FoldEnergy = CardFoldMotion.Energy(springVelocity);
                 _mousePad.FoldInteractive = _mouseAnim == null && _mouseExpanded && _mouseProgress >= 0.9999f;
             }
-            if (_shellReady) LayoutKeysPage();
+            if (_shellReady) LayoutKeysAnimationFrame();
         }
 
         private void DisposeMouseAnimation()
@@ -279,10 +281,13 @@ namespace CapsLockLite
                 _keyboardAnim.Cancel();
                 _keyboardAnim = null;
             }
+            bool willAnimate = Motion.AnimationsEnabled &&
+                (Math.Abs(target - _keyboardProgress) >= 0.00005f || Math.Abs(initialVelocity) >= 0.0005f);
             if (_keyboard != null)
             {
                 _keyboard.CancelDrag();
                 _keyboard.FoldInteractive = false;
+                if (willAnimate) _keyboard.BeginFoldTransition();
             }
             MotionHandle handle = Motion.AnimateSpring(_keyboardProgress, target, initialVelocity,
                 CardFoldSpring.DefaultOmega, CardFoldSpring.DefaultDamping,
@@ -291,6 +296,7 @@ namespace CapsLockLite
                 {
                     _keyboardAnim = null;
                     ApplyKeyboardProgress(target, 0f);
+                    if (_keyboard != null) _keyboard.EndFoldTransition();
                 });
             if (!handle.Cancelled) _keyboardAnim = handle;
         }
@@ -311,7 +317,7 @@ namespace CapsLockLite
                 _keyboardHeader.ChevronProgress = shown;
                 _keyboardHeader.Invalidate();
             }
-            if (_shellReady) LayoutKeysPage();
+            if (_shellReady) LayoutKeysAnimationFrame();
         }
 
         private void DisposeKeyboardAnimation()
@@ -321,6 +327,7 @@ namespace CapsLockLite
                 _keyboardAnim.Cancel();
                 _keyboardAnim = null;
             }
+            if (_keyboard != null) _keyboard.EndFoldTransition();
         }
 
 

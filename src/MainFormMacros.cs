@@ -184,7 +184,8 @@ namespace CapsLockLite
                 if (query.Length > 0 && !MacroMatches(macro, query)) continue;
                 bool running = _macroRunner != null && _macroRunner.IsRunning
                     && string.Equals(_macroRunner.RunningName, macro.Name, StringComparison.CurrentCulture);
-                rows.Add(new MacroListItem(macro, BoundCountFor(macro), running));
+                string runningPhase = running && _macroRunner != null ? _macroRunner.RunningPhase : null;
+                rows.Add(new MacroListItem(macro, BoundCountFor(macro), running, runningPhase));
                 if (leadId != null && leadId == macro.Id) lead = rows.Count - 1;
                 if (leadId != null && keep.Contains(macro.Id)) restore.Add(rows.Count - 1);
             }
@@ -205,9 +206,10 @@ namespace CapsLockLite
                 return true;
             if (macro.Note != null && macro.Note.IndexOf(query, StringComparison.CurrentCultureIgnoreCase) >= 0)
                 return true;
-            for (int i = 0; i < macro.Steps.Count; i++)
+            foreach (MacroStep step in macro.AllSteps)
             {
-                string text = ActionCatalog.Describe(macro.Steps[i].Action, macro.Steps[i].Param);
+                if (step == null) continue;
+                string text = ActionCatalog.Describe(step.Action, step.Param);
                 if (text != null && text.IndexOf(query, StringComparison.CurrentCultureIgnoreCase) >= 0)
                     return true;
             }
@@ -254,7 +256,8 @@ namespace CapsLockLite
             if (_macroRunButton == null) return;
             bool running = _macroRunner != null && _macroRunner.IsRunning;
             int selected = _macroList == null ? 0 : _macroList.SelectedCount;
-            _macroRunButton.Enabled = selected == 1 && !running;
+            Macro current = SelectedMacro;
+            _macroRunButton.Enabled = selected == 1 && current != null && !current.IsHighOrder && !running;
             _macroStopButton.Enabled = running;
             if (_macroStopButton.Enabled && _macroList != null) _macroList.Invalidate();
         }
@@ -274,8 +277,19 @@ namespace CapsLockLite
 
         private void NewMacro()
         {
+            NewMacroCore(false);
+        }
+
+        private void NewHighOrderMacro()
+        {
+            NewMacroCore(true);
+        }
+
+        private void NewMacroCore(bool highOrder)
+        {
             Macro draft = new Macro();
-            draft.Name = MacroLibrary.UniqueName(_settings.Macros, "新建宏");
+            if (highOrder) draft.Kind = MacroKinds.HighOrder;
+            draft.Name = MacroLibrary.UniqueName(_settings.Macros, highOrder ? "新建高阶宏" : "新建宏");
             MacroEditorForm editor = new MacroEditorForm(draft, _settings.Macros, true);
             if (editor.ShowDialog(this) != DialogResult.OK || editor.Result == null) return;
             Macro created = editor.Result;
@@ -284,7 +298,8 @@ namespace CapsLockLite
             MacroLibrary.RefreshCatalog(_settings.Macros);
             SaveAndApply();
             RefreshMacros();
-            ShowStatus("已创建宏“" + created.Name + "”，可在动作里选择它。", MInfoSeverity.Success);
+            ShowStatus((created.IsHighOrder ? "已创建高阶宏“" : "已创建宏“") + created.Name
+                + (created.IsHighOrder ? "”，可为它绑定触发键。" : "”，可在动作里选择它。"), MInfoSeverity.Success);
             SelectMacro(created.Id);
         }
 
@@ -302,7 +317,11 @@ namespace CapsLockLite
             Macro edited = editor.Result;
             macro.Name = edited.Name;
             macro.Note = edited.Note;
+            macro.Kind = edited.Kind;
             macro.Steps = edited.Steps;
+            macro.PressSteps = edited.PressSteps;
+            macro.HoldSteps = edited.HoldSteps;
+            macro.ReleaseSteps = edited.ReleaseSteps;
             // The editor owns the whole macro; copying only the visible fields used to
             // drop the restore-cursor option when an existing macro was edited.
             macro.RestoreCursor = edited.RestoreCursor;
@@ -340,6 +359,11 @@ namespace CapsLockLite
             if (_macroList.SelectedCount > 1)
             {
                 ShowStatus("请先选中一个宏再运行", MInfoSeverity.Info);
+                return;
+            }
+            if (macro.IsHighOrder)
+            {
+                ShowStatus("高阶宏只能由快捷键触发，不能手动运行；请为它设置触发键。", MInfoSeverity.Info);
                 return;
             }
             // One macro at a time: running a second one would either stop the first
@@ -422,12 +446,22 @@ namespace CapsLockLite
 
         private void ExportMacros(bool all)
         {
-            List<Macro> list = all ? new List<Macro>(_settings.Macros) : SelectedMacros;
-            list.RemoveAll(delegate(Macro m) { return m == null; });
-            if (list.Count == 0)
+            List<Macro> roots = all ? new List<Macro>(_settings.Macros) : SelectedMacros;
+            roots.RemoveAll(delegate(Macro m) { return m == null; });
+            if (roots.Count == 0)
             {
                 ShowStatus(all ? "还没有可导出的宏" : "请先选中要导出的宏", MInfoSeverity.Info);
                 return;
+            }
+            List<string> missing;
+            List<Macro> list = MacroLibrary.CollectForExport(_settings.Macros, roots, out missing);
+            if (missing.Count > 0)
+            {
+                string names = string.Join("\r\n", missing.ToArray());
+                if (!MDialog.Confirm(this, "缺少引用的宏",
+                    "以下被引用的宏不在当前宏列表中：\r\n\r\n" + names
+                    + "\r\n\r\n仍可导出；导入这份文件后，这些步骤会显示为缺失的宏。是否继续？",
+                    "继续导出", "取消", MDialogKind.Warning)) return;
             }
             SaveFileDialog dialog = new SaveFileDialog();
             dialog.Title = "导出宏";
@@ -479,6 +513,14 @@ namespace CapsLockLite
                 MDialog.Tell(this, "没有宏", "文件里没有任何宏动作。", MDialogKind.Info);
                 return;
             }
+            List<Macro> prepared;
+            string importError = MacroLibrary.PrepareImport(_settings.Macros, loaded, out prepared);
+            if (importError != null)
+            {
+                MDialog.Tell(this, "导入失败", "宏文件的内容无效，没有导入任何宏。\r\n\r\n" + importError, MDialogKind.Error);
+                return;
+            }
+            loaded = prepared;
             if (!MDialog.Confirm(this, "导入宏",
                 "将导入 " + loaded.Count + " 个宏，并自动重命名以避免与现有宏重名。",
                 "导入", "取消", MDialogKind.Info))
@@ -488,7 +530,6 @@ namespace CapsLockLite
             for (int i = 0; i < loaded.Count; i++)
             {
                 Macro macro = loaded[i];
-                macro.Id = Guid.NewGuid().ToString("N");
                 macro.Name = MacroLibrary.UniqueName(_settings.Macros, macro.Name);
                 macro.ImportedFrom = System.IO.Path.GetFileName(dialog.FileName);
                 _settings.Macros.Add(macro);
@@ -534,7 +575,8 @@ namespace CapsLockLite
             bool single = picked.Count == 1;
             bool running = _macroRunner != null && _macroRunner.IsRunning;
             menu.AddItem("编辑…", "Enter", delegate { EditSelectedMacro(); }, single);
-            menu.AddItem("运行", "Ctrl+R", delegate { RunSelectedMacro(); }, single && !running);
+            menu.AddItem("运行", "Ctrl+R", delegate { RunSelectedMacro(); },
+                single && !running && !picked[0].IsHighOrder);
             menu.AddSeparator();
             menu.AddItem("复制副本", "Ctrl+D", delegate { DuplicateSelectedMacros(); });
             menu.AddItem(single ? "导出…" : "导出选中 (" + picked.Count + ")…", null,
@@ -544,6 +586,7 @@ namespace CapsLockLite
             menu.AddSeparator();
             menu.AddItem("全选", "Ctrl+A", delegate { _macroList.SelectAll(); }, _macroList.Items.Count > 0);
             //menu.AddItem("新建宏", "Ctrl+N", delegate { NewMacro(); });
+            menu.AddItem("新建高阶宏…", null, delegate { NewHighOrderMacro(); });
             menu.ShowAt(Cursor.Position);
         }
 
@@ -551,6 +594,7 @@ namespace CapsLockLite
         {
             MPopupMenu menu = new MPopupMenu();
             menu.AddItem("新建宏", "Ctrl+N", delegate { NewMacro(); });
+            menu.AddItem("新建高阶宏…", null, delegate { NewHighOrderMacro(); });
             menu.AddItem("导入宏…", null, delegate { ImportMacros(); });
             menu.AddItem("导出全部…", null, delegate { ExportMacros(true); }, _settings.Macros.Count > 0);
             menu.AddSeparator();
@@ -564,10 +608,12 @@ namespace CapsLockLite
         {
             MPopupMenu menu = new MPopupMenu();
             menu.AddItem("新建宏", "Ctrl+N", delegate { NewMacro(); });
+            menu.AddItem("新建高阶宏…", null, delegate { NewHighOrderMacro(); });
             menu.AddItem("导入宏…", null, delegate { ImportMacros(); });
             menu.AddItem("导出全部…", null, delegate { ExportMacros(true); }, _settings.Macros.Count > 0);
             menu.AddSeparator();
-            menu.AddItem("运行选中", "Ctrl+R", delegate { RunSelectedMacro(); }, SelectedMacro != null);
+            menu.AddItem("运行选中", "Ctrl+R", delegate { RunSelectedMacro(); },
+                SelectedMacro != null && !SelectedMacro.IsHighOrder);
             menu.AddItem("结束运行", null, delegate { StopMacro(); },
                 _macroRunner != null && _macroRunner.IsRunning);
             menu.AddSeparator();

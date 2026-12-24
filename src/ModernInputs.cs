@@ -764,7 +764,9 @@ namespace CapsLockLite
                 _caret = SelStart;
                 _selectionAnchor = -1;
             }
-            if (text.Length < 5) text = text.Insert(_caret, c.ToString());
+            // The editable digit count follows the current upper bound (600000 needs six).
+            int maxDigits = Math.Max(1, _maximum.ToString().Length);
+            if (text.Length < maxDigits) text = text.Insert(_caret, c.ToString());
             else { _edit = text; _replaceOnType = false; Invalidate(); return; }
             _edit = text;
             _caret++;

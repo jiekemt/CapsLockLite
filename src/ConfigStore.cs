@@ -308,7 +308,7 @@ namespace CapsLockLite
         public static void Normalize(AppSettings settings)
         {
             if (settings.ConfigVersion < 2) MigrateToVersion2(settings);
-            settings.ConfigVersion = 7;
+            settings.ConfigVersion = 8;
             // One-time migration from the old bool: legacy files have no ThemeId
             // and keep their approved dark/light choice. New writes always carry
             // the named theme, and DarkMode remains a derived compatibility mirror.
@@ -536,32 +536,68 @@ namespace CapsLockLite
                 if (macro.Name.Length > 60) macro.Name = macro.Name.Substring(0, 60);
                 if (macro.Note == null) macro.Note = "";
                 if (macro.Steps == null) macro.Steps = new List<MacroStep>();
+                if (macro.PressSteps == null) macro.PressSteps = new List<MacroStep>();
+                if (macro.HoldSteps == null) macro.HoldSteps = new List<MacroStep>();
+                if (macro.ReleaseSteps == null) macro.ReleaseSteps = new List<MacroStep>();
 
-                List<MacroStep> steps = new List<MacroStep>();
-                for (int s = 0; s < macro.Steps.Count && steps.Count < 500; s++)
+                // Missing Kind is the original flat macro. Unknown spellings are
+                // kept so import validation can explain why they are unsupported.
+                if (string.IsNullOrEmpty(macro.Kind)
+                    || string.Equals(macro.Kind, MacroKinds.Standard, StringComparison.OrdinalIgnoreCase))
+                    macro.Kind = MacroKinds.Standard;
+                else if (string.Equals(macro.Kind, MacroKinds.HighOrder, StringComparison.OrdinalIgnoreCase))
+                    macro.Kind = MacroKinds.HighOrder;
+
+                int budget = 500;
+                if (macro.IsHighOrder)
                 {
-                    MacroStep step = macro.Steps[s];
-                    if (step == null) continue;
-                    if (string.IsNullOrEmpty(step.Action)) step.Action = ActionCatalog.None;
-                    // Macro files are portable, so they can arrive with retired ids.
-                    ActionCatalog.MigrateKeySendStep(step);
-                    if (step.Param == null) step.Param = "";
-                    // The step name is the only free text here, so cap it before it
-                    // reaches the editor row and the config file.
-                    step.Note = step.Note == null ? "" : step.Note.Trim();
-                    if (step.Note.Length > 60) step.Note = step.Note.Substring(0, 60);
-                    if (step.DelayMs < 0) step.DelayMs = 0;
-                    if (step.DelayMs > 60000) step.DelayMs = 60000;
-                    if (step.Count < 1) step.Count = 1;
-                    if (step.Count > 999) step.Count = 999;
-                    if (step.HoldMs < -1) step.HoldMs = -1;
-                    if (step.HoldMs > 60000) step.HoldMs = 60000;
-                    steps.Add(step);
+                    // Normalize a malformed Kind=highOrder file that still carries
+                    // a flat list by treating that list as its press phase.
+                    if (macro.Steps.Count > 0)
+                    {
+                        macro.PressSteps.AddRange(macro.Steps);
+                        macro.Steps.Clear();
+                    }
+                    macro.PressSteps = NormalizeMacroSteps(macro.PressSteps, ref budget);
+                    macro.HoldSteps = NormalizeMacroSteps(macro.HoldSteps, ref budget);
+                    macro.ReleaseSteps = NormalizeMacroSteps(macro.ReleaseSteps, ref budget);
                 }
-                macro.Steps = steps;
+                else
+                {
+                    macro.Steps = NormalizeMacroSteps(macro.Steps, ref budget);
+                    // Only the active representation is meaningful for each kind.
+                    macro.PressSteps = new List<MacroStep>();
+                    macro.HoldSteps = new List<MacroStep>();
+                    macro.ReleaseSteps = new List<MacroStep>();
+                }
                 result.Add(macro);
             }
             return result;
+        }
+
+        private static List<MacroStep> NormalizeMacroSteps(List<MacroStep> source, ref int budget)
+        {
+            List<MacroStep> steps = new List<MacroStep>();
+            for (int s = 0; s < source.Count && budget > 0; s++)
+            {
+                MacroStep step = source[s];
+                if (step == null) continue;
+                if (string.IsNullOrEmpty(step.Action)) step.Action = ActionCatalog.None;
+                // Macro files are portable, so they can arrive with retired ids.
+                ActionCatalog.MigrateKeySendStep(step);
+                if (step.Param == null) step.Param = "";
+                step.Note = step.Note == null ? "" : step.Note.Trim();
+                if (step.Note.Length > 60) step.Note = step.Note.Substring(0, 60);
+                if (step.DelayMs < 0) step.DelayMs = 0;
+                if (step.DelayMs > 60000) step.DelayMs = 60000;
+                if (step.Count < 1) step.Count = 1;
+                if (step.Count > 999) step.Count = 999;
+                if (step.HoldMs < -1) step.HoldMs = -1;
+                if (step.HoldMs > MacroStep.MaxHoldMs) step.HoldMs = MacroStep.MaxHoldMs;
+                steps.Add(step);
+                budget--;
+            }
+            return steps;
         }
 
         /// <summary>

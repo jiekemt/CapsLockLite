@@ -109,11 +109,16 @@ namespace CapsLockLite
         private readonly HashSet<Keys> _swallowedModifiers = new HashSet<Keys>();
         private readonly HashSet<Keys> _downKeys = new HashSet<Keys>();
         private readonly HashSet<Keys> _swallowedKeys = new HashSet<Keys>();
+        // A key whose down was handed to the target while a high-order Hold was
+        // active owns its repeats and up until that physical press ends, even if Hold
+        // ends first. Re-swallowing them would leave the target's key held down.
+        private readonly HashSet<Keys> _passedThroughKeys = new HashSet<Keys>();
         private readonly HashSet<Keys> _heldBeforeCaps = new HashSet<Keys>();
         private readonly HashSet<Keys> _suppressedModifiers = new HashSet<Keys>();
         // Mouse buttons the Caps layer already consumed. Their up event must be
         // swallowed too, otherwise the target sees an unmatched button release.
         private readonly HashSet<Keys> _swallowedMouseButtons = new HashSet<Keys>();
+        private readonly HashSet<Keys> _passedThroughMouseButtons = new HashSet<Keys>();
         // Wheel messages arrive in arbitrary deltas (a precision touchpad sends
         // many small ones); accumulate until a whole 120 notch is reached so one
         // gesture fires one action instead of dozens.
@@ -152,6 +157,12 @@ namespace CapsLockLite
         private IntPtr _owner;
         private bool _capsDown;
         private bool _capsChordUsed;
+        private long _highOrderSequence;
+        private long _highOrderToken;
+        private Keys _highOrderKey = Keys.None;
+        // Set after the runner is built. True only during a live high-order Hold;
+        // read directly on the hook thread (no UI post or timer-shaped window).
+        private volatile Func<bool> _highOrderHoldProbe;
         // The first clean Caps tap waits for a second tap within LongPressMs
         // (now the double-tap window) before it performs TapAction.
         private DateTime _lastCapsTapAt = DateTime.MinValue;
@@ -239,6 +250,21 @@ namespace CapsLockLite
         public event Action<KeyMapping> HoldStarted;
         public event Action<KeyMapping> HoldRepeated;
         public event Action<KeyMapping> HoldEnded;
+
+        /// <summary>
+        /// A high-order binding is driven by its own press/release token. It does not
+        /// use auto-repeat: the runner schedules its 450/33 ms hold beats. The release
+        /// must still arrive after Caps was let go or the mapping was removed.
+        /// </summary>
+        public event Action<KeyMapping, long> HighOrderPressed;
+        public event Action<long> HighOrderReleased;
+        public event Action HighOrderCanceled;
+
+        internal Func<bool> HighOrderHoldProbe
+        {
+            get { return _highOrderHoldProbe; }
+            set { _highOrderHoldProbe = value; }
+        }
 
         public bool IsRunning { get { return _running; } }
         public bool ProcessInjected
@@ -346,8 +372,10 @@ namespace CapsLockLite
             {
                 // The physical key-up is what removes the entry, so a key still in
                 // the set is still held by the user even though GetAsyncKeyState
-                // reports the up we synthesized for the target.
+                // reports the up we synthesized for the target. Restoring its down
+                // also hands ownership of its later repeats and up back to the target.
                 if (!_physicalModifiers.Contains(key)) continue;
+                _swallowedModifiers.Remove(key);
                 SendKeyState(key, false);
             }
             _suppressedModifiers.Clear();
@@ -629,6 +657,14 @@ namespace CapsLockLite
         {
             if (mapping == null) return;
             StopRepeatOnly();
+            if (IsHighOrderMapping(mapping))
+            {
+                if (_highOrderToken != 0) return;
+                _highOrderToken = ++_highOrderSequence;
+                _highOrderKey = key;
+                if (HighOrderPressed != null) HighOrderPressed(mapping, _highOrderToken);
+                return;
+            }
 
             ChordEntry entry = FindChord(key);
             if (entry == null)
@@ -672,11 +708,48 @@ namespace CapsLockLite
             }
         }
 
+        private static bool IsHighOrderMapping(KeyMapping mapping)
+        {
+            if (mapping == null || string.IsNullOrEmpty(mapping.Action)) return false;
+            ActionDef def = ActionCatalog.Get(mapping.Action);
+            return def != null && def.IsHighOrderMacro;
+        }
+
+        /// <summary>
+        /// During a high-order Hold the trigger primary still belongs to the Caps layer.
+        /// Every other keyboard/mouse primary key and the wheel must be left to the
+        /// target so it cannot start a shortcut that interferes with the held macro.
+        /// </summary>
+        private bool IsOtherPrimaryPassThrough(Keys key)
+        {
+            if (_highOrderToken == 0 || key == _highOrderKey) return false;
+            Func<bool> probe = _highOrderHoldProbe;
+            return probe != null && probe();
+        }
+
+        private void ReleaseHighOrderForKey(Keys key)
+        {
+            if (_highOrderToken == 0 || _highOrderKey != key) return;
+            long token = _highOrderToken;
+            _highOrderToken = 0;
+            _highOrderKey = Keys.None;
+            if (HighOrderReleased != null) HighOrderReleased(token);
+        }
+
+        private void CancelHighOrder()
+        {
+            if (_highOrderToken == 0) return;
+            _highOrderToken = 0;
+            _highOrderKey = Keys.None;
+            if (HighOrderCanceled != null) HighOrderCanceled();
+        }
+
         private void ResetState()
         {
             // Booked injections belong to a run of the layer; a stale claim could
             // otherwise swallow the first physical key after a restart.
             SyntheticLedger.Clear();
+            CancelHighOrder();
             ReleaseAllChords();
             _mouseHook.Uninstall();
             SyntheticLedger.MouseClaimsActive = false;
@@ -688,9 +761,11 @@ namespace CapsLockLite
             _swallowedModifiers.Clear();
             _downKeys.Clear();
             _swallowedKeys.Clear();
+            _passedThroughKeys.Clear();
             _heldBeforeCaps.Clear();
             _suppressedModifiers.Clear();
             _swallowedMouseButtons.Clear();
+            _passedThroughMouseButtons.Clear();
             _wheelAccum = 0;
             _wheelSign = 0;
         }
@@ -857,9 +932,18 @@ namespace CapsLockLite
                 if (!_downKeys.Contains(key) && SyntheticLedger.IsHeldRepeat(key)) return true;
 
                 repeat = !_downKeys.Add(key);
+                if (_passedThroughKeys.Contains(key)) return false;
 
                 if (_swallowedKeys.Contains(key))
                 {
+                    if (IsOtherPrimaryPassThrough(key))
+                    {
+                        // This key was swallowed before Hold began. Its repeat and
+                        // following up must reach the target and leave no stale mark.
+                        _passedThroughKeys.Add(key);
+                        _swallowedKeys.Remove(key);
+                        return false;
+                    }
                     // The key was already consumed by the Caps layer and is still held
                     // after Caps was released. Keep suppressing its auto-repeat.
                     return true;
@@ -870,6 +954,13 @@ namespace CapsLockLite
                     if (_heldBeforeCaps.Contains(key))
                     {
                         _capsChordUsed = true;
+                        return false;
+                    }
+                    if (IsOtherPrimaryPassThrough(key))
+                    {
+                        // Keep the physical down in _downKeys for repeats/release, but do
+                        // not look up or deliver a chord and do not add a swallow mark.
+                        _passedThroughKeys.Add(key);
                         return false;
                     }
                     _capsChordUsed = true;
@@ -899,6 +990,8 @@ namespace CapsLockLite
 
             if (e.IsUp)
             {
+                bool passThrough = _passedThroughKeys.Remove(key) || IsOtherPrimaryPassThrough(key);
+                ReleaseHighOrderForKey(key);
                 ChordEntry entry = FindChord(key);
                 bool wasRepeating = !_repeatGlobal && _repeatKey == key;
                 _downKeys.Remove(key);
@@ -919,7 +1012,11 @@ namespace CapsLockLite
                 {
                     StopRepeatOnly();
                 }
-                if (_swallowedKeys.Remove(key))
+                bool swallowed = _swallowedKeys.Remove(key);
+                // A release belonging to a key swallowed before Hold is also handed
+                // back instead of leaving the target with an unmatched key-up.
+                if (passThrough) return false;
+                if (swallowed)
                     return true;
                 return false;
             }
@@ -953,23 +1050,47 @@ namespace CapsLockLite
             if (e.IsInjected && !ProcessInjected) return false;
 
             Keys key = e.Key & Keys.KeyCode;
+            bool passThrough = IsOtherPrimaryPassThrough(key);
+            if (e.IsUp)
+            {
+                ReleaseHighOrderForKey(key);
+                if (_passedThroughMouseButtons.Remove(key)) passThrough = true;
+            }
+            if (e.IsWheel)
+            {
+                if (passThrough)
+                {
+                    // Let the wheel reach the target and discard any partial Caps-layer
+                    // notch so it cannot complete a shortcut after Hold ends.
+                    _wheelAccum = 0;
+                    _wheelSign = 0;
+                    return false;
+                }
+                if (!_capsDown) return false;
+                return HandleWheel(key, e.Delta);
+            }
+            if (e.IsDown && (_passedThroughMouseButtons.Contains(key) || passThrough))
+            {
+                _downKeys.Add(key);
+                _passedThroughMouseButtons.Add(key);
+                _swallowedMouseButtons.Remove(key);
+                return false;
+            }
             if (!_capsDown)
             {
-                if (e.IsWheel) return false;
                 if (!e.IsDown)
                 {
                     // A press swallowed by the layer owns its release even if Caps
                     // was lifted first; releasing it into the target without the
                     // matching press would be a stray click.
                     _downKeys.Remove(key);
-                    return _swallowedMouseButtons.Remove(key);
+                    bool swallowed = _swallowedMouseButtons.Remove(key);
+                    return passThrough ? false : swallowed;
                 }
                 // A stale swallow mark cannot outlive a new physical press.
                 _swallowedMouseButtons.Remove(key);
                 return false;
             }
-
-            if (e.IsWheel) return HandleWheel(key, e.Delta);
 
             if (e.IsDown)
             {
@@ -1022,7 +1143,7 @@ namespace CapsLockLite
                     ConfigStore.Log("Caps 层吞下了自己发出的鼠标抬起：" + KeyText.FormatKey(key)
                         + "，目标窗口的该按钮会保持按下。");
                 }
-                return swallow;
+                return passThrough ? false : swallow;
             }
 
             return false;
@@ -1071,6 +1192,11 @@ namespace CapsLockLite
             // eight notches and only three fired".
             if (notches > MaxNotchesPerMessage) notches = MaxNotchesPerMessage;
             _capsChordUsed = true;
+            if (IsHighOrderMapping(mapping))
+            {
+                RaiseStatus("高阶宏需要按下和抬起，不能绑定到滚轮。", MInfoSeverity.Warning);
+                return true;
+            }
             for (int i = 0; i < notches; i++)
             {
                 if (ActionTriggered != null) ActionTriggered(mapping);
@@ -1083,19 +1209,23 @@ namespace CapsLockLite
             if (e.IsDown)
             {
                 _physicalModifiers.Add(key);
+                UpdatePhysicalModifierMask();
+                // Swallowing belongs to the whole physical press, not just the initial
+                // down. Windows keeps sending auto-repeat downs after Caps is released;
+                // letting one through would give the target a down whose matching up is
+                // still swallowed by the mark, leaving the modifier stuck down.
+                if (_swallowedModifiers.Contains(key)) return true;
                 if (_capsDown)
                 {
                     _capsChordUsed = true;
-                    if (!_swallowedModifiers.Contains(key))
-                    {
-                        _swallowedModifiers.Add(key);
-                        UpdatePhysicalModifierMask();
-                        return true;
-                    }
-                    UpdatePhysicalModifierMask();
+                    // A modifier held before Caps was passed to the target, then
+                    // suppressed. Its repeats belong to that same physical press and
+                    // must not be added to the swallowed set: Caps-up restores its down,
+                    // so its later real up has to pass through as well.
+                    if (_suppressedModifiers.Contains(key)) return true;
+                    _swallowedModifiers.Add(key);
                     return true;
                 }
-                UpdatePhysicalModifierMask();
                 return false;
             }
 
@@ -1107,6 +1237,9 @@ namespace CapsLockLite
                 // behalf must not send a second up when the user lets go.
                 if (_suppressedModifiers.Remove(key))
                 {
+                    // Keep the two ownership sets disjoint even if an older build left
+                    // a swallowed mark behind for this same physical press.
+                    _swallowedModifiers.Remove(key);
                     // Our own synthetic release may have been lost on the way out; the
                     // guard puts the system state back if that happened.
                     ModifierGuard.ReconcileDeferred("修饰键松开");

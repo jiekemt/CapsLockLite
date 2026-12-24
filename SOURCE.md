@@ -1,6 +1,6 @@
 # CapsLock Lite 源码说明
 
-版本：1.28.1
+版本：1.29.8
 目标框架：.NET Framework 4.8  
 界面：Windows Forms（自绘控件）  
 构建方式：`build.ps1` 调用本机 .NET SDK 8 自带的 Roslyn `csc.dll`，目标仍为 .NET Framework 4.8。
@@ -86,9 +86,11 @@ LICENSE                MIT License
 | `MainFormPresets.cs` | 快捷键页的程序预设：预设选择器（挂在内容区右上角）、切换、新建/复制全局、绑定与解绑、删除、前台程序提示 |
 | `ShortcutPresets.cs` | 前台程序识别（`ForegroundApp`）与「当前用哪张快捷键表」的判定（`ShortcutSets`） |
 | `ProgramPickerForm.cs` | 绑定程序对话框：运行中的窗口列表 + 搜索 + 浏览 exe |
-| `MacroEditorForm.cs` | 宏编辑页与步骤编辑框（含剪切/复制/粘贴、拖动排序、步骤注释、撤回/重做、执行后返回鼠标原位置） |
-| `Macros.cs` | 宏文件（`.clmacro`）读写、宏库工具（命名、绑定计数、嵌套校验） |
-| `MacroRunner.cs` | 宏执行器：帧栈、每步延迟与次数、嵌套保护 |
+| `MacroEditorFormNew.cs` | 当前宏编辑页：标准宏一份步骤列表；高阶宏的三个阶段卡及各自步骤列表，共用剪切/复制/粘贴、拖动排序、步骤注释、撤回/重做、执行后返回鼠标原位置 |
+| `MacroEditorForm.cs` | `LegacyMacroEditorForm`：旧标准宏编辑页，保留但不再实例化 |
+| `HighOrderMacroSession.cs` | 高阶宏纯状态机（无 UI、无注入、无 IO）：Press → Hold → Release 时序、等待首按、松开挂起与循环节拍 |
+| `Macros.cs` | 宏文件（`.clmacro`）读写及 v1/v2 兼容、依赖导出、整批导入重映射、命名/绑定计数/嵌套校验 |
+| `MacroRunner.cs` | 宏执行器：标准帧栈、延时与次数、嵌套保护；高阶宏的输入线程调度及阶段状态通知 |
 | `Models.cs` / `ConfigStore.cs` 中的 `Macro` / `MacroStep` | 宏与步骤的数据模型，以及配置归一化 |
 | `ConfigDialogs.cs` / `ActionPickerForm.cs` | 配置文本 / 导入导出对话框、动作选择器（原生·插件·宏筛选） |
 | `Native.cs` | Win32 P/Invoke、SendInput 批量结构、窗口工具 |
@@ -97,7 +99,9 @@ LICENSE                MIT License
 | `DriverInstaller.cs` | 按需下载并安装 Interception 驱动：固定 URL + SHA-256 校验、解压后以管理员权限运行安装器、临时目录用完即删（发布包不带安装文件，见 `PACKAGING.md`） |
 | `SyntheticLedger.cs` | 「本程序注入的按键」账本：驱动注入没有 `dwExtraInfo` 标记，靠它避免 Caps 层吃掉自己的输出 |
 | `StartupManager.cs` / `ScheduledTaskCom.cs` | 计划任务启动规则、COM 注册/回读、旧 Run 项迁移、校验与固定用途 UAC 辅助模式 |
-| `SelfTest.cs` | 唯一的无界面自检文件（核心冒烟）：默认映射与配置往返、键位文字与输入匹配、冲突/预设/剪贴板、收藏资格与绘制、指针钉住与修饰键对账、插件 ID 校验、驱动安装器纯逻辑等；不包含外部字幕排版插件的临时测试。专项扩展回归文件已移除，完整验证留在工作区备份与交付证据中 |
+| `SelfTest.cs` / `SelfTestHighOrder.cs` / `SelfTestHoldCadence.cs` | 无界面自检：核心冒烟与默认映射、快捷键/收藏/输入对账；高阶宏状态机、嵌套、导入导出；宏步骤按住节奏的纯计时、隔离输入后端序列及松开提前取消、清理和 Runner 集成。`InputPipeline` 仅由 `SelfTestHoldCadence.WithHoldTestSink` 临时换入记录 sink，测试后无论成败恢复并清理修饰键状态，不触发真实输入 |
+| `HoldCadence.cs` | 宏步骤按住节奏的共享调度。首个按下已由调用方发出；从首次按下起每 33ms 重发一次按下，到 `holdMs` 停止，迟到就把下一拍重排为当前时间 +33ms，不补发错过的节拍。只负责主输入重复，唯一抬起和修饰键由 `ActionExecutor` 的调用层 `finally` 收尾；支持 `Func<bool>` 取消判断提前结束。 |
+| `HoldInterrupt.cs` | 线程安全的按住取消信号：`Cancel()` 幂等并唤醒 `Wait(ms)`，让钩子线程的松开能立即唤醒输入线程上正在重复按住的步骤 |
 
 ## 维护要点
 
@@ -183,6 +187,18 @@ public string TriggerMode { get; set; } // "once" 或 "hold"
 
 圆角只画描边是不够的：窗口本身仍是矩形，未填色的四角会把底色露成直角。`MPopupMenu` 在 `OnResize` 里把 `Region` 设成同一段圆角路径（窗口被真正裁掉），描边则用「整块底色 + 内缩 1px 的圆角填充」画成，边缘和裁剪曲线重合。区域裁剪没有抗锯齿，四角是台阶状，这是 WinForms 自绘弹层的正常代价。
 
+首次显示不能把新建 HWND 直接交给 DWM：Windows 在新窗口还没提交第一帧时会先合成默认的白色表面，UI 线程一卡就会露成白块，`DoubleBuffered` 只能保证单次 `WM_PAINT` 内部的绘制完整。`MPopupMenu` 因此在 `OnHandleCreated`（句柄已建立但窗口仍隐藏）用 `DWMWA_CLOAK` 隐藏窗口，`Show` 仍按原路径显示但不会被合成到屏幕；`OnShown` 先以 `RedrawWindow` 的 `RDW_UPDATENOW` 同步画完首帧，再解除 cloak，`WM_PAINT` 处理完后也调用同一幂等兜底并防重入。**不要在 `OnPaint` 内提前解除 cloak**：WinForms 的双缓冲在 `OnPaint` 返回后才提交，提前解除仍可能露出旧表面。DWM 不支持或调用失败时退化为立即显示，不能因为 cloak 失败把菜单留在不可见状态。
+
+### 动画与局部重绘
+
+动画热路径不要调用整页布局：`ApplyKeyboardProgress` / `ApplyMouseProgress` 使用 `LayoutKeysAnimationFrame`，它只更新键盘、鼠标卡和列表及其下边界；按钮、标题、页脚和 `UpdateKeysHint` 的文本测量属于完整 `LayoutKeysPage`。边界赋值前先比较，避免每帧重复触发 Resize。
+
+键盘折叠期间用 `MKeyboardView.BeginFoldTransition` 缓存一张完整展开态、无悬停/能量/淡出/位移的静止位图，`PaintFoldSnapshot` 每帧只做裁切、纵向位移、底部淡出和动态边框；`EndFoldTransition` 在动画完成时释放并重画交互帧，`DisposeKeyboardAnimation` 也会释放。缓存宽度或 `LayoutHeight` 改变即丢弃，不能在展开完成后的交互态继续使用旧快照。
+
+折叠快照不能直接用 `Graphics.FromImage` 的位图捕获：TextRenderer 对 GDI+ 位图只能做灰度抗锯齿，ClearType 会消失，笔画比实时帧细且发糊（改成 `Format32bppRgb` 也一样）。`FoldCaptureSurface.Capture` 在真实的 32bpp 自上而下 GDI DIB 上用 `Graphics.FromHdc` 画完，再逐行复制到 `Format32bppRgb` 位图；整数位移下与实时 GDI 绘制只差约 900 个边框像素。实时帧与快照的纵向位移都要取整（`MainFormKeyboard.LayoutKeyboard` 用 `Math.Round`），否则会错开 1 px；不要改成 Bicubic/Bilinear 小数位移，文字会变虚。
+
+键盘、列表的 `OnPaint` 必须按 `e.ClipRectangle` 过滤：键盘按扩展 20 px 的可见键帽矩形跳过装饰不可能进入脏区的键帽，列表把 `e.ClipRectangle` 与行视口相交后再决定 `PaintRow`/页眉/滚动条。悬停使用 `InvalidateCaps`（键帽外扩 12×14）和 `InvalidateZones`，导航使用 `InvalidateNavIndicator`；不要恢复成整控件 `Invalidate()` 或 `_sidebar.Invalidate(true)`，那会让剪裁失效并把整块文字绘制重新塞回每帧。
+
 ### 内置动作
 
 `ActionCatalog.BuildActions()` 是唯一清单，id 形如 `system.show`。新增一个动作要同步三处：`ActionCatalog`（定义）、`ActionExecutor.Execute` 的 switch（实现）、需要宿主能力时再加到 `IAppHost`。`system.show`（打开主界面）就是通过 `IAppHost.ShowMainWindow` 实现的，托盘菜单的「打开设置」复用同一个方法。
@@ -221,6 +237,7 @@ public string TriggerMode { get; set; } // "once" 或 "hold"
 - `HotkeyManager` 安装 `WH_KEYBOARD_LL`。
 - 被 Caps 层消费的键会加入 `_swallowedKeys`，其系统自动重复被抑制。
 - Caps Lock 按下时，先按住的修饰键已经发给目标窗口了，Caps 层必须把它们收回来：`SuppressHeldModifiers` 对每个「已送达」的修饰键补一次 keyup 并记进 `_suppressedModifiers`，于是 Caps+Alt+Q 这类绑定发送 F4 时不会变成 Alt+F4 关掉目标程序；用户松开该修饰键时对应的 keyup 被吞掉（不会补第二次 up），松开 Caps 时 `RestoreSuppressedModifiers` 把仍按住的修饰键补一次 keydown 还给目标。Caps 按下之后才按的修饰键本来就被吞掉（`_swallowedModifiers`），不需要回收与恢复。
+- 修饰键归属以整次物理按住为单位，`_suppressedModifiers` 与 `_swallowedModifiers` 必须分开且互斥：先于 Caps 按下并已送达的修饰键在 `SuppressHeldModifiers` 后只进 suppressed；它在 Caps 期间的自动重复 down 仍有 `_capsDown`，但必须先识别 suppressed 而不能再加入 swallowed。Caps 内才按下的修饰键在 swallowed 里，Windows 在 Caps 已松开后的自动重复 down 也必须命中 swallowed 早退（该判断要早于 `_capsDown` 分支），否则重复会漏给目标而物理 up 仍被 swallowed 吞掉，留下一直按下的修饰键；`RestoreSuppressedModifiers` 补回 down 与 up 清理旧标记时都要移除同名 swallowed，避免两个所有权状态重叠。Hold 直通只放行其他主键，修饰键仍走此生命周期。
 - 长按连发由 `_repeatTimer` 主动驱动，不依赖系统自动重复；主键或 Caps Lock 松开时停止。
 - 多键叠加按「最后按下为准」，但**每个按下的键都保持按住**：`_chordEntries` 记录 Caps 层里仍按着的主键（键、映射、是否已在目标上按住）。`DeliverChord` 启动新组合时只调 `StopRepeatOnly()`（停连发，不触发 `HoldEnded`），旧键的 `HeldOnTarget` 保持不变；只有用户的物理 keyup 才 `ReleaseChordHold` 补一次 `HoldEnded`。`ActionExecutor` 因此维护 `List<HeldKey> _holds`（可同时按住多个键，`EndKeyHold(mapping)` 只松开对应映射，`EndKeyHold(null)` 全松），修饰键只在没有其它 hold 需要时才发送 keyup。松开最新的键时 `ResumeHeldChord` 只把连发交回仍按着的最新主键，不会重复 `HoldStarted`。Caps 松开、`ResetState`、退出应用都会调用 `ReleaseAllChords` 把所有 hold 放掉，避免键卡在目标程序里。
 - 系统注入的按键带 `Native.SyntheticMarker`（`dwExtraInfo`），钩子凭标记放行，避免自触发；驱动注入没有这个标记，改由 `SyntheticLedger` 认领（见「注入方式与驱动后端」）。
@@ -229,7 +246,7 @@ public string TriggerMode { get; set; } // "once" 或 "hold"
 
 - 五种鼠标触发（左键、右键、中键、滚轮上滑、滚轮下滑）复用 `KeyMapping.Key`：`MouseKeys` 提供 `0x0E01`–`0x0E05` 五个伪键码。键盘钩子上报的是 0–255 的虚拟键码，所以这些值不会被真实按键命中，`ConfigStore` 的配置格式与 `ConfigVersion` 都不用改，`MappingConflicts` 照常按 `Key & 0xFFFF` 判重。
 - `MouseHook` 只在 Caps 层存在的期间安装：`OnHookKey` 的 Caps down 分支调 `EnsureMouseHook` 挂上 `WH_MOUSE_LL`，Caps up 和 `Stop`/`ResetState` 时卸载，所以平时的鼠标输入完全不经过本程序。它只翻译 `WM_LBUTTONDOWN/UP`、`WM_RBUTTONDOWN/UP`、`WM_MBUTTONDOWN/UP`、`WM_MOUSEWHEEL`；鼠标移动、横向滚轮、X 键一律放行。`KeyboardHook` 安装失败仍然中止启动；`MouseHook` 失败只写一次日志并继续（键盘是核心功能，鼠标触发可以没有）。
-- `HotkeyManager.OnHookMouse` 只在 `_capsDown` 时介入，而且**只在找到绑定动作时才吞事件**：没有绑定的鼠标键照常点击、滚动，不会因为按住 Caps 就把鼠标弄死。被吞的按下会记进 `_swallowedMouseButtons`，对应的抬起也一并吞掉，避免目标程序收到没有配对的 button-up。
+- `HotkeyManager.OnHookMouse` 通常只在 `_capsDown` 时介入，而且**只在找到绑定动作时才吞事件**：没有绑定的鼠标键照常点击、滚动，不会因为按住 Caps 就把鼠标弄死；高阶宏 Hold 期间的其他鼠标主键和滚轮则走下面「高阶宏按住时只保留触发主键」所述的直通闸门。被吞的按下会记进 `_swallowedMouseButtons`，对应的抬起也一并吞掉，避免目标程序收到没有配对的 button-up。
 - 鼠标键复用键盘的 `_downKeys` / `_chordEntries` / `DeliverChord`，所以「按住连发」「多键叠加」「目标程序里保持按住」的行为与键盘完全一致。滚轮没有抬起事件，`HandleWheel` 按 `WheelStep`（默认 120，可调 40–1200）累计后触发（精度触摸板会发很多小数 delta），单条消息最多补 `MaxNotchesPerMessage`（50）次，方向改变或停顿 800ms 会重置累计；滚轮永远不会进入 `_repeatTimer`，编辑页在 `UpdateModeState` 里把「按住连发」置灰并在保存时强制 `once`。
 - 录制鼠标键由 `MKeyCapture.AllowMouse` 控制（默认关闭，`MKeyComboField` 的「发送按键」参数仍然是纯键盘捕获）。获得焦点时 `ArmMouse` 安装一个临时 `MouseHook`，录到第一个按下/滚轮后 `_mouseArmed=false` 但保留钩子：之后的点击原样放行，对话框按钮可以正常点；再点一下主键框（`OnMouseDown`）重新进入录制。失去焦点或 `AllowMouse=false` 时卸载钩子。
 - 「鼠标点击」动作通过 `mouse_event` 发合成点击时把 `dwExtraInfo` 设成 `Native.SyntheticMarker`，`MouseHook` 在回调里直接放行带该标记的事件，避免动作自己的点击又被当成 `Caps + 鼠标左键` 触发。
@@ -256,6 +273,18 @@ public string TriggerMode { get; set; } // "once" 或 "hold"
 - `SyntheticLedger` 是驱动后端的配套：驱动注入发生在 `dwExtraInfo` 之下，钩子看到的事件与真实硬件无异。每次发送前记一条声明（FIFO 匹配、约 2 秒过期）用于识别「自己发的」；另按「当前按住的键」记一条按住记录，释放时只把它标成「已发出释放」，等这条释放真的被消费掉才清掉（另加 1 秒兜底，防止注入丢失后永久认领）。没有定时尾巴：曾经用 150ms 尾巴接住仍在队列里的重复，结果把用户「快速再按一次同一个键」也一起吃掉了。
 - 两条铁律，改动这块时不要破：**抬起永不认领**——本程序发出的每个抬起都已登记，没登记过的抬起就是用户在松手，必须进入状态机结束 hold（曾经在这里把物理抬起当成了自己的事件，结果松掉主键后动作一直重复到松 Caps）；**重复的下压不当作新组合键**——按住记录只用来标记「这个键是我按住的」，由 `OnHookKey` 在 `_swallowedKeys` 之后调用 `IsHeldRepeat` 吞掉，且只在该键不是用户仍按着（`wasDown`）时生效。过期与回退（`Forget`）都要配对清理按住记录，否则一次失败的发送会永久吃掉那个真实按键。
 - 自检除冒烟项外，保留指针钉住（放行/拦截/释放/宏内保持/自过期与 `IsPinnedHint` 快速路径）和修饰键对账（补发抬起、物理按住不误修、settle 窗口、`ReleaseAll`）的关键回归，以及驱动安装器的纯逻辑检查（`driver installer found in the extracted release`、`driver installer missing file is reported`、`driver installer hash`、`driver release pin is a complete sha-256`），不联网、不提权。
+
+### 标准宏与高阶宏
+
+- **同一份模型，两种步骤集合**：`Macro.Kind` 为 `standard` 或 `highOrder`。标准宏只用 `Steps`；高阶宏用 `PressSteps`、`HoldSteps`、`ReleaseSteps`，三段可空但至少一段非空。校验、计数、导入/导出引用遍历统一走 `AllSteps`，不要只看 `Steps`。旧 JSON 没有 `Kind` 时归一化成 `standard`；配置已升到 Version 8。`.clmacro` 的 `MacroFile.Version` 在仅标准宏时为 1、含高阶宏时为 2；读取接受 1/2 并拒绝未来版本。
+- **嵌套规则只有一套**：`MacroLibrary.ValidateNesting` 是保存、导入、触发的统一闸门。标准宏只能含标准宏；高阶宏的三段也只能含标准宏，任何路径都不能嵌套高阶宏，也不允许循环（最深 8 层）。每个宏最多 500 步，标准宏一次运行 10000 步上限；高阶宏的每次 Press、每轮 Hold、每次 Release 各自重置 10000 步预算。`CollectForExport` 递归补齐高阶宏引用的标准宏并报告缺失；`PrepareImport` 对文件内全部项建立旧 ID→新 ID 映射、重写内部引用并整批校验，失败时不留半批。
+- **宏步骤的一次按住不是快捷键长按**：`ActionExecutor.SendCustomKeys`（键盘主键）和 `ClickButton`（鼠标左/中/右键及 `input.keys` 的鼠标键）在 `holdMs > 0` 时：先发首次按下 → `WaitHolding` → `HoldCadence.Finish` 周期性重发「按下」→ `finally` 发唯一一次抬起。`WaitHolding` 用 `Stopwatch` 计单调时间，并在这段按住期间 `timeBeginPeriod(1)`，结束无论成败都 `timeEndPeriod(1)`；它没有 450ms 首延迟。只有主键/按钮重复，修饰键仍只在整步开始按一次、结束后松一次；滚轮发单次就返回；纯修饰键分支保持单次按住等待。首次按下失败时 `HoldCadence` 不重发但仍等到时长结束，外层仍尝试一次抬起。`0ms` 路径保留原有的单次组合发送。按下时长上限由 `MacroStep.MaxHoldMs` 统一定义为 600000ms，编辑框、保存与配置归一化都以它为准；`DelayMs` 的上限仍是 60000ms。`MNumberBox.Append` 的输入位数不能写死，要跟当前 `Maximum` 的十进制位数一致，这样第六位才能键入 600000，超过位数的按键则继续忽略。此节奏同时服务标准宏和高阶宏内的步骤，不改变 `HotkeyManager` 的快捷键 450ms 连发，也不改变 `HighOrderMacroSession` 的阶段节拍。
+- **高阶宏 Hold 时只保留触发主键**：`MacroRunner.IsHighOrderHolding` 在 `_highOrderGate` 内读取当前会话的 `Stage == Hold && !ReleaseRequested`；`HighOrderMacroSession.Stage` 的底层字段是 `volatile`，`HotkeyManager.HighOrderHoldProbe` 由 `MainForm.EnsureRuntime` 在 Runner 建好后接到该方法。钩子线程只在已有 `_highOrderToken` 且当前主键不是 `_highOrderKey` 时同步查询探针，不依赖 UI 线程的 StateChanged。探针为真时，键盘其他主键（包括 Hold 前已被吞下、仍按着的键）与鼠标左/中/右键的 down/repeat/up 都继续返回 false 放行：保留 `_downKeys`，跳过 `FindCapsMapping`、`DeliverChord` 与连发，不加入 `_swallowedKeys`，并用 `_passedThroughKeys` / `_passedThroughMouseButtons` 让跨出 Hold 的同一手势一直放行到松开；键盘 down 的 `_passedThroughKeys` 早退必须排在 `_swallowedKeys` 连发吞掉分支之前。滚轮直通时清空 `_wheelAccum` 与 `_wheelSign`，避免 Hold 结束后补触发。修饰键与 Caps 的处理顺序不变；触发主键始终被拦截，Press/Release 阶段及已经排队的动作不受闸门影响。探针只持锁读状态，不要在低级钩子线程做 UI 投递、等待或重活。
+- **在按住阶段松开要立刻生效**：快捷键在低级钩子线程收到抬起时直接调用 `MacroRunner.RequestHighOrderRelease`，不再把请求排到正被同步按住占用的输入线程之后。Runner 在 `_highOrderGate` 内核对当前 token，调用 `RequestRelease()` 和 `HoldInterrupt.Cancel()`，再 `executor.Post` 一个 `OnTick` 唤醒。`HoldInterrupt` 用 `Monitor.PulseAll` 唤醒 `WaitHolding` 里的 `HoldCadence`；`OnTick` 在 Hold 阶段看到取消后先让 `ActionExecutor.FinishCancelledHold` 清理排队的点击、修饰键和指针钉住，再清空本轮的帧栈、延迟和次数，调用 `AbortInFlightHold()` 并马上进入 Release。取消清理只等待带当前取消信号的队列项，不要让无关项拖住释放。不要在等待或执行动作时持有 `_highOrderGate`。松开可能早于排队启动的 `StartHighOrder` 到达：Runner 记住该 token，在发布新会话时消费，保证按下仍执行、按住跳过、抬起不丢。只有 Hold 阶段可被打断；Press 阶段收到松开仍等当前整段结束，停止/复位等取消路径不执行 Release。
+- **输入线程上只做串行调度**：`MacroRunner.ContinueHighOrder` 每次从 `HighOrderMacroSession.Poll(now, out steps, out waitMs)` 拿“开始哪一段 / 等到何时 / 已结束”，再用现有帧栈执行标准步骤。首次 Hold 在最初按下满 450 ms 时开始，之后 `_nextHoldAt = Math.Max(_nextHoldAt + 33, now + 33)`，上一轮超时不补发错过的拍。Press 执行中的松开只调用 `RequestRelease()` 登记，等当前整段结束后跳过 Hold；Hold 执行中的松开由 `RequestHighOrderRelease` 立即唤醒并中止当前轮，清掉剩余步骤后执行一次 Release；首次 Hold 前的等待里松开则直接 Release。Stop、Caps 复位、禁用映射、退出走取消，不执行 Release。
+- **不要直接在 UI 线程等待节拍**：`Wait` 分支用 `SetTick(waitMs > 15 ? 15 : ...)` 加 `_timer.Start()`；没有 Hold 段时停 timer 只等释放。只有阶段真正改变才 `RaiseState()`——Press 结束进入 450 ms 等待时也显示 Hold，但不会每个 15 ms tick 刷一次状态。`_highOrderToken` 隔离旧触发迟到的抬起，`FinishRun` 先释放指针钉住和修饰键再恢复光标。
+- **编辑与入口**：`MacroEditorFormNew` 按 `Kind` 建标准或高阶编辑器；高阶默认打开首个非空阶段，阶段切换只换编辑的列表、不丢内容，增删/粘贴/撤回后所有阶段卡计数一起刷新。动作选择器对标准步骤和所有高阶阶段都传 `allowHighOrder:false`，因此高阶宏不出现在可选列表里。只提供「添加动作…」，标准宏就是动作库里的一个选项。高阶宏不能手工运行，也不绑定次数/按住模式；快捷键只按单次触发。
+- **列表与气泡**：`ListItems.cs` 的 `MacroListItem` 仅在 `IsHighOrder` 时把「高阶」画在名称之后，标准宏不加类型标识；`MacroEditorFormNew` 在嵌套标准宏的行里把「标准宏」气泡放在动作名称之后，两者都不能占右侧的动作数/绑定/运行状态列。`MainForm.cs` 把高阶绑定的 Press/Canceled 转成带令牌的输入线程消息，Released 则在低级钩子线程直接调用 `RequestHighOrderRelease` 以便立刻唤醒按住；`MainFormMacros.cs` 刷新当前阶段的界面状态。
 
 ### 插件
 

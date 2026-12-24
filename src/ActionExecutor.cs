@@ -88,6 +88,10 @@ namespace CapsLockLite
         internal bool MacroActive;
         // -1 uses the action's own default press duration (macro steps pass a value).
         private int _overrideHoldMs = -1;
+        // Set for the duration of one macro step. A high-order Hold gets a signal
+        // shared with the hook thread; Press/Release steps keep null. Pending mouse
+        // work copies it so a delayed click can be dropped and its modifiers released.
+        private HoldInterrupt _activeHoldInterrupt;
 
         // Click statistics for the one summary line the macro runner writes. A line per
         // click is what made the log grow (and, once it was large, what made logging slow
@@ -180,6 +184,7 @@ namespace CapsLockLite
             public int PressedAt;
             /// <summary>Press duration in ms; -1 uses the action default.</summary>
             public int HoldMs = -1;
+            public HoldInterrupt HoldInterrupt;
         }
 
         private readonly List<PendingMouse> _pending = new List<PendingMouse>();
@@ -502,19 +507,51 @@ namespace CapsLockLite
 
         internal void ExecuteAction(string action, string param, int holdMs)
         {
+            ExecuteAction(action, param, holdMs, null);
+        }
+
+        internal void ExecuteAction(string action, string param, int holdMs, HoldInterrupt interrupt)
+        {
+            if (interrupt != null && interrupt.IsCancellationRequested) return;
             KeyMapping mapping = new KeyMapping();
             mapping.Action = string.IsNullOrEmpty(action) ? ActionCatalog.None : action;
             mapping.Param = param == null ? "" : param;
             int previous = _overrideHoldMs;
+            HoldInterrupt previousInterrupt = _activeHoldInterrupt;
             _overrideHoldMs = holdMs;
+            _activeHoldInterrupt = interrupt;
             try
             {
                 Execute(mapping);
             }
             finally
             {
+                _activeHoldInterrupt = previousInterrupt;
                 _overrideHoldMs = previous;
             }
+        }
+
+        private bool HoldCancelled
+        {
+            get
+            {
+                HoldInterrupt signal = _activeHoldInterrupt;
+                return signal != null && signal.IsCancellationRequested;
+            }
+        }
+
+        /// <summary>Sleeps for the settle interval, but waking early on a Hold release.</summary>
+        private bool WaitUnlessCancelled(int milliseconds)
+        {
+            HoldInterrupt signal = _activeHoldInterrupt;
+            if (signal == null)
+            {
+                if (milliseconds > 0) Thread.Sleep(milliseconds);
+                return true;
+            }
+            if (signal.IsCancellationRequested) return false;
+            if (milliseconds <= 0) return true;
+            return !signal.Wait(milliseconds);
         }
 
         /// <summary>The press duration (ms) a step uses when HoldMs is -1.</summary>
@@ -577,6 +614,7 @@ namespace CapsLockLite
 
         private void SendCustomKeys(string param, int holdMs)
         {
+            if (HoldCancelled) return;
             bool ctrl, alt, shift, win;
             Keys key;
             // 启用主键 unchecked: the parameter is a modifiers-only combo. Check
@@ -588,7 +626,7 @@ namespace CapsLockLite
                 bool mods = PressModifiers(ctrl, alt, shift, win);
                 try
                 {
-                    if (mods && hold > 0) Thread.Sleep(hold);
+                    if (mods && hold > 0) WaitUnlessCancelled(hold);
                 }
                 finally
                 {
@@ -612,12 +650,19 @@ namespace CapsLockLite
                     return;
                 }
                 bool mods = PressModifiers(ctrl, alt, shift, win);
-                if (mods) Thread.Sleep(ModifierSettleMs);
                 try
                 {
-                    InputPipeline.SendKeyState(key, false);
-                    Thread.Sleep(hold);
-                    InputPipeline.SendKeyState(key, true);
+                    if (mods && !WaitUnlessCancelled(ModifierSettleMs)) return;
+                    if (HoldCancelled) return;
+                    bool down = InputPipeline.SendKeyState(key, false);
+                    try
+                    {
+                        WaitHolding(hold, down, delegate { InputPipeline.SendKeyState(key, false); });
+                    }
+                    finally
+                    {
+                        InputPipeline.SendKeyState(key, true);
+                    }
                 }
                 finally
                 {
@@ -648,6 +693,33 @@ namespace CapsLockLite
         }
 
         /// <summary>
+        /// Waits out a macro step's timed press after its first down. A failed first
+        /// down suppresses repeats but still keeps the step's duration. The 1 ms
+        /// timer resolution covers the whole hold and is restored even on failure.
+        /// </summary>
+        private void WaitHolding(int holdMs, bool firstDownSent, Action repeatDown)
+        {
+            if (holdMs <= 0) return;
+            Stopwatch clock = Stopwatch.StartNew();
+            HoldInterrupt signal = _activeHoldInterrupt;
+            Native.TimeBeginPeriod(1);
+            try
+            {
+                HoldCadence.Finish(holdMs, firstDownSent, delegate { return clock.ElapsedMilliseconds; },
+                    delegate(int ms)
+                    {
+                        if (signal != null) signal.Wait(ms);
+                        else Thread.Sleep(ms);
+                    }, repeatDown,
+                    delegate { return signal != null && signal.IsCancellationRequested; });
+            }
+            finally
+            {
+                Native.TimeEndPeriod(1);
+            }
+        }
+
+        /// <summary>
         /// One mouse button press or release. A wheel notch has no up state: it fires
         /// a single notch on the down call and ignores the release. The active sink
         /// tags the event (or books it) so the mouse hook never reads it back as a
@@ -672,6 +744,7 @@ namespace CapsLockLite
         private void SendMouseKeyClick(Keys key, bool ctrl, bool alt, bool shift, bool win,
             int holdMs)
         {
+            if (HoldCancelled) return;
             // Without modifiers the click has nothing to wait for, so it stays in
             // this turn and keeps its old, immediate timing.
             if (!(ctrl || alt || shift || win) || !CanDefer())
@@ -702,9 +775,10 @@ namespace CapsLockLite
         {
             bool pressing = !modifiersDown && (ctrl || alt || shift || win)
                 && PressModifiers(ctrl, alt, shift, win);
-            if (pressing) Thread.Sleep(ModifierSettleMs);
             try
             {
+                if (pressing && !WaitUnlessCancelled(ModifierSettleMs)) return;
+                if (HoldCancelled) return;
                 ClickButton(key, holdMs);
             }
             finally
@@ -718,7 +792,7 @@ namespace CapsLockLite
         /// Returns false when the sink refused a stroke, which is the only failure
         /// this layer can still observe after the click was sent.
         /// </summary>
-        private static bool ClickButton(Keys key, int holdMs)
+        private bool ClickButton(Keys key, int holdMs)
         {
             Point ignoredDown;
             Point ignoredUp;
@@ -730,17 +804,27 @@ namespace CapsLockLite
         /// press and the release went out. Those two points are what the target ends up
         /// acting on, so a wrong click can be read from the log instead of guessed at.
         /// </summary>
-        private static bool ClickButton(Keys key, out Point downAt, out Point upAt, int holdMs)
+        private bool ClickButton(Keys key, out Point downAt, out Point upAt, int holdMs)
         {
             downAt = Cursor.Position;
             upAt = downAt;
+            if (HoldCancelled) return false;
             bool down = SendMouseState(key, false);
             if (MouseKeys.IsWheel(key)) return down;
-            Thread.Sleep(holdMs < 0 ? ClickHoldMs : holdMs);
-            upAt = Cursor.Position;
-            bool up = SendMouseState(key, true);
-            // Hold back the next step for a beat: the release has only been *sent*.
-            _clickQuietUntil = unchecked(Environment.TickCount + ClickQuietMs);
+            bool up = false;
+            try
+            {
+                WaitHolding(holdMs < 0 ? ClickHoldMs : holdMs, down,
+                    delegate { SendMouseState(key, false); });
+            }
+            finally
+            {
+                upAt = Cursor.Position;
+                up = SendMouseState(key, true);
+                // Hold back the next step for a beat: the release has only been *sent*.
+                _clickQuietUntil = HoldCancelled ? 0
+                    : unchecked(Environment.TickCount + ClickQuietMs);
+            }
             return down && up;
         }
 
@@ -948,6 +1032,7 @@ namespace CapsLockLite
         /// </summary>
         private void ClickAt(string param, int holdMs)
         {
+            if (HoldCancelled) return;
             MouseClickPoint point = MouseClickPoint.Parse(param);
             if (!point.HasModifiers)
             {
@@ -959,9 +1044,10 @@ namespace CapsLockLite
                 // No message loop to hand over to (self-tests, a plugin thread):
                 // fall back to the old blind pause.
                 PressModifiers(point.Ctrl, point.Alt, point.Shift, point.Win);
-                Thread.Sleep(ModifierSettleMs);
                 try
                 {
+                    if (!WaitUnlessCancelled(ModifierSettleMs)) return;
+                    if (HoldCancelled) return;
                     DoClickAt(point, holdMs);
                 }
                 finally
@@ -1037,6 +1123,7 @@ namespace CapsLockLite
         /// </summary>
         private void DoClickAt(MouseClickPoint point, int pressedAt, bool moved, int holdMs)
         {
+            if (HoldCancelled) return;
             int pin = 0;
             int corrections = 0;
             if (moved)
@@ -1045,8 +1132,8 @@ namespace CapsLockLite
                 // so this is the moment the position has to be true again.
                 EnsureAt(point, out corrections);
             }
-            if (!moved)
-            {
+                if (!moved)
+                {
                 // Pin first, then move: a hand moving the mouse between the two would
                 // otherwise drag the cursor off the point before the click.
                 pin = PointerPin.Pin(point.X, point.Y, ClickPinMs);
@@ -1056,6 +1143,11 @@ namespace CapsLockLite
                     PostStatus("无法移动到坐标 (" + point.X + ", " + point.Y + ")。", MInfoSeverity.Warning);
                     return;
                 }
+            }
+            if (HoldCancelled)
+            {
+                if (!moved) PointerPin.Release(pin);
+                return;
             }
 
             bool sent;
@@ -1352,6 +1444,7 @@ namespace CapsLockLite
         /// <summary>Adds a mouse action that has to wait for its modifiers to land.</summary>
         private void QueuePending(PendingMouse item)
         {
+            if (item.HoldInterrupt == null) item.HoldInterrupt = _activeHoldInterrupt;
             item.Deadline = unchecked(Environment.TickCount + DeliveryWindowMs);
             _pending.Add(item);
             RequestPendingWake();
@@ -1392,6 +1485,11 @@ namespace CapsLockLite
         /// </summary>
         private void RunPending()
         {
+            RunPending(true);
+        }
+
+        private void RunPending(bool notifyIdle)
+        {
             if (_draining || _pending.Count == 0) return;
             _draining = true;
             bool idle = false;
@@ -1400,7 +1498,9 @@ namespace CapsLockLite
                 while (_pending.Count > 0)
                 {
                     PendingMouse item = _pending[0];
-                    if (item.Kind != PendingKind.HoldUp && !Delivered(item))
+                    bool cancelled = item.HoldInterrupt != null
+                        && item.HoldInterrupt.IsCancellationRequested;
+                    if (item.Kind != PendingKind.HoldUp && !cancelled && !Delivered(item))
                     {
                         return;
                     }
@@ -1419,7 +1519,7 @@ namespace CapsLockLite
             finally
             {
                 _draining = false;
-                if (_pending.Count == 0)
+                if (notifyIdle && _pending.Count == 0)
                 {
                     if (idle)
                     {
@@ -1432,6 +1532,28 @@ namespace CapsLockLite
                     }
                 }
             }
+        }
+
+        /// <summary>
+        /// Called on the input thread after a hook-thread Hold release. Pending
+        /// clicks cannot run after the physical key is already up: drop them and
+        /// let their queued modifier/pin cleanup run immediately, without waiting
+        /// for delivery or the post-click quiet window. Returns true when some
+        /// cleanup is still queued and the runner needs another wake-up.
+        /// </summary>
+        internal bool FinishCancelledHold()
+        {
+            _clickQuietUntil = 0;
+            RunPending(false);
+            if (_draining) return true;
+            // Wait only for cleanup carrying this cancelled hold. An unrelated queued
+            // stroke must not keep the runner spinning after the hold has woken.
+            for (int i = 0; i < _pending.Count; i++)
+            {
+                HoldInterrupt signal = _pending[i].HoldInterrupt;
+                if (signal != null && signal.IsCancellationRequested) return true;
+            }
+            return false;
         }
 
         /// <summary>True when the head entry's modifiers are already at the target.</summary>
@@ -1461,6 +1583,13 @@ namespace CapsLockLite
 
         private void RunPendingItem(PendingMouse item)
         {
+            if ((item.Kind == PendingKind.ClickAt || item.Kind == PendingKind.KeyClick)
+                && item.HoldInterrupt != null && item.HoldInterrupt.IsCancellationRequested)
+                return;
+            HoldInterrupt previous = _activeHoldInterrupt;
+            _activeHoldInterrupt = item.HoldInterrupt;
+            try
+            {
             switch (item.Kind)
             {
                 case PendingKind.ClickAt:
@@ -1493,6 +1622,11 @@ namespace CapsLockLite
                     if (item.Alt) InputPipeline.SendKeyState(Keys.LMenu, true);
                     if (item.Ctrl) InputPipeline.SendKeyState(Keys.LControlKey, true);
                     break;
+            }
+            }
+            finally
+            {
+                _activeHoldInterrupt = previous;
             }
         }
 

@@ -29,6 +29,12 @@ namespace CapsLockLite
         /// <summary>True for actions that come from a user macro.</summary>
         public bool IsMacro { get; private set; }
 
+        /// <summary>True when this macro must be triggered directly, never nested or auto-repeated.</summary>
+        public bool IsHighOrderMacro { get; private set; }
+
+        /// <summary>Number of steps shown beside a nested standard macro row.</summary>
+        public int MacroStepCount { get; private set; }
+
         public string PluginId { get; private set; }
         public IPluginAction PluginAction { get; private set; }
 
@@ -245,11 +251,16 @@ namespace CapsLockLite
             return def;
         }
 
-        public static ActionDef ForMacro(string fullId, string name, int stepCount)
+        public static ActionDef ForMacro(string fullId, string name, int stepCount, bool highOrder)
         {
-            ActionDef def = new ActionDef(fullId, "宏动作", name,
-                "宏动作：" + Math.Max(0, stepCount) + " 个动作。", ActionParamKind.None, "", true);
+            string description = highOrder
+                ? "高阶宏：按下 / 按住 / 抬起 三段执行，共 " + Math.Max(0, stepCount) + " 个动作。按住期间其他Caps快捷键将被禁用，避免冲突。"
+                : "宏动作：" + Math.Max(0, stepCount) + " 个动作。";
+            ActionDef def = new ActionDef(fullId, "宏动作", name, description,
+                ActionParamKind.None, "", !highOrder);
             def.IsMacro = true;
+            def.IsHighOrderMacro = highOrder;
+            def.MacroStepCount = Math.Max(0, stepCount);
             return def;
         }
 
@@ -366,7 +377,7 @@ namespace CapsLockLite
                 if (macro == null || string.IsNullOrEmpty(macro.Id)) continue;
                 string fullId = MacroIdPrefix + macro.Id;
                 if (_byId.ContainsKey(fullId)) continue;
-                ActionDef def = ActionDef.ForMacro(fullId, macro.Name, macro.StepCount);
+                ActionDef def = ActionDef.ForMacro(fullId, macro.Name, macro.StepCount, macro.IsHighOrder);
                 _actions.Add(def);
                 _byId[fullId] = def;
                 _missing.Remove(fullId);

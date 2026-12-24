@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 
 namespace CapsLockLite
@@ -399,20 +400,22 @@ namespace CapsLockLite
         {
             Graphics g = e.Graphics;
             Theme.Prepare(g);
+            Rectangle clip = e.ClipRectangle;
+            if (clip.Width <= 0 || clip.Height <= 0) return;
 
             using (SolidBrush b = new SolidBrush(Theme.Surface))
-                g.FillRectangle(b, ClientRectangle);
+                g.FillRectangle(b, clip);
 
             if (_items.Count == 0)
             {
-                TextRenderer.DrawText(g, _emptyText, Theme.Body,
-                    new Rectangle(0, RowTop, Width, Math.Max(1, ViewportHeight)),
-                    Theme.TextTertiary,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
-                    TextFormatFlags.WordBreak | TextFormatFlags.NoPadding |
-                    TextFormatFlags.PreserveGraphicsClipping);
-                PaintHeader(g);
-                PaintScrollBar(g);
+                Rectangle empty = new Rectangle(0, RowTop, Width, Math.Max(1, ViewportHeight));
+                if (clip.IntersectsWith(empty))
+                    TextRenderer.DrawText(g, _emptyText, Theme.Body, empty,
+                        Theme.TextTertiary,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
+                        TextFormatFlags.WordBreak | TextFormatFlags.NoPadding |
+                        TextFormatFlags.PreserveGraphicsClipping);
+                PaintChrome(g, clip);
                 return;
             }
 
@@ -432,19 +435,20 @@ namespace CapsLockLite
             // PreserveGraphicsClipping, because TextRenderer ignores the clip by
             // default and would otherwise paint a half-scrolled row over the header.
             Region original = g.Clip;
-            g.SetClip(new Rectangle(0, RowTop, Width, ViewportHeight));
+            g.SetClip(new Rectangle(0, RowTop, Width, ViewportHeight), CombineMode.Intersect);
+            Rectangle rowClip = Rectangle.Intersect(clip, new Rectangle(0, RowTop, Width, ViewportHeight));
 
             for (int i = first; i <= last; i++)
             {
                 if (_dragging && i >= _dragFrom && i < _dragFrom + _dragCount) continue;
-                PaintRow(g, i);
+                PaintRow(g, i, rowClip);
             }
 
             if (_dragging)
             {
                 PaintDropMarker(g);
                 for (int i = Math.Max(first, _dragFrom); i <= Math.Min(last, _dragFrom + _dragCount - 1); i++)
-                    PaintRow(g, i);
+                    PaintRow(g, i, rowClip);
                 PaintDragOutline(g);
             }
 
@@ -452,8 +456,7 @@ namespace CapsLockLite
 
             // Header is painted last and is fully opaque, so a partially visible
             // row can never bleed over the column titles.
-            PaintHeader(g);
-            PaintScrollBar(g);
+            PaintChrome(g, clip);
         }
 
         /// <summary>
@@ -471,7 +474,14 @@ namespace CapsLockLite
             return (int)Math.Round(top);
         }
 
-        private void PaintRow(Graphics g, int index)
+        private void PaintChrome(Graphics g, Rectangle clip)
+        {
+            if (_headerHeight > 0 && clip.IntersectsWith(new Rectangle(0, 0, Width, _headerHeight)))
+                PaintHeader(g);
+            if (Overflows && clip.Right >= Width - Theme.S(20)) PaintScrollBar(g);
+        }
+
+        private void PaintRow(Graphics g, int index, Rectangle clip)
         {
             if (index < 0 || index >= _items.Count) return;
             bool dragging = _dragging && index >= _dragFrom && index < _dragFrom + _dragCount;
@@ -492,6 +502,7 @@ namespace CapsLockLite
 
             Rectangle row = new Rectangle(0, y, Width, _rowHeight);
             if (row.Bottom <= RowTop || row.Y >= Height) return;
+            if (!row.IntersectsWith(clip)) return;
 
             bool selected = _selection.IsSelected(index);
             bool hovered = !_dragging && index == _hover;

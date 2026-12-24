@@ -8,7 +8,7 @@
 
 A lightweight Caps Lock enhancement tool for Windows, inspired by [Capslock+](https://capslox.com/capslock-plus/). Double-tap **Caps Lock** to toggle caps as usual; hold it and press other keys to move the cursor, select text, delete, copy and paste. Everything is configurable from a graphical UI.
 
-Version **1.28.1**. This is an independent implementation, **not an official Capslock+ release**. It does not include Qbar, WinBind or TabScript.
+Version **1.29.8**. This is an independent implementation, **not an official Capslock+ release**. It does not include Qbar, WinBind or TabScript.
 
 ![CapsLock Lite shortcuts page](docs/images/shortcut-page.jpg)
 
@@ -25,7 +25,7 @@ Version **1.28.1**. This is an independent implementation, **not an official Cap
 - **Mouse card** — the shortcuts page draws a mouse with five zones next to the list. Zones filter, double-click to edit and open the same right-click menu as keycaps, and shortcuts can be dragged between the board and the mouse in both directions.
 - **Favorite shortcuts with synced edits** — light up the modifier chord first so a keyboard key or mouse zone shows its specific action, then hold `Alt` and left-click to pin that chord. The favorite flag is stored on the shortcut record itself, so other chords on the same physical key stay independent. A favorite's trigger (modifiers and main key) is locked, but its action, parameter, note, repeat mode and enabled state can be edited, toggled, deleted or reordered locally; payload edits, toggles and deletes propagate to same-chord favorite copies in other presets; local row reordering does not.
 - **Per-program presets** — bind another shortcut table to a process; it switches automatically when that program is in the foreground.
-- **Macros** — chain built-in actions, plugin actions and other macros with per-step delay and repeat count.
+- **Standard and high-order macros** — a standard macro runs a step list once. A high-order macro schedules its own Press, Hold and Release phases from one press: Hold starts after 450 ms and advances in 33 ms rounds, work is serial. Releasing during Hold immediately aborts the running key/button hold and the rest of that Hold round, releases modifiers/pins, then runs Release; a release during Press still waits for that Press round to finish before skipping Hold. While Hold is active, only the trigger primary remains captured: all other keyboard/mouse primaries and the wheel pass through to the foreground app, so other shortcuts cannot fire and disturb the hold. Their releases and any Caps-layer marks or wheel accumulation are cleaned consistently. Both editors share one unified layout. Only high-order names carry a 高阶 badge; a nested standard macro shows 标准宏 after its name. High-order macros cannot nest high-order macros, while standard macros can nest standard macros without cycles. Export includes dependencies and import remaps IDs; v1 macro files remain readable. For macro steps, a positive press-duration for Send keys or Mouse click starts immediately, repeats only the main key/button down every 33 ms, and releases once at the configured duration; shortcut and high-order phase scheduling keep their existing 450 ms/33 ms timing. A macro step's press duration accepts up to 600000 ms. Modifier ownership follows the whole physical press: a modifier held before Caps is restored and receives its final up, while one first swallowed inside Caps stays swallowed through post-Caps auto-repeats and its final up, so the foreground app cannot be left with an unpaired modifier down.
 - **Plugins** — add actions with a single C# file. Plugins are only compiled and executed after you explicitly trust their SHA-256; trust is revoked automatically when the file changes.
 - **Six Tidal Layers themes** — listed and cycled in this order: warm paper *Oat* (the fresh-install default), low-key dark *Graphite*, light *Morning Porcelain*, deep *Tidal Obsidian*, earthy *Terracotta* and dusk-plum *Mulberry*. Pick any of six visual cards in Settings → Appearance (or press `Ctrl+D` to cycle); an explicitly saved theme choice is preserved. Theme-owned accents, layered surfaces, rounded windows and custom-drawn lists, dialogs, menus and plugin settings share one visual system. Per-monitor V2 DPI aware.
 
@@ -36,7 +36,7 @@ Editor and picker dialogs keep the native Windows title bar. Theme colours cover
 
 ## Install
 
-1. Download `CapsLockLite-v1.28.1-win64.zip` from [Releases](https://github.com/jiekemt/CapsLockLite/releases/latest).
+1. Download `CapsLockLite-v1.29.8-win64.zip` from [Releases](https://github.com/jiekemt/CapsLockLite/releases/latest).
 2. Extract and run `CapsLockLite.exe`. It is a single portable executable; no installer is required.
 3. Verify the download against `CapsLockLite-SHA256.txt` in the package if you like.
 4. If the original Capslock+ is also running, quit it first so only one program captures Caps Lock.

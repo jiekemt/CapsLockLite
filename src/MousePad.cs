@@ -1517,7 +1517,12 @@ namespace CapsLockLite
             if (_favoritePending != Keys.None)
             {
                 Keys hot = HitTest(e.Location);
-                if (hot != _hover) { _hover = hot; Invalidate(); }
+                if (hot != _hover)
+                {
+                    Keys previous = _hover;
+                    _hover = hot;
+                    InvalidateZones(previous, hot);
+                }
                 UpdatePointerCursor();
                 return;
             }
@@ -1565,10 +1570,13 @@ namespace CapsLockLite
             bool overChevron = _chevronHit.Contains(e.Location);
             if (hit != _hover || overChevron != _hoverChevron)
             {
+                Keys previousHit = _hover;
+                bool previousChevron = _hoverChevron;
                 _hover = hit;
                 _hoverChevron = overChevron;
                 UpdatePointerCursor();
-                Invalidate();
+                if (hit != previousHit) InvalidateZones(previousHit, hit);
+                if (overChevron != previousChevron) InvalidateChevron();
             }
         }
 
@@ -1588,11 +1596,22 @@ namespace CapsLockLite
             if (_favoritePending != Keys.None) return;
             if (_hover != Keys.None || _hoverChevron)
             {
+                Keys previous = _hover;
+                bool previousChevron = _hoverChevron;
                 _hover = Keys.None;
                 _hoverChevron = false;
                 Cursor = Cursors.Default;
-                Invalidate();
+                if (previous != Keys.None) InvalidateZones(previous, Keys.None);
+                if (previousChevron) InvalidateChevron();
             }
+        }
+
+        private void InvalidateChevron()
+        {
+            Rectangle band = _chevronHit;
+            if (band.IsEmpty) return;
+            band.Inflate(6, 6);
+            Invalidate(band);
         }
 
         protected override void OnMouseUp(MouseEventArgs e)

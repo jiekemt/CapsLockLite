@@ -1017,6 +1017,12 @@ namespace CapsLockLite
         private float _foldEnergy;
         private float _foldVeil;
         private bool _foldInteractive = true;
+        // A completed resting frame used only while the fold spring is moving.
+        // Rendering every cap's text is the expensive part; the fold changes the
+        // clip and a small vertical offset, so slide the cached frame instead.
+        private Bitmap _foldSnapshot;
+        private float _foldSnapshotOffset;
+        private int _foldRenderHeight;
         private readonly List<KeyMapping> _mappings = new List<KeyMapping>();
         private Timer _favoriteTimer;
         private bool _altHeld;
@@ -1154,6 +1160,8 @@ namespace CapsLockLite
                 if (Math.Abs(_layoutHeight - value) < 0.01f) return;
                 _layoutHeight = value;
                 _layoutsDirty = true;
+                if (_foldSnapshot != null && Math.Abs(_foldSnapshot.Height - value) > 0.5f)
+                    DropFoldSnapshot();
                 Invalidate();
             }
         }
@@ -1246,6 +1254,93 @@ namespace CapsLockLite
                 _revealHeight = value;
                 Invalidate();
             }
+        }
+
+
+        /// <summary>
+        /// Captures the complete expanded keyboard once before a fold begins.
+        /// The spring then only blits/clips this bitmap instead of rerendering
+        /// every cap label on every frame. Works from either endpoint.
+        /// </summary>
+        internal void BeginFoldTransition()
+        {
+            if (_foldSnapshot != null || Width <= 2 || Height <= 2) return;
+            int fullHeight = Math.Max(Height, (int)Math.Ceiling(_layoutHeight > 0f ? _layoutHeight : Height));
+            Bitmap snapshot = null;
+            float savedOffset = _verticalOffset;
+            float savedReveal = _revealHeight;
+            float savedEnergy = _foldEnergy;
+            float savedVeil = _foldVeil;
+            bool savedInteractive = _foldInteractive;
+            float savedLayout = _layoutHeight;
+            int savedHover = _hover;
+            bool savedAlt = _altHeld;
+            int savedPending = _favoritePending;
+            int savedBurst = _favoriteBurstIndex;
+            try
+            {
+                // A GDI+ bitmap makes TextRenderer fall back to grayscale AA.
+                // Capture through a real GDI surface so the cached labels keep
+                // the live control's ClearType weight and sharpness.
+                snapshot = FoldCaptureSurface.Capture(Width, fullHeight, delegate(Graphics g)
+                {
+                    _foldRenderHeight = fullHeight;
+                    _layoutHeight = fullHeight;
+                    _verticalOffset = 0f;
+                    _revealHeight = fullHeight;
+                    _foldEnergy = 0f;
+                    _foldVeil = 0f;
+                    _foldInteractive = true;
+                    _hover = -1;
+                    _altHeld = false;
+                    _favoritePending = -1;
+                    _favoriteBurstIndex = -1;
+                    OnPaint(new PaintEventArgs(g, new Rectangle(0, 0, Width, fullHeight)));
+                });
+                if (snapshot == null) return;
+                _foldSnapshot = snapshot;
+                _foldSnapshotOffset = 0f;
+                snapshot = null;
+            }
+            catch { }
+            finally
+            {
+                _foldRenderHeight = 0;
+                _layoutHeight = savedLayout;
+                _verticalOffset = savedOffset;
+                _revealHeight = savedReveal;
+                _foldEnergy = savedEnergy;
+                _foldVeil = savedVeil;
+                _foldInteractive = savedInteractive;
+                _hover = savedHover;
+                _altHeld = savedAlt;
+                _favoritePending = savedPending;
+                _favoriteBurstIndex = savedBurst;
+                if (snapshot != null) snapshot.Dispose();
+            }
+        }
+
+        /// <summary>Drops the fold snapshot and repaints the real, interactive frame.</summary>
+        internal void EndFoldTransition()
+        {
+            if (_foldSnapshot == null) return;
+            DropFoldSnapshot();
+            if (IsHandleCreated) Invalidate();
+        }
+
+        private void DropFoldSnapshot()
+        {
+            if (_foldSnapshot != null) _foldSnapshot.Dispose();
+            _foldSnapshot = null;
+            _foldSnapshotOffset = 0f;
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            // A horizontal resize invalidates the snapshot's whole coordinate
+            // system. Height-only changes are the fold itself and must keep it.
+            if (_foldSnapshot != null && _foldSnapshot.Width != Width) DropFoldSnapshot();
         }
 
         public Keys SelectedKey
@@ -1581,17 +1676,66 @@ namespace CapsLockLite
         }
 
         // ---- painting ------------------------------------------------------
+        /// <summary>
+        /// Fast fold frame: the expensive cap/text layer is a snapshot, so only
+        /// background, clipped translation, the moving veil and border are drawn.
+        /// </summary>
+        private void PaintFoldSnapshot(Graphics g)
+        {
+            int height = Height;
+            g.Clear(Theme.Background);
+            if (Width <= 2 || height <= 2) return;
+            RectangleF card = new RectangleF(0.5f, 0.5f, Width - 1f, height - 1f);
+            float cardRadius = Theme.SF(Theme.RadiusCard);
+            Theme.FillRound(g, card, cardRadius, Theme.Surface);
+            int contentTop = Math.Max(0, Math.Min(height, CardContentTop));
+            int contentBottom = Math.Max(contentTop, height - CardPaddingBottom);
+            int shift = (int)Math.Round(_verticalOffset - _foldSnapshotOffset);
+            GraphicsState state = g.Save();
+            try
+            {
+                g.SetClip(new RectangleF(0, contentTop, Width,
+                    Math.Max(0, contentBottom - contentTop)), CombineMode.Intersect);
+                g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                g.PixelOffsetMode = PixelOffsetMode.Half;
+                if (shift != 0) g.TranslateTransform(0f, shift);
+                g.DrawImage(_foldSnapshot, 0f, 0f, _foldSnapshot.Width, _foldSnapshot.Height);
+            }
+            finally { g.Restore(state); }
+
+            int visibleBand = contentBottom - contentTop;
+            if (_foldVeil > 0.001f && visibleBand > 0)
+            {
+                float fade = Math.Min(Theme.SF(34f), visibleBand);
+                float bandTop = contentBottom - fade;
+                using (LinearGradientBrush dissolve = new LinearGradientBrush(
+                    new PointF(0f, bandTop), new PointF(0f, contentBottom),
+                    Color.FromArgb(0, Theme.Surface),
+                    Color.FromArgb((int)Math.Round(255f * _foldVeil), Theme.Surface)))
+                    g.FillRectangle(dissolve, 0f, bandTop, Width, fade);
+            }
+            Color edge = _foldEnergy > 0.001f
+                ? Theme.Blend(Theme.Stroke, Theme.Accent, 0.35f * _foldEnergy) : Theme.Stroke;
+            Theme.StrokeRound(g, card, cardRadius, edge, 1f);
+        }
+
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
             Theme.Prepare(g);
+            if (_foldRenderHeight <= 0 && _foldSnapshot != null)
+            {
+                PaintFoldSnapshot(g);
+                return;
+            }
+            int paintHeight = _foldRenderHeight > 0 ? _foldRenderHeight : Height;
             // The board is a raised surface in the approved palette, not a hole in
             // the canvas. Rounded corners let the deeper canvas show through at the
             // edges; the clipped host can still reveal a shorter slice while folding.
             g.Clear(Theme.Background);
-            if (Width > 2 && Height > 2)
+            if (Width > 2 && paintHeight > 2)
             {
-                RectangleF card = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
+                RectangleF card = new RectangleF(0.5f, 0.5f, Width - 1f, paintHeight - 1f);
                 float cardRadius = Theme.SF(Theme.RadiusCard);
                 Theme.FillRound(g, card, cardRadius, Theme.Surface);
                 // The same faint tide-line energy as the mouse card; exactly
@@ -1607,8 +1751,8 @@ namespace CapsLockLite
             // Keys (and lifted caps) are clipped to the content viewport below
             // the header. While folding, the card shrinks to its title row and
             // the board slides up behind this boundary rather than over the title.
-            int contentTop = Math.Max(0, Math.Min(Height, CardContentTop));
-            int contentBottom = Math.Max(contentTop, Height - CardPaddingBottom);
+            int contentTop = Math.Max(0, Math.Min(paintHeight, CardContentTop));
+            int contentBottom = Math.Max(contentTop, paintHeight - CardPaddingBottom);
             // At rest the favourite glow, engaged ring and 190 ms sparkle burst
             // belong to the cap, but may reach a few logical pixels above its top
             // face. The top row sits right below the header, so clipping strictly at
@@ -1623,7 +1767,16 @@ namespace CapsLockLite
             g.SetClip(new RectangleF(0f, clipTop, Width, Math.Max(0, contentBottom - clipTop)), CombineMode.Intersect);
             try
             {
-                for (int i = 0; i < _caps.Count; i++) DrawKey(g, i);
+                // A partial invalidation (hover, selection, drag band) must not
+                // execute the whole keyboard's GDI+ text and path work only to
+                // have the clip discard it. Inflate for the favourite glow/rays.
+                RectangleF cull = RectangleF.Intersect(e.ClipRectangle,
+                    new RectangleF(0f, clipTop, Width, Math.Max(0, contentBottom - clipTop)));
+                cull.Inflate(20f, 20f);
+                for (int i = 0; i < _caps.Count; i++)
+                {
+                    if (_rects[i].IntersectsWith(cull)) DrawKey(g, i);
+                }
                 if (_dragActive) DrawDragOverlay(g);
                 if (_externalDragActive) DrawExternalDragCard(g);
 
@@ -2101,7 +2254,12 @@ namespace CapsLockLite
             if (_favoritePending >= 0)
             {
                 int favoriteHover = IndexAt(e.Location);
-                if (favoriteHover != _hover) { _hover = favoriteHover; Invalidate(); }
+                if (favoriteHover != _hover)
+                {
+                    int previous = _hover;
+                    _hover = favoriteHover;
+                    InvalidateCaps(previous, favoriteHover);
+                }
                 UpdatePointerCursor();
                 return;
             }
@@ -2144,8 +2302,9 @@ namespace CapsLockLite
             int index = IndexAt(e.Location);
             if (index != _hover)
             {
+                int previous = _hover;
                 _hover = index;
-                Invalidate();
+                InvalidateCaps(previous, index);
             }
 
             // Every cap responds to the pointer: modifiers toggle the filter, main
@@ -2159,8 +2318,9 @@ namespace CapsLockLite
             if (_dragActive) return;
             if (_favoritePending >= 0) return;
             if (_hover == -1) return;
+            int previousHover = _hover;
             _hover = -1;
-            Invalidate();
+            InvalidateCaps(previousHover, -1);
         }
 
         protected override void OnMouseDown(MouseEventArgs e)
@@ -2509,7 +2669,7 @@ namespace CapsLockLite
             }
             if (band.Width > 0 && band.Height > 0)
             {
-                band.Inflate(4, 6);
+                band.Inflate(12, 14);
                 Invalidate(band);
             }
         }
@@ -2828,6 +2988,7 @@ namespace CapsLockLite
         {
             if (disposing)
             {
+                DropFoldSnapshot();
                 if (_labelSet != null)
                 {
                     _labelSet.Dispose();

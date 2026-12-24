@@ -359,6 +359,46 @@ namespace CapsLockLite
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool RedrawWindow(IntPtr hwnd, IntPtr updateRect, IntPtr updateRegion, uint flags);
+
+        private const int DwmwaCloak = 13;
+        private const uint RdwInvalidate = 0x0001;
+        private const uint RdwErase = 0x0004;
+        private const uint RdwAllChildren = 0x0080;
+        private const uint RdwUpdateNow = 0x0100;
+
+        /// <summary>
+        /// Cloaks a top-level window in DWM so its default white surface is not
+        /// presented before the application has painted its first frame.
+        /// </summary>
+        public static bool SetWindowCloaked(IntPtr hwnd, bool cloaked)
+        {
+            if (hwnd == IntPtr.Zero) return false;
+            try
+            {
+                int value = cloaked ? 1 : 0;
+                return DwmSetWindowAttribute(hwnd, DwmwaCloak, ref value, sizeof(int)) == 0;
+            }
+            catch { return false; }
+        }
+
+        /// <summary>
+        /// Forces a synchronous WM_PAINT. For a DWM-cloaked window this fills the
+        /// redirection surface while the window is still hidden.
+        /// </summary>
+        public static void RedrawWindowNow(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero) return;
+            try
+            {
+                RedrawWindow(hwnd, IntPtr.Zero, IntPtr.Zero,
+                    RdwInvalidate | RdwErase | RdwAllChildren | RdwUpdateNow);
+            }
+            catch { }
+        }
+
         public static void SetDarkTitleBar(IntPtr hwnd, bool dark)
         {
             if (hwnd == IntPtr.Zero) return;

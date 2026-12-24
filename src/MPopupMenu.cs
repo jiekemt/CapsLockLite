@@ -49,8 +49,14 @@ namespace CapsLockLite
         // keyboard input to the menu and returns outside presses to their target.
         private const int WS_EX_NOACTIVATE = 0x08000000;
         private const int WM_MOUSEACTIVATE = 0x0021;
+        private const int WM_PAINT = 0x000F;
         private const int MA_NOACTIVATE = 3;
         private Form _ownerForm;
+        // A new top-level window has a default white DWM surface until its first
+        // complete paint. Stay cloaked from handle creation until that frame has
+        // been committed, so a busy UI thread cannot expose the blank surface.
+        private bool _cloaked;
+        private bool _revealingCloakedWindow;
 
         public MPopupMenu()
         {
@@ -93,6 +99,32 @@ namespace CapsLockLite
                 return;
             }
             base.WndProc(ref m);
+            // Fallback for show paths that do not raise OnShown. Revealing here
+            // is after base.WndProc has completed the double-buffered paint.
+            if (m.Msg == WM_PAINT) RevealCloakedWindow();
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            RevealCloakedWindow();
+        }
+
+        private void RevealCloakedWindow()
+        {
+            // OnShown is the primary trigger. Force the frame into the still-cloaked
+            // redirection surface before revealing; RedrawWindow can dispatch
+            // WM_PAINT synchronously, so guard against re-entering this method.
+            if (!_cloaked || _revealingCloakedWindow) return;
+            _revealingCloakedWindow = true;
+            try
+            {
+                if (IsDisposed || !IsHandleCreated) return;
+                Native.RedrawWindowNow(Handle);
+                if (IsDisposed || !IsHandleCreated) return;
+                if (Native.SetWindowCloaked(Handle, false)) _cloaked = false;
+            }
+            finally { _revealingCloakedWindow = false; }
         }
 
         /// <summary>
@@ -262,6 +294,9 @@ namespace CapsLockLite
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
+            // Form still has the handle hidden here. If DWM rejects the attribute
+            // (for example on an older Windows), leave the existing show path alone.
+            if (Native.SetWindowCloaked(Handle, true)) _cloaked = true;
             Native.SetRoundedCorners(Handle, true);
         }
 

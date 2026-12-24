@@ -22,6 +22,8 @@ namespace CapsLockLite
         private sealed class Frame
         {
             public Macro Macro;
+            /// <summary>Step list for this frame. A phase root uses one phase of a high-order macro.</summary>
+            public IList<MacroStep> Steps;
             public int Index;
             public int Remaining;
             public long ReadyAt;
@@ -41,6 +43,16 @@ namespace CapsLockLite
         private readonly List<Frame> _frames = new List<Frame>();
         private long _executed;
         private bool _disposed;
+        private HighOrderMacroSession _highOrder;
+        private HighOrderPhase _highOrderNotifiedStage;
+        private long _highOrderToken;
+        private HoldInterrupt _holdInterrupt;
+        // The hook thread may deliver a release before the queued press has started
+        // the activation. Remember that token briefly so StartHighOrder can consume
+        // it under the same gate instead of losing the key-up.
+        private readonly object _highOrderGate = new object();
+        private readonly List<long> _earlyHighOrderReleases = new List<long>();
+        private const int MaxEarlyReleaseTokens = 32;
         // Per-step timing, written to the log so a slow macro can be read instead of
         // guessed at. One line per step, at millisecond resolution.
         private long _stepStartedAt;
@@ -77,10 +89,35 @@ namespace CapsLockLite
 
         public bool IsRunning
         {
-            get { return _frames.Count > 0; }
+            get { return _frames.Count > 0 || _highOrder != null; }
         }
 
         public string RunningName { get; private set; }
+        public string RunningPhase
+        {
+            get
+            {
+                lock (_highOrderGate) return _highOrder == null ? null : _highOrder.StageName;
+            }
+        }
+
+        /// <summary>
+        /// True only while a high-order activation is in Hold and no release has been
+        /// requested yet. HotkeyManager reads this on the hook thread, so there is no
+        /// UI post, timer delay, or lock held while a step is running.
+        /// </summary>
+        public bool IsHighOrderHolding
+        {
+            get
+            {
+                lock (_highOrderGate)
+                {
+                    return _highOrder != null
+                        && _highOrder.Stage == HighOrderPhase.Hold
+                        && !_highOrder.ReleaseRequested;
+                }
+            }
+        }
 
         /// <summary>Starts the macro behind "macro.&lt;id&gt;". Returns false + reason on error.</summary>
         public bool Start(string macroActionId, out string error)
@@ -100,6 +137,11 @@ namespace CapsLockLite
                 error = "宏不存在，可能已被删除。";
                 return false;
             }
+            if (macro.IsHighOrder)
+            {
+                error = "高阶宏只能由快捷键触发，不能手动运行。";
+                return false;
+            }
             error = MacroLibrary.ValidateNesting(list, macro);
             if (error != null) return false;
             if (macro.Steps == null || macro.Steps.Count == 0)
@@ -108,17 +150,73 @@ namespace CapsLockLite
                 return false;
             }
 
+            Frame frame = new Frame();
+            frame.Macro = macro;
+            frame.Steps = macro.Steps;
+            frame.ReadyAt = Environment.TickCount;
+            _frames.Add(frame);
+            BeginRun(macro);
+            OnTick(null, EventArgs.Empty);
+            return true;
+        }
+
+        /// <summary>
+        /// Starts a high-order activation owned by one physical press token. The
+        /// regular Start entry refuses these macros: a manual launch has no key-up
+        /// to deliver the release phase.
+        /// </summary>
+        public bool StartHighOrder(string macroActionId, long token, out string error)
+        {
+            error = null;
+            if (IsRunning)
+            {
+                error = "宏“" + (RunningName ?? "当前宏") + "”正在运行，结束后才能触发下一个宏。";
+                return false;
+            }
+            IList<Macro> list = _macros == null ? null : _macros();
+            Macro macro = MacroLibrary.FindByActionId(list, macroActionId);
+            if (macro == null)
+            {
+                error = "宏不存在，可能已被删除。";
+                return false;
+            }
+            if (!macro.IsHighOrder)
+            {
+                error = "这个动作不是高阶宏。";
+                return false;
+            }
+            error = MacroLibrary.ValidateNesting(list, macro);
+            if (error != null) return false;
+            bool earlyRelease;
+            lock (_highOrderGate) earlyRelease = TakeEarlyHighOrderReleaseLocked(token);
+            long now = Environment.TickCount;
+            BeginRun(macro);
+            HighOrderMacroSession session = new HighOrderMacroSession(macro, now);
+            HoldInterrupt signal = new HoldInterrupt();
+            lock (_highOrderGate)
+            {
+                // A release can arrive between the take above and publishing the session.
+                if (TakeEarlyHighOrderReleaseLocked(token)) earlyRelease = true;
+                if (earlyRelease) session.RequestRelease();
+                _highOrder = session;
+                _highOrderToken = token;
+                _holdInterrupt = signal;
+            }
+            _highOrderNotifiedStage = session.Stage;
+            RaiseState();
+            OnTick(null, EventArgs.Empty);
+            return true;
+        }
+
+        private void BeginRun(Macro macro)
+        {
+            DetachHighOrder();
+            _executed = 0;
+            RunningName = macro.Name;
             // Remember where the pointer was before the first step runs; the option is
             // per macro and off by default.
             _restorePending = macro.RestoreCursor;
             if (_restorePending) _restorePoint = Cursor.Position;
-
-            Frame frame = new Frame();
-            frame.Macro = macro;
-            frame.ReadyAt = Environment.TickCount;
-            _frames.Add(frame);
-            _executed = 0;
-            RunningName = macro.Name;
             // The whole run keeps the pointer where the last pointer action put it.
             PointerPin.BeginMacro();
             if (_executor != null) _executor.MacroActive = true;
@@ -129,8 +227,72 @@ namespace CapsLockLite
             PointerPin.TakeBlocked();
             if (_executor != null) _executor.ResetClickStats();
             _timer.Start();
-            RaiseState();
+        }
+
+        private void DetachHighOrder()
+        {
+            lock (_highOrderGate)
+            {
+                _highOrder = null;
+                _highOrderToken = 0;
+                _holdInterrupt = null;
+            }
+        }
+
+        private bool TakeEarlyHighOrderReleaseLocked(long token)
+        {
+            int index = _earlyHighOrderReleases.IndexOf(token);
+            if (index < 0) return false;
+            _earlyHighOrderReleases.RemoveAt(index);
             return true;
+        }
+
+        private void RememberEarlyHighOrderReleaseLocked(long token)
+        {
+            if (token == 0 || _earlyHighOrderReleases.Contains(token)) return;
+            if (_earlyHighOrderReleases.Count >= MaxEarlyReleaseTokens)
+                _earlyHighOrderReleases.RemoveAt(0);
+            _earlyHighOrderReleases.Add(token);
+        }
+
+        /// <summary>
+        /// Delivers the physical release from the low-level hook thread. It is safe to
+        /// call while the input thread is inside a long Hold step: the cancellation
+        /// signal wakes that step immediately, and a posted tick moves the scheduler on
+        /// to its Release phase. If the queued press has not started yet, its token is
+        /// remembered so StartHighOrder can apply it without a lost-release race.
+        /// </summary>
+        public bool RequestHighOrderRelease(long token)
+        {
+            if (token == 0 || _disposed) return false;
+            bool accepted = false;
+            lock (_highOrderGate)
+            {
+                if (_highOrder != null && _highOrderToken == token)
+                {
+                    if (_highOrder.RequestRelease())
+                    {
+                        if (_holdInterrupt != null) _holdInterrupt.Cancel();
+                        accepted = true;
+                    }
+                }
+                else if (_highOrder == null)
+                {
+                    RememberEarlyHighOrderReleaseLocked(token);
+                }
+            }
+            if (accepted)
+            {
+                ActionExecutor executor = _executor;
+                if (executor != null)
+                {
+                    executor.Post(delegate
+                    {
+                        if (!_disposed) OnTick(null, EventArgs.Empty);
+                    });
+                }
+            }
+            return accepted;
         }
 
         public void Stop()
@@ -140,9 +302,10 @@ namespace CapsLockLite
 
         private void Stop(string reason, bool notify)
         {
-            bool wasRunning = _frames.Count > 0;
+            bool wasRunning = IsRunning;
             _frames.Clear();
             _timer.Stop();
+            DetachHighOrder();
             if (wasRunning && _runStartedAt != 0)
             {
                 LogRunSummary(RunningName ?? "宏", "（手动停止）");
@@ -185,15 +348,38 @@ namespace CapsLockLite
 
         private void OnTick(object sender, EventArgs e)
         {
+            long now = Environment.TickCount;
+            if (_highOrder != null && _frames.Count == 0 && !ContinueHighOrder(now)) return;
             if (_frames.Count == 0)
             {
-                _timer.Stop();
+                if (_highOrder == null) _timer.Stop();
                 return;
             }
-            long now = Environment.TickCount;
             int guard = 0;
             while (_frames.Count > 0 && guard++ < 8)
             {
+                // A physical release no longer waits for the rest of this Hold round.
+                // Waking the current step only stops the input that is in progress; the
+                // check here also drops the remaining steps, their delays and repeats.
+                if (_highOrder != null && _highOrder.Stage == HighOrderPhase.Hold)
+                {
+                    HoldInterrupt signal = _holdInterrupt;
+                    if (signal != null && signal.IsCancellationRequested)
+                    {
+                        if (_executor != null && _executor.FinishCancelledHold())
+                        {
+                            RequestFastWake();
+                            return;
+                        }
+                        _frames.Clear();
+                        _executed = 0;
+                        _stepLabel = null;
+                        _highOrder.AbortInFlightHold();
+                        now = Environment.TickCount;
+                        if (!ContinueHighOrder(now)) return;
+                        continue;
+                    }
+                }
                 Frame frame = _frames[_frames.Count - 1];
 
                 // A step that deferred part of its work (a click with modifiers) is not
@@ -233,7 +419,7 @@ namespace CapsLockLite
                     }
                 }
 
-                if (frame.Index >= frame.Macro.Steps.Count)
+                if (frame.Index >= frame.Steps.Count)
                 {
                     _frames.RemoveAt(_frames.Count - 1);
                     if (_frames.Count > 0)
@@ -244,28 +430,13 @@ namespace CapsLockLite
                     }
                     else
                     {
-                        _timer.Stop();
-                        SetTick(15);
-                        // Release the pin *before* the pointer goes back, otherwise the
-                        // restore move itself would be swallowed by our own pin.
-                        PointerPin.Release();
-                        // A macro is the biggest producer of modifier strokes; check that
-                        // none of them is left down in the system.
-                        ModifierGuard.Reconcile("宏结束");
-                        if (_executor != null) _executor.MacroActive = false;
-                        string finishedName = RunningName;
-                        RunningName = null;
-                        RestorePointer();
-                        RaiseState();
-                        if (_runStartedAt != 0)
+                        if (_highOrder != null)
                         {
-                            LogRunSummary(finishedName, "");
-                            _runStartedAt = 0;
-                            _steps = 0;
-                            _slowestMs = 0;
-                            _slowestLabel = null;
+                            _highOrder.CompletePhase();
+                            if (!ContinueHighOrder(now)) return;
+                            continue;
                         }
-                        if (_host != null) _host.ShowStatus("宏执行完毕。", MInfoSeverity.Success);
+                        FinishRun(false);
                         return;
                     }
                     continue;
@@ -282,7 +453,7 @@ namespace CapsLockLite
                     return;
                 }
 
-                MacroStep step = frame.Macro.Steps[frame.Index];
+                MacroStep step = frame.Steps[frame.Index];
                 if (step == null)
                 {
                     frame.Index++;
@@ -307,6 +478,11 @@ namespace CapsLockLite
                         Stop("宏的嵌套出现循环或层数过深，已停止。", true);
                         return;
                     }
+                    if (child.IsHighOrder)
+                    {
+                        Stop("高阶宏不能嵌套在其他宏中，已停止。", true);
+                        return;
+                    }
                     frame.Remaining--;
                     if (frame.Remaining <= 0)
                     {
@@ -317,6 +493,7 @@ namespace CapsLockLite
                     frame.DelayAfterChild = Math.Max(0, step.DelayMs);
                     Frame nested = new Frame();
                     nested.Macro = child;
+                    nested.Steps = child.Steps;
                     nested.ReadyAt = now;
                     _frames.Add(nested);
                     continue;
@@ -325,9 +502,12 @@ namespace CapsLockLite
                 _executed++;
                 if (_runStartedAt == 0) _runStartedAt = System.Diagnostics.Stopwatch.GetTimestamp();
                 _stepStartedAt = System.Diagnostics.Stopwatch.GetTimestamp();
-                _stepLabel = (frame.Index + 1) + "/" + frame.Macro.Steps.Count + " "
+                _stepLabel = (frame.Index + 1) + "/" + frame.Steps.Count + " "
                     + step.Action + DescribeParam(step.Param);
-                if (_executor != null) _executor.ExecuteAction(step.Action, step.Param, step.HoldMs);
+                HoldInterrupt holdSignal = _highOrder != null && _highOrder.Stage == HighOrderPhase.Hold
+                    ? _holdInterrupt : null;
+                if (_executor != null)
+                    _executor.ExecuteAction(step.Action, step.Param, step.HoldMs, holdSignal);
                 frame.WaitingStep = true;
                 frame.PendingDelay = Math.Max(0, step.DelayMs);
                 frame.Remaining--;
@@ -337,6 +517,81 @@ namespace CapsLockLite
                     frame.Remaining = 0;
                 }
             }
+        }
+
+        /// <summary>Polls the high-order scheduler and starts its next phase or arranges the wake-up.</summary>
+        private bool ContinueHighOrder(long now)
+        {
+            HighOrderMacroSession session = _highOrder;
+            if (session == null) return false;
+            IList<MacroStep> steps;
+            int waitMs;
+            HighOrderPoll poll = session.Poll(now, out steps, out waitMs);
+            if (poll == HighOrderPoll.Start)
+            {
+                Frame root = new Frame();
+                root.Macro = session.Macro;
+                root.Steps = steps;
+                root.ReadyAt = now;
+                _frames.Add(root);
+                // Every press, hold round and release gets its own 10,000-step budget.
+                _executed = 0;
+                _timer.Start();
+                _highOrderNotifiedStage = session.Stage;
+                RaiseState();
+                return true;
+            }
+            if (poll == HighOrderPoll.Wait)
+            {
+                // The end of the press phase changes the visible phase to hold even
+                // while the 450 ms wait is still running. Notify that edge once, not
+                // on every 15 ms timer tick or every completed hold round.
+                if (_highOrderNotifiedStage != session.Stage)
+                {
+                    _highOrderNotifiedStage = session.Stage;
+                    RaiseState();
+                }
+                if (waitMs < 0)
+                {
+                    // No hold phase: wait for the release event, with no polling timer.
+                    _timer.Stop();
+                    SetTick(15);
+                }
+                else
+                {
+                    SetTick(waitMs > 15 ? 15 : (waitMs < 1 ? 1 : waitMs));
+                    _timer.Start();
+                }
+                return false;
+            }
+            FinishRun(true);
+            return false;
+        }
+
+        /// <summary>Ends the whole activation after its final phase, standard or high-order.</summary>
+        private void FinishRun(bool highOrder)
+        {
+            DetachHighOrder();
+            _timer.Stop();
+            SetTick(15);
+            // Release the pin *before* the pointer goes back, otherwise the restore
+            // move itself would be swallowed by our own pin.
+            PointerPin.Release();
+            ModifierGuard.Reconcile("宏结束");
+            if (_executor != null) _executor.MacroActive = false;
+            string finishedName = RunningName;
+            RunningName = null;
+            RestorePointer();
+            RaiseState();
+            if (_runStartedAt != 0)
+            {
+                LogRunSummary(finishedName, "");
+                _runStartedAt = 0;
+                _steps = 0;
+                _slowestMs = 0;
+                _slowestLabel = null;
+            }
+            if (_host != null) _host.ShowStatus(highOrder ? "高阶宏执行完毕。" : "宏执行完毕。", MInfoSeverity.Success);
         }
 
         /// <summary>Milliseconds since a <see cref="System.Diagnostics.Stopwatch"/> tick.</summary>
@@ -433,6 +688,7 @@ namespace CapsLockLite
             if (_disposed) return;
             _disposed = true;
             _frames.Clear();
+            DetachHighOrder();
             _timer.Stop();
             _timer.Tick -= OnTick;
             _timer.Dispose();

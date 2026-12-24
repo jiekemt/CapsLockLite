@@ -64,6 +64,9 @@ namespace CapsLockLite
                 TestFavoriteVisuals();
                 TestInterfaceTheme();
                 TestPlugins();
+                TestHighOrderMacros();
+                TestHoldCadence();
+                TestHoldCancellation();
                 TestDriverInstaller();
             }
             catch (Exception ex)
@@ -716,7 +719,7 @@ namespace CapsLockLite
                     if (m.Param == "bad-favorite" && m.Favorite) flagsByRecord = false;
                 }
                 Check("favorite flags survive export/import on their own shortcut records",
-                    restored.ConfigVersion == 7 && flagsByRecord
+                    restored.ConfigVersion == 8 && flagsByRecord
                     && FavoriteKeys.CountProtected(restored.Mappings) == 4, "count=" + FavoriteKeys.CountProtected(restored.Mappings));
                 Check("imported favorite flags still belong to exact chords, not whole keys",
                     restored.Mappings.Find(delegate(KeyMapping m) { return m.Param == "fav-alt-a"; }).Favorite

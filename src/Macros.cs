@@ -40,6 +40,12 @@ namespace CapsLockLite
                     if (macros[i] != null) file.Macros.Add(macros[i].Clone());
                 }
             }
+            bool hasHighOrder = false;
+            for (int i = 0; i < file.Macros.Count; i++)
+            {
+                if (file.Macros[i] != null && file.Macros[i].IsHighOrder) hasHighOrder = true;
+            }
+            file.Version = hasHighOrder ? 2 : 1;
             string json = JsonPretty.Format(_serializer.Serialize(file));
             File.WriteAllText(path, json, new UTF8Encoding(false));
         }
@@ -49,6 +55,8 @@ namespace CapsLockLite
             string json = File.ReadAllText(path, Encoding.UTF8);
             MacroFile file = _serializer.Deserialize<MacroFile>(json);
             if (file == null) throw new InvalidDataException("宏文件内容为空。");
+            if (file.Version < 1 || file.Version > 2)
+                throw new InvalidDataException("这个宏文件来自更新版本的 CapsLock Lite，当前版本无法读取。");
             List<Macro> list = file.Macros == null ? new List<Macro>() : file.Macros;
             return ConfigStore.NormalizeMacroList(list);
         }
@@ -156,9 +164,22 @@ namespace CapsLockLite
         /// error, or null when the macro can run. Missing nested macros are not an
         /// error here: the editor may reference a macro the user is about to create.
         /// </summary>
+        public static string ValidateDefinition(Macro macro)
+        {
+            if (macro == null) return "宏不存在。";
+            bool highOrder = macro.IsHighOrder;
+            if (!highOrder && macro.Kind != MacroKinds.Standard)
+                return "宏“" + macro.Name + "”的类型不受支持。";
+            if (macro.StepCount == 0)
+                return highOrder ? "高阶宏至少需要一个步骤。" : "宏至少需要一个步骤。";
+            if (macro.StepCount > 500) return "一个宏最多包含 500 个步骤。";
+            return null;
+        }
+
         public static string ValidateNesting(IList<Macro> macros, Macro root)
         {
-            if (root == null) return "宏不存在。";
+            string error = ValidateDefinition(root);
+            if (error != null) return error;
             List<string> stack = new List<string>();
             return Walk(macros, root, stack);
         }
@@ -174,18 +195,100 @@ namespace CapsLockLite
                     return "检测到循环引用：" + macro.Name + " 间接引用了自己。";
             }
             stack.Add(macro.Id);
-            if (macro.Steps != null)
+            foreach (MacroStep step in macro.AllSteps)
             {
-                for (int i = 0; i < macro.Steps.Count; i++)
+                if (step == null || !ActionCatalog.IsMacroActionId(step.Action)) continue;
+                Macro child = FindByActionId(macros, step.Action);
+                // Missing macros are allowed in a draft; they simply do nothing at run time.
+                if (child == null) continue;
+                if (child.IsHighOrder)
                 {
-                    MacroStep step = macro.Steps[i];
-                    if (step == null || !ActionCatalog.IsMacroActionId(step.Action)) continue;
-                    Macro child = FindByActionId(macros, step.Action);
-                    string error = Walk(macros, child, stack);
-                    if (error != null) return error;
+                    stack.RemoveAt(stack.Count - 1);
+                    return "高阶宏“" + child.Name + "”不能嵌套在宏中，请直接为它设置快捷键。";
                 }
+                if (child.Kind != MacroKinds.Standard)
+                {
+                    stack.RemoveAt(stack.Count - 1);
+                    return "宏“" + child.Name + "”的类型不受支持。";
+                }
+                string error = Walk(macros, child, stack);
+                if (error != null) return error;
             }
             stack.RemoveAt(stack.Count - 1);
+            return null;
+        }
+
+        /// <summary>Returns the picked macros plus every macro they reference, once each.</summary>
+        public static List<Macro> CollectForExport(IList<Macro> all, IList<Macro> roots, out List<string> missing)
+        {
+            missing = new List<string>();
+            List<Macro> result = new List<Macro>();
+            if (roots == null) return result;
+            Queue<Macro> pending = new Queue<Macro>();
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < roots.Count; i++)
+            {
+                Macro root = roots[i];
+                if (root != null && seen.Add(root.Id)) pending.Enqueue(root);
+            }
+            while (pending.Count > 0)
+            {
+                Macro current = pending.Dequeue();
+                result.Add(current);
+                foreach (MacroStep step in current.AllSteps)
+                {
+                    if (step == null || !ActionCatalog.IsMacroActionId(step.Action)) continue;
+                    Macro dependency = FindByActionId(all, step.Action);
+                    if (dependency == null)
+                    {
+                        if (!missing.Contains(step.Action)) missing.Add(step.Action);
+                        continue;
+                    }
+                    if (seen.Add(dependency.Id)) pending.Enqueue(dependency);
+                }
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// Prepares a fresh import: gives every incoming macro a new id, points internal
+        /// references at those new ids, and validates the complete prospective library
+        /// before the caller adds anything. A failed import is therefore all-or-nothing.
+        /// </summary>
+        public static string PrepareImport(IList<Macro> existing, IList<Macro> incoming, out List<Macro> prepared)
+        {
+            prepared = new List<Macro>();
+            if (incoming == null) return null;
+            Dictionary<string, string> ids = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < incoming.Count; i++)
+            {
+                Macro macro = incoming[i];
+                if (macro == null) continue;
+                ids[macro.Id] = Guid.NewGuid().ToString("N");
+            }
+            for (int i = 0; i < incoming.Count; i++)
+            {
+                Macro macro = incoming[i];
+                if (macro == null) continue;
+                macro.Id = ids[macro.Id];
+                foreach (MacroStep step in macro.AllSteps)
+                {
+                    if (step == null || !ActionCatalog.IsMacroActionId(step.Action)) continue;
+                    string oldId = step.Action.Substring(ActionCatalog.MacroIdPrefix.Length);
+                    string newId;
+                    if (ids.TryGetValue(oldId, out newId))
+                        step.Action = ActionCatalog.MacroIdPrefix + newId;
+                }
+                prepared.Add(macro);
+            }
+            List<Macro> union = new List<Macro>();
+            if (existing != null) for (int i = 0; i < existing.Count; i++) if (existing[i] != null) union.Add(existing[i]);
+            union.AddRange(prepared);
+            for (int i = 0; i < prepared.Count; i++)
+            {
+                string error = ValidateNesting(union, prepared[i]);
+                if (error != null) return "宏“" + prepared[i].Name + "”：" + error;
+            }
             return null;
         }
 

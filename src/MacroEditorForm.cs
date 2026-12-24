@@ -10,7 +10,7 @@ namespace CapsLockLite
     /// cut/copied/pasted like text, and each one carries a delay and a repeat
     /// count so a macro can express "wait a bit, then do it three times".
     /// </summary>
-    internal sealed class MacroEditorForm : MotionForm
+    internal sealed class LegacyMacroEditorForm : MotionForm
     {
         private static List<MacroStep> _clipboard = new List<MacroStep>();
 
@@ -50,12 +50,12 @@ namespace CapsLockLite
 
         public Macro Result { get; private set; }
 
-        public MacroEditorForm(Macro macro, IList<Macro> allMacros)
+        public LegacyMacroEditorForm(Macro macro, IList<Macro> allMacros)
             : this(macro, allMacros, macro == null)
         {
         }
 
-        public MacroEditorForm(Macro macro, IList<Macro> allMacros, bool isNew)
+        public LegacyMacroEditorForm(Macro macro, IList<Macro> allMacros, bool isNew)
         {
             _original = macro;
             _draft = macro == null ? new Macro() : macro.Clone();
@@ -314,7 +314,7 @@ namespace CapsLockLite
             {
                 MacroStep step = _draft.Steps[i];
                 bool missing = ActionCatalog.Get(step.Action).Missing;
-                MacroStepListItem row = new MacroStepListItem(step, missing);
+                MacroStepListItem row = new MacroStepListItem(step, missing, ActionCatalog.Get(step.Action));
                 row.StepNumber = i + 1;
                 rows.Add(row);
             }
@@ -392,7 +392,7 @@ namespace CapsLockLite
 
         private void AddStepFromCatalog()
         {
-            ActionPickerForm picker = new ActionPickerForm(null);
+            ActionPickerForm picker = new ActionPickerForm(null, false);
             if (picker.ShowDialog(this) != DialogResult.OK || picker.SelectedAction == null) return;
             ActionDef def = picker.SelectedAction;
             if (string.Equals(def.Id, _draft.ActionId, StringComparison.OrdinalIgnoreCase))
@@ -703,6 +703,8 @@ namespace CapsLockLite
         private Label _holdLabel;
         private MNumberBox _hold;
         private Label _holdUnit;
+        private Label _holdHint;
+        private const string HoldHintText = "按下后立即发送首次按下；按住期间每 33ms 再发一次按下，结束时抬起。鼠标左/中/右键相同，仅修饰键与滚轮不连发。";
         private Label _mainKeyLabel;
         private MToggle _mainKeyToggle;
         private bool _holdTouched;
@@ -831,12 +833,15 @@ namespace CapsLockLite
             _card.Controls.Add(_holdLabel);
             _hold = new MNumberBox();
             _hold.Minimum = 0;
-            _hold.Maximum = 60000;
+            _hold.Maximum = MacroStep.MaxHoldMs;
             _hold.Increment = 25;
             _hold.ValueChanged += delegate { if (!_suspendHold) _holdTouched = true; };
             _card.Controls.Add(_hold);
             _holdUnit = Theme.MakeLabel("毫秒", Theme.Caption, Theme.TextTertiary, 0, 0, Theme.S(40), Theme.S(28));
             _card.Controls.Add(_holdUnit);
+            _holdHint = Theme.MakeLabel("", Theme.Caption, Theme.TextTertiary, 0, 0, Theme.S(200), Theme.S(18));
+            _holdHint.Visible = false;
+            _card.Controls.Add(_holdHint);
 
             _mainKeyLabel = Theme.MakeLabel("启用主键", Theme.Body, Theme.TextSecondary, 0, 0, Theme.S(82), Theme.S(28));
             _card.Controls.Add(_mainKeyLabel);
@@ -945,7 +950,14 @@ namespace CapsLockLite
                 _holdUnit.SetBounds(Theme.S(208), rowY, Theme.S(40), Theme.S(30));
                 _mainKeyLabel.SetBounds(Theme.S(270), rowY, Theme.S(82), Theme.S(28));
                 _mainKeyToggle.SetBounds(Theme.S(356), rowY + Theme.S(2), Theme.S(40), Theme.S(20));
-                rowY += Theme.S(42);
+                int hintWidth = Math.Max(Theme.S(120), width - Theme.S(32));
+                List<string> hintLines = MTextLayout.Wrap(HoldHintText, Theme.Caption, hintWidth, true);
+                int hintHeight = Math.Max(Theme.S(18),
+                    MTextLayout.LineHeight(Theme.Caption) * Math.Max(1, hintLines.Count));
+                int hintTop = rowY + Theme.S(36);
+                _holdHint.Text = string.Join(Environment.NewLine, hintLines.ToArray());
+                _holdHint.SetBounds(Theme.S(16), hintTop, hintWidth, hintHeight + Theme.S(2));
+                rowY = hintTop + hintHeight + Theme.S(10);
             }
             int cardHeight = rowY + Theme.S(30) + Theme.S(16);
             ClientSize = new Size(ClientSize.Width,
@@ -968,7 +980,7 @@ namespace CapsLockLite
 
         private void ChangeAction()
         {
-            ActionPickerForm picker = new ActionPickerForm(_def.Id);
+            ActionPickerForm picker = new ActionPickerForm(_def.Id, false);
             if (picker.ShowDialog(this) != DialogResult.OK || picker.SelectedAction == null) return;
             _def = picker.SelectedAction;
             _actionName.Text = _def.Category + " · " + _def.Name;
@@ -988,7 +1000,7 @@ namespace CapsLockLite
                 _def != null && _def.ParamKind == ActionParamKind.KeyCombo
                     ? (_comboField.ComboText ?? "") : "");
             _suspendHold = true;
-            _hold.Value = Math.Max(0, Math.Min(60000, value));
+            _hold.Value = Math.Max(0, Math.Min(MacroStep.MaxHoldMs, value));
             _suspendHold = false;
         }
 
@@ -1005,6 +1017,7 @@ namespace CapsLockLite
             _holdLabel.Visible = false;
             _hold.Visible = false;
             _holdUnit.Visible = false;
+            _holdHint.Visible = false;
             _mainKeyLabel.Visible = false;
             _mainKeyToggle.Visible = false;
             switch (def.ParamKind)
@@ -1037,9 +1050,10 @@ namespace CapsLockLite
                     _holdLabel.Visible = true;
                     _hold.Visible = true;
                     _holdUnit.Visible = true;
+                    _holdHint.Visible = true;
                     _holdTouched = _step.HoldMs >= 0;
                     _suspendHold = true;
-                    if (_holdTouched) _hold.Value = Math.Max(0, Math.Min(60000, _step.HoldMs));
+                    if (_holdTouched) _hold.Value = Math.Max(0, Math.Min(MacroStep.MaxHoldMs, _step.HoldMs));
                     else ApplyHoldDefault();
                     _suspendHold = false;
                     break;
@@ -1054,6 +1068,7 @@ namespace CapsLockLite
                     _holdLabel.Visible = true;
                     _hold.Visible = true;
                     _holdUnit.Visible = true;
+                    _holdHint.Visible = true;
                     _mainKeyLabel.Visible = true;
                     _mainKeyToggle.Visible = true;
                     _holdTouched = _step.HoldMs >= 0;
@@ -1061,7 +1076,7 @@ namespace CapsLockLite
                     _comboField.MainKeyEnabled = _step.MainKeyEnabled;
                     _comboField.ComboText = _step.Param ?? "";
                     _mainKeyToggle.Checked = _comboField.MainKeyEnabled;
-                    if (_holdTouched) _hold.Value = Math.Max(0, Math.Min(60000, _step.HoldMs));
+                    if (_holdTouched) _hold.Value = Math.Max(0, Math.Min(MacroStep.MaxHoldMs, _step.HoldMs));
                     else ApplyHoldDefault();
                     _suspendHold = false;
                     _paramLabel.Text = def.ParamLabel;
@@ -1160,7 +1175,7 @@ namespace CapsLockLite
             _step.DelayMs = _delay.Value;
             _step.Count = _count.Value;
             if (_def.ParamKind == ActionParamKind.KeyCombo || _def.ParamKind == ActionParamKind.MouseClick)
-                _step.HoldMs = Math.Max(0, Math.Min(60000, _hold.Value));
+                _step.HoldMs = Math.Max(0, Math.Min(MacroStep.MaxHoldMs, _hold.Value));
             else
                 _step.HoldMs = -1;
             _step.MainKeyEnabled = _def.ParamKind == ActionParamKind.KeyCombo

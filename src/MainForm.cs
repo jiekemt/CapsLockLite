@@ -509,18 +509,51 @@ namespace CapsLockLite
             MotionHandle handle = Motion.Animate(0f, 1f, 180, MotionEase.Standard,
                 delegate(float t)
                 {
+                    float oldY = _navIndicatorY;
+                    float oldH = _navIndicatorH;
                     _navIndicatorY = fromY + (toY - fromY) * t;
                     _navIndicatorH = fromH + (toH - fromH) * t;
-                    if (_sidebar != null) _sidebar.Invalidate(true);
+                    InvalidateNavIndicator(oldY, oldH, _navIndicatorY, _navIndicatorH);
                 },
                 delegate
                 {
+                    float oldY = _navIndicatorY;
+                    float oldH = _navIndicatorH;
                     _navIndicatorY = toY;
                     _navIndicatorH = toH;
                     _navIndicatorAnim = null;
-                    if (_sidebar != null) _sidebar.Invalidate(true);
+                    InvalidateNavIndicator(oldY, oldH, toY, toH);
                 });
             if (!handle.Cancelled) _navIndicatorAnim = handle;
+        }
+
+        private Rectangle NavIndicatorBand(float y, float height)
+        {
+            if (_navKeys == null) return Rectangle.Empty;
+            float left = _navKeys.Left + Theme.SF(3f);
+            float width = _navKeys.Width - Theme.SF(6f);
+            if (width <= 0f) return Rectangle.Empty;
+            return Rectangle.Ceiling(new RectangleF(left, y + Theme.SF(2f), width, height - Theme.SF(4f)));
+        }
+
+        /// <summary>
+        /// The sliding pill is the only thing that changes during navigation motion.
+        /// Invalidate its old/new bands, plus the few transparent nav items over
+        /// them (they paint the parent background into their own windows). Do not
+        /// rebuild the rail gradient and every unrelated child on each frame.
+        /// </summary>
+        private void InvalidateNavIndicator(float oldY, float oldH, float newY, float newH)
+        {
+            if (_sidebar == null || _navKeys == null) return;
+            Rectangle band = Rectangle.Union(
+                NavIndicatorBand(oldY, oldH), NavIndicatorBand(newY, newH));
+            if (band.Width <= 0 || band.Height <= 0) return;
+            band.Inflate(4, 4);
+            _sidebar.Invalidate(band);
+            foreach (Control child in _sidebar.Controls)
+            {
+                if (child.Visible && child.Bounds.IntersectsWith(band)) child.Invalidate();
+            }
         }
 
                 private void LayoutContent()
@@ -661,7 +694,36 @@ namespace CapsLockLite
             int headerTop = ctrl + Theme.S(14);
             int boardHeight = KeyboardContentHeight(w, h, headerTop);
             int sectionBottom = LayoutKeyboard(headerTop, w, boardHeight);
+            LayoutKeysBelowKeyboard(w, h, boardHeight, sectionBottom);
 
+            int footer = Theme.S(22);
+
+            _countLabel.SetBounds(0, h - footer, Math.Max(Theme.S(80), w / 2), footer);
+            int hintWidth = Math.Max(Theme.S(80), w - w / 2);
+            _hintLabel.SetBounds(w / 2, h - footer, hintWidth, footer);
+            // Pick the longest hint that actually fits, instead of ellipsising.
+            UpdateKeysHint();
+        }
+
+        /// <summary>
+        /// Lays out only the parts that move with the keyboard or mouse fold. The
+        /// animation timer must not rerun the toolbar, footer and text measurement.
+        /// </summary>
+        private void LayoutKeysAnimationFrame()
+        {
+            if (_pageKeys == null) return;
+            int w = _pageKeys.ClientSize.Width;
+            int h = _pageKeys.ClientSize.Height;
+            if (w <= 0 || h <= 0) return;
+
+            int headerTop = Theme.S(Theme.CtrlHeight) + Theme.S(14);
+            int boardHeight = KeyboardContentHeight(w, h, headerTop);
+            int sectionBottom = LayoutKeyboard(headerTop, w, boardHeight);
+            LayoutKeysBelowKeyboard(w, h, boardHeight, sectionBottom);
+        }
+
+        private void LayoutKeysBelowKeyboard(int w, int h, int boardHeight, int sectionBottom)
+        {
             int footer = Theme.S(22);
             // The small gap under the board grows with the board instead of snapping
             // between two fixed values at the very end of a collapse.
@@ -669,9 +731,9 @@ namespace CapsLockLite
             int listTop = sectionBottom + (int)Math.Round(Theme.S(8) + (Theme.S(12) - Theme.S(8)) * listGapProgress);
             int listHeight = Math.Max(Theme.S(70), h - listTop - footer - Theme.S(6));
 
-            // The keyboard and mouse are now siblings in the same card family.
-            // Both are anchored to the page's outer right edge; the mouse width is
-            // still four key units so its badges match the caps above.
+            // The keyboard and mouse are siblings anchored to the page's outer
+            // right edge; the mouse width is still four key units so its badges
+            // match the caps above.
             int mouseGap = Theme.S(12);
             int keyPadX = MKeyboardView.CardPaddingX;
             float keyUnit = Math.Min(
@@ -692,7 +754,7 @@ namespace CapsLockLite
             bool showMouse = _mousePad != null && w >= Theme.S(860);
             if (_mousePad != null)
             {
-                _mousePad.Visible = showMouse;
+                if (_mousePad.Visible != showMouse) _mousePad.Visible = showMouse;
                 if (showMouse)
                 {
                     // The card is exactly four key units wide when open, so the
@@ -705,25 +767,22 @@ namespace CapsLockLite
                     _mousePad.ContentFollow = CardFoldMotion.Follow(_mouseProgress);
                     _mousePad.TrailOffset = CardFoldMotion.MouseTrailRight(
                         _mouseProgress, openWidth, railWidth, mouseWidth);
-                    _mousePad.SetBounds(w - mouseWidth, listTop, mouseWidth, listHeight);
+                    Rectangle mouseBounds = new Rectangle(w - mouseWidth, listTop, mouseWidth, listHeight);
+                    if (_mousePad.Bounds != mouseBounds) _mousePad.Bounds = mouseBounds;
                 }
             }
             int listWidth = showMouse
                 ? Math.Max(Theme.S(260), w - mouseWidth - mouseGap)
                 : w;
-            _listCard.SetBounds(0, listTop, listWidth, listHeight);
+            Rectangle listCardBounds = new Rectangle(0, listTop, listWidth, listHeight);
+            if (_listCard.Bounds != listCardBounds) _listCard.Bounds = listCardBounds;
             if (_list != null)
             {
-                _list.SetBounds(1, 1,
+                Rectangle listBounds = new Rectangle(1, 1,
                     Math.Max(1, _listCard.ClientSize.Width - 2),
                     Math.Max(1, _listCard.ClientSize.Height - 2));
+                if (_list.Bounds != listBounds) _list.Bounds = listBounds;
             }
-
-            _countLabel.SetBounds(0, h - footer, Math.Max(Theme.S(80), w / 2), footer);
-            int hintWidth = Math.Max(Theme.S(80), w - w / 2);
-            _hintLabel.SetBounds(w / 2, h - footer, hintWidth, footer);
-            // Pick the longest hint that actually fits, instead of ellipsising.
-            UpdateKeysHint();
         }
 
         private void RefreshList()
@@ -2015,6 +2074,47 @@ namespace CapsLockLite
                 ActionExecutor executor = _executor;
                 if (executor != null) executor.Post(delegate { executor.EndKeyHold(mapping); });
             };
+            _engine.HighOrderPressed += delegate(KeyMapping mapping, long token)
+            {
+                ActionExecutor executor = _executor;
+                if (executor == null) return;
+                executor.Post(delegate
+                {
+                    MacroRunner runner = _macroRunner;
+                    if (runner == null) return;
+                    string error;
+                    if (!runner.StartHighOrder(mapping.Action, token, out error))
+                    {
+                        if (!string.IsNullOrEmpty(error))
+                            RunOnUi(delegate { ShowStatus(error, MInfoSeverity.Error); });
+                        return;
+                    }
+                    string started = runner.RunningName;
+                    RunOnUi(delegate
+                    {
+                        if (_currentPage == "macros") RefreshMacros();
+                        else ShowStatus("正在运行高阶宏“" + started + "”", MInfoSeverity.Info);
+                    });
+                });
+            };
+            _engine.HighOrderReleased += delegate(long token)
+            {
+                // This callback is on the low-level hook thread. Do not queue it behind
+                // the input step that may be sleeping for a long Hold: notify the runner
+                // directly so it can wake and abort that step immediately.
+                MacroRunner runner = _macroRunner;
+                if (runner != null) runner.RequestHighOrderRelease(token);
+            };
+            _engine.HighOrderCanceled += delegate
+            {
+                ActionExecutor executor = _executor;
+                if (executor == null) return;
+                executor.Post(delegate
+                {
+                    MacroRunner runner = _macroRunner;
+                    if (runner != null) runner.Stop();
+                });
+            };
             _engine.UiPost = delegate(Action work)
             {
                 if (IsDisposed) return;
@@ -2056,6 +2156,8 @@ namespace CapsLockLite
             });
             _executor = createdExecutor;
             _macroRunner = createdRunner;
+            if (_engine != null && createdRunner != null)
+                _engine.HighOrderHoldProbe = delegate { return createdRunner.IsHighOrderHolding; };
 
             MacroLibrary.RefreshCatalog(_settings.Macros);
             SyncStartup();
@@ -2267,7 +2369,7 @@ namespace CapsLockLite
             }));
             else if (_demo == "actionpicker") BeginInvoke(new Action(delegate
             {
-                using (ActionPickerForm picker = new ActionPickerForm(null))
+                using (ActionPickerForm picker = new ActionPickerForm(null, true))
                     picker.ShowDialog(this);
             }));
             else if (_demo == "min") BeginInvoke(new Action(delegate

@@ -342,7 +342,7 @@ namespace CapsLockLite
 
         private void PickAction()
         {
-            using (ActionPickerForm picker = new ActionPickerForm(_def == null ? ActionCatalog.None : _def.Id))
+            using (ActionPickerForm picker = new ActionPickerForm(_def == null ? ActionCatalog.None : _def.Id, true))
             {
                 if (picker.ShowDialog(this) != DialogResult.OK || picker.SelectedAction == null) return;
                 ActionDef previous = _def;

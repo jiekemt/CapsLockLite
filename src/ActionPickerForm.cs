@@ -12,12 +12,15 @@ namespace CapsLockLite
         private readonly MSegmented _typeFilter;
         private readonly MListView _list;
         private readonly string _initialId;
+        private readonly bool _allowHighOrder;
 
         public ActionDef SelectedAction { get; private set; }
 
-        public ActionPickerForm(string currentId)
+        /// <param name="allowHighOrder">Only direct shortcut binding may choose a high-order macro.</param>
+        public ActionPickerForm(string currentId, bool allowHighOrder)
         {
             _initialId = currentId;
+            _allowHighOrder = allowHighOrder;
 
             AutoScaleMode = AutoScaleMode.None;
             Font = Theme.Body;
@@ -127,6 +130,7 @@ namespace CapsLockLite
 
             foreach (ActionDef def in ActionCatalog.All)
             {
+                if (!_allowHighOrder && def.IsHighOrderMacro) continue;
                 if (kind == 1 && (def.IsPlugin || def.IsMacro)) continue;
                 if (kind == 2 && !def.IsPlugin) continue;
                 if (kind == 3 && !def.IsMacro) continue;

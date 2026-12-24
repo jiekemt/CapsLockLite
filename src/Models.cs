@@ -102,6 +102,9 @@ namespace CapsLockLite
     /// </summary>
     internal sealed class MacroStep
     {
+        /// <summary>Longest supported keyboard / mouse hold for one macro step.</summary>
+        public const int MaxHoldMs = 600000;
+
         public string Action { get; set; }
         public string Param { get; set; }
 
@@ -118,7 +121,7 @@ namespace CapsLockLite
         public int Count { get; set; }
 
         /// <summary>
-        /// How long the action stays pressed, in milliseconds. -1 means the
+        /// How long the action stays pressed, in milliseconds (0..MaxHoldMs). -1 means the
         /// action's own default (10 ms for mouse clicks, 0 ms for keyboard keys).
         /// </summary>
         public int HoldMs { get; set; }
@@ -164,11 +167,20 @@ namespace CapsLockLite
     /// A named list of steps that can be bound like any other action and can be
     /// nested inside another macro through the "macro.&lt;id&gt;" action id.
     /// </summary>
+    internal static class MacroKinds
+    {
+        public const string Standard = "standard";
+        public const string HighOrder = "highOrder";
+    }
+
     internal sealed class Macro
     {
         public string Id { get; set; }
         public string Name { get; set; }
         public string Note { get; set; }
+
+        /// <summary>"standard" (the original flat macro) or "highOrder". Missing in old data means standard.</summary>
+        public string Kind { get; set; }
 
         /// <summary>
         /// The id it had in the exported file. Only used while importing so the
@@ -178,6 +190,11 @@ namespace CapsLockLite
         public string ImportedFrom { get; set; }
 
         public List<MacroStep> Steps { get; set; }
+
+        /// <summary>High-order macros use these three ordered phases; standard macros keep using Steps.</summary>
+        public List<MacroStep> PressSteps { get; set; }
+        public List<MacroStep> HoldSteps { get; set; }
+        public List<MacroStep> ReleaseSteps { get; set; }
 
         /// <summary>
         /// Put the cursor back where it was before the macro started. Off by default
@@ -190,7 +207,17 @@ namespace CapsLockLite
             Id = Guid.NewGuid().ToString("N");
             Name = "新建宏";
             Note = "";
+            Kind = MacroKinds.Standard;
             Steps = new List<MacroStep>();
+            PressSteps = new List<MacroStep>();
+            HoldSteps = new List<MacroStep>();
+            ReleaseSteps = new List<MacroStep>();
+        }
+
+        [ScriptIgnore]
+        public bool IsHighOrder
+        {
+            get { return Kind == MacroKinds.HighOrder; }
         }
 
         [ScriptIgnore]
@@ -199,10 +226,44 @@ namespace CapsLockLite
             get { return ActionCatalog.MacroIdPrefix + Id; }
         }
 
+        /// <summary>All ordinary steps in the order this macro owns them. High-order phases are never mixed.</summary>
+        [ScriptIgnore]
+        public IEnumerable<MacroStep> AllSteps
+        {
+            get
+            {
+                if (!IsHighOrder)
+                {
+                    if (Steps == null) yield break;
+                    foreach (MacroStep step in Steps) if (step != null) yield return step;
+                    yield break;
+                }
+                if (PressSteps != null) foreach (MacroStep step in PressSteps) if (step != null) yield return step;
+                if (HoldSteps != null) foreach (MacroStep step in HoldSteps) if (step != null) yield return step;
+                if (ReleaseSteps != null) foreach (MacroStep step in ReleaseSteps) if (step != null) yield return step;
+            }
+        }
+
         [ScriptIgnore]
         public int StepCount
         {
-            get { return Steps == null ? 0 : Steps.Count; }
+            get
+            {
+                int count = 0;
+                foreach (MacroStep step in AllSteps) count++;
+                return count;
+            }
+        }
+
+        private static List<MacroStep> CloneSteps(List<MacroStep> source)
+        {
+            List<MacroStep> copy = new List<MacroStep>();
+            if (source == null) return copy;
+            for (int i = 0; i < source.Count; i++)
+            {
+                if (source[i] != null) copy.Add(source[i].Clone());
+            }
+            return copy;
         }
 
         public Macro Clone()
@@ -211,15 +272,12 @@ namespace CapsLockLite
             copy.Id = Id;
             copy.Name = Name;
             copy.Note = Note;
+            copy.Kind = Kind;
             copy.RestoreCursor = RestoreCursor;
-            copy.Steps = new List<MacroStep>();
-            if (Steps != null)
-            {
-                for (int i = 0; i < Steps.Count; i++)
-                {
-                    if (Steps[i] != null) copy.Steps.Add(Steps[i].Clone());
-                }
-            }
+            copy.Steps = CloneSteps(Steps);
+            copy.PressSteps = CloneSteps(PressSteps);
+            copy.HoldSteps = CloneSteps(HoldSteps);
+            copy.ReleaseSteps = CloneSteps(ReleaseSteps);
             return copy;
         }
     }
@@ -282,7 +340,7 @@ namespace CapsLockLite
 
         public AppSettings()
         {
-            ConfigVersion = 7;
+            ConfigVersion = 8;
             Enabled = true;
             RunAtStartup = false;
             StartMinimized = false;
