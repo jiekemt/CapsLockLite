@@ -33,6 +33,25 @@ namespace CapsLockLite
         private int _hover = -1;
         private int _width = 180;
 
+        // The popup currently on screen. Right-button-down dismisses it before
+        // the release that may open another context menu on the surface below.
+        private static MPopupMenu _openMenu;
+        // Enter/Space both choose and close the menu. Their translated WM_CHAR and
+        // matching WM_KEYUP are still generated after that key-down was consumed;
+        // WinForms' owner editor can insert text from either one. Remember both
+        // trailing pieces and discard each until the physical key is released.
+        private static int _pendingResultChar;
+        private static Keys _pendingResultKeyUp;
+
+        // A menu is an owned non-activating window. The owner stays the
+        // foreground/active window, so its title bar keeps its active colour and
+        // opening or closing a menu never steals focus. PopupInputFilter routes
+        // keyboard input to the menu and returns outside presses to their target.
+        private const int WS_EX_NOACTIVATE = 0x08000000;
+        private const int WM_MOUSEACTIVATE = 0x0021;
+        private const int MA_NOACTIVATE = 3;
+        private Form _ownerForm;
+
         public MPopupMenu()
         {
             AutoScaleMode = AutoScaleMode.None;
@@ -53,8 +72,27 @@ namespace CapsLockLite
             {
                 CreateParams parameters = base.CreateParams;
                 parameters.ClassStyle |= 0x00020000;   // CS_DROPSHADOW
+                parameters.ExStyle |= WS_EX_NOACTIVATE;
                 return parameters;
             }
+        }
+
+        // Also stops WinForms from asking the HWND to activate after Show().
+        protected override bool ShowWithoutActivation
+        {
+            get { return true; }
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            // A click on a menu item is still delivered to this window, but must
+            // never make it active or disturb the owner's foreground state.
+            if (m.Msg == WM_MOUSEACTIVATE)
+            {
+                m.Result = (IntPtr)MA_NOACTIVATE;
+                return;
+            }
+            base.WndProc(ref m);
         }
 
         /// <summary>
@@ -201,13 +239,22 @@ namespace CapsLockLite
             if (y < area.Top + 4) y = area.Top + 4;
 
             SetBounds(x, y, _width, height);
+            _openMenu = this;
+            _ownerForm = owner;
+            if (owner != null)
+            {
+                // The menu never activates itself. Its owner stays active and
+                // dismisses it when that owner loses foreground (for example
+                // when the user clicks another application).
+                owner.Deactivate += OwnerDeactivated;
+                owner.FormClosed += OwnerClosed;
+            }
             if (owner != null) Show(owner);
             else Show();
             // The menu can already be closed by the time Show() returns (a click
             // that opens it also dismisses it); touching the handle then would
             // recreate a handle on a disposed form and throw ObjectDisposedException.
             if (IsDisposed || !IsHandleCreated) return;
-            Activate();
             _hover = FirstSelectable();
             Invalidate();
         }
@@ -364,16 +411,182 @@ namespace CapsLockLite
             }
         }
 
-        protected override void OnDeactivate(EventArgs e)
+        private void OwnerDeactivated(object sender, EventArgs e)
         {
-            base.OnDeactivate(e);
-            Close();
+            // The popup itself is never active, so its old OnDeactivate hook no
+            // longer fires when the user clicks away. The still-active owner is
+            // the reliable signal that the application itself lost foreground.
+            if (ReferenceEquals(_openMenu, this)) CloseSafely();
+        }
+
+        private void OwnerClosed(object sender, FormClosedEventArgs e)
+        {
+            CloseSafely();
+        }
+
+        private void DetachOwner()
+        {
+            Form owner = _ownerForm;
+            _ownerForm = null;
+            if (owner == null) return;
+            owner.Deactivate -= OwnerDeactivated;
+            owner.FormClosed -= OwnerClosed;
         }
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
+            if (ReferenceEquals(_openMenu, this)) _openMenu = null;
+            DetachOwner();
             base.OnFormClosed(e);
             Dispose();
+        }
+
+        private void CloseSafely()
+        {
+            if (IsDisposed || Disposing) return;
+            try { Close(); }
+            catch (ObjectDisposedException) { }
+        }
+
+        /// <summary>
+        /// Dismisses the menu that is currently open for a right-button press.
+        /// Returns false when there is nothing to dismiss, so an ordinary press
+        /// on a context surface is delivered normally.
+        /// </summary>
+        internal static bool DismissOpenForRightPress()
+        {
+            MPopupMenu open = _openMenu;
+            _openMenu = null;
+            if (open == null || open.IsDisposed || open.Disposing) return false;
+            open.CloseSafely();
+            return true;
+        }
+
+        private static bool DismissOpen(MPopupMenu open)
+        {
+            _openMenu = null;
+            open.CloseSafely();
+            return true;
+        }
+
+        /// <summary>
+        /// Application-wide input router for the non-activating menu. Keyboard
+        /// messages would otherwise fall through to the still-active owner's
+        /// focused control; outside mouse presses would never raise the popup's
+        /// OnDeactivate. Called by PopupInputFilter before WinForms dispatches.
+        /// An outside left press is special: dismiss first, then return false so
+        /// that same press reaches whichever underlying control the user clicked.
+        /// </summary>
+        internal static bool HandleInputMessage(ref Message m)
+        {
+            const int WM_CHAR = 0x0102;
+            int msg = m.Msg;
+            if (msg == WM_CHAR && _pendingResultChar != 0)
+            {
+                int pending = _pendingResultChar;
+                _pendingResultChar = 0;
+                // If the expected translated character never appeared, do not
+                // eat a different character the user typed after the menu closed.
+                if ((int)m.WParam == pending) return true;
+            }
+            if (msg == Native.WM_KEYUP && _pendingResultKeyUp != Keys.None)
+            {
+                // In this filtered loop the consumed key-down is not translated, so
+                // the release is the piece that would otherwise insert a Space/Enter
+                // into the still-focused owner editor. Swallow it and clear both
+                // tokens; a genuinely new key press afterwards must pass normally.
+                if ((Keys)(int)m.WParam == _pendingResultKeyUp)
+                {
+                    _pendingResultKeyUp = Keys.None;
+                    _pendingResultChar = 0;
+                    return true;
+                }
+            }
+            MPopupMenu open = _openMenu;
+            if (open == null) return false;
+            if (open.IsDisposed || open.Disposing)
+            {
+                _openMenu = null;
+                return false;
+            }
+            if (msg == Native.WM_KEYDOWN)
+            {
+                Keys key = (Keys)(int)m.WParam;
+                if (key == Keys.Escape) DismissOpen(open);
+                else if (key == Keys.Up) open.MoveHover(-1);
+                else if (key == Keys.Down) open.MoveHover(1);
+                else if (key == Keys.Enter || key == Keys.Space)
+                {
+                    _pendingResultChar = key == Keys.Space ? ' ' : '\r';
+                    _pendingResultKeyUp = key;
+                    open.Choose(open._hover);
+                }
+                return true;
+            }
+            // Keep the owner's editor from receiving text or key releases while
+            // this modal-looking menu is open. System-key traffic is left alone
+            // so Alt+Tab / Alt+F4 still work; losing foreground closes the menu.
+            if (msg == Native.WM_KEYUP || msg == WM_CHAR || msg == 0x0103 || msg == 0x0109 || msg == 0x0286)
+                return true;
+
+            const int WM_LBUTTONDBLCLK = 0x0203;
+            const int WM_RBUTTONDBLCLK = 0x0206;
+            const int WM_MBUTTONDBLCLK = 0x020D;
+            const int WM_XBUTTONDOWN = 0x020B;
+            const int WM_XBUTTONDBLCLK = 0x020C;
+            if (msg == Native.WM_RBUTTONDOWN || msg == WM_RBUTTONDBLCLK)
+                return DismissOpenForRightPress();
+            if (msg == Native.WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK)
+            {
+                // A left press on the popup is a menu choice, not dismissal.
+                if (m.HWnd == open.Handle) return false;
+                // Dismiss the non-activating menu, then let this very press reach
+                // the control under the pointer. The normal button-up completes
+                // its click, so the first outside click interacts immediately
+                // instead of being spent on closing the menu alone.
+                DismissOpen(open);
+                return false;
+            }
+            if (msg == Native.WM_MBUTTONDOWN || msg == WM_MBUTTONDBLCLK
+                || msg == WM_XBUTTONDOWN || msg == WM_XBUTTONDBLCLK)
+            {
+                // Inside the popup its own OnMouseDown closes on non-left buttons.
+                if (m.HWnd == open.Handle) return false;
+                return DismissOpen(open);
+            }
+
+            // A click on the active owner's caption/border does not reach the
+            // popup. Close, but let non-client left/x presses perform their normal
+            // caption action (drag, minimise, close) instead of eating them.
+            const int WM_NCLBUTTONDOWN = 0x00A1, WM_NCLBUTTONDBLCLK = 0x00A3;
+            const int WM_NCRBUTTONDOWN = 0x00A4, WM_NCRBUTTONDBLCLK = 0x00A6;
+            const int WM_NCMBUTTONDOWN = 0x00A7, WM_NCMBUTTONDBLCLK = 0x00A9;
+            const int WM_NCXBUTTONDOWN = 0x00AB, WM_NCXBUTTONDBLCLK = 0x00AD;
+            if (msg == WM_NCLBUTTONDOWN || msg == WM_NCLBUTTONDBLCLK
+                || msg == WM_NCMBUTTONDOWN || msg == WM_NCMBUTTONDBLCLK
+                || msg == WM_NCXBUTTONDOWN || msg == WM_NCXBUTTONDBLCLK)
+            {
+                DismissOpen(open);
+                return false;
+            }
+            if (msg == WM_NCRBUTTONDOWN || msg == WM_NCRBUTTONDBLCLK)
+                return DismissOpen(open);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Input front-end for the owned, non-activating themed menus. Keys drive the
+    /// menu without moving foreground from its owner. Outside left presses dismiss
+    /// and pass through, so one click both closes the menu and operates the control
+    /// beneath it. Right presses still dismiss on press and leave the release for
+    /// the underlying control's own right-click gesture.
+    /// </summary>
+    internal sealed class PopupInputFilter : IMessageFilter
+    {
+        public bool PreFilterMessage(ref Message m)
+        {
+            return MPopupMenu.HandleInputMessage(ref m);
         }
     }
 }

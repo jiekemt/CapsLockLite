@@ -212,6 +212,10 @@ namespace CapsLockLite
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
                 ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.Selectable | ControlStyles.SupportsTransparentBackColor, true);
+            // Click is raised explicitly from the press/release pairs below. Letting
+            // Control also raise it would double-fire the menu and would swallow the
+            // fast second right-button release as a double-click.
+            SetStyle(ControlStyles.StandardClick | ControlStyles.StandardDoubleClick, false);
             Glyph = "\uE712";
             Cursor = Cursors.Hand;
             Size = new Size(Theme.S(Theme.CtrlHeight), Theme.S(Theme.CtrlHeight));
@@ -265,14 +269,28 @@ namespace CapsLockLite
         }
         protected override void OnMouseDown(MouseEventArgs e)
         {
-            _pressed = true; Focus(); AnimatePress(1f, 70);
+            // Only the left button owns the pressed visual. A right press belongs
+            // to dismissing the menu (the global right-press filter), never to it.
+            if (e.Button == MouseButtons.Left) { _pressed = true; Focus(); AnimatePress(1f, 70); }
             base.OnMouseDown(e);
         }
         protected override void OnMouseUp(MouseEventArgs e)
         {
-            bool fire = _pressed && ClientRectangle.Contains(e.Location);
-            _pressed = false;
-            AnimatePress(0f, 90);
+            bool inside = ClientRectangle.Contains(e.Location);
+            bool fire;
+            if (e.Button == MouseButtons.Right)
+            {
+                // Open on every right release over the button, including the click that
+                // dismissed the previous menu on its press (that press was swallowed).
+                fire = inside;
+                AnimatePress(0f, 90);
+            }
+            else
+            {
+                fire = _pressed && e.Button == MouseButtons.Left && inside;
+                _pressed = false;
+                AnimatePress(0f, 90);
+            }
             if (fire) OnClick(EventArgs.Empty);
             base.OnMouseUp(e);
         }

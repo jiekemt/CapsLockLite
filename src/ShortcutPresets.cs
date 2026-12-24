@@ -57,8 +57,8 @@ namespace CapsLockLite
 
     /// <summary>
     /// Chooses which shortcut list the engine should use. The global list is the
-    /// fallback; a preset replaces it only while its program owns the foreground
-    /// window and only when it has been bound to one.
+    /// fallback; a preset replaces it only while one of the programs bound to it
+    /// owns the foreground window.
     /// </summary>
     internal static class ShortcutSets
     {
@@ -86,9 +86,7 @@ namespace CapsLockLite
                 {
                     ShortcutPreset preset = presets[i];
                     if (preset == null || preset.Mappings == null) continue;
-                    if (string.Equals(ConfigStore.NormalizeProcessName(preset.Process), wanted,
-                        StringComparison.OrdinalIgnoreCase))
-                        return preset.Mappings;
+                    if (MatchesProcess(preset, wanted)) return preset.Mappings;
                 }
             }
             return settings.Mappings;
@@ -124,12 +122,31 @@ namespace CapsLockLite
             for (int i = 0; i < settings.Presets.Count; i++)
             {
                 ShortcutPreset preset = settings.Presets[i];
-                if (preset == null) continue;
-                if (string.Equals(ConfigStore.NormalizeProcessName(preset.Process), wanted,
-                    StringComparison.OrdinalIgnoreCase))
-                    return preset;
+                if (preset != null && MatchesProcess(preset, wanted)) return preset;
             }
             return null;
+        }
+
+        /// <summary>
+        /// True when one of the preset's bound programs is <paramref name="wanted"/>
+        /// (already normalized). The legacy Process mirror is read only for an
+        /// old/un-normalized object whose Processes list has not been populated yet.
+        /// </summary>
+        internal static bool MatchesProcess(ShortcutPreset preset, string wanted)
+        {
+            if (preset == null || string.IsNullOrEmpty(wanted)) return false;
+            List<string> bound = preset.Processes;
+            if (bound != null && bound.Count > 0)
+            {
+                for (int i = 0; i < bound.Count; i++)
+                {
+                    if (string.Equals(ConfigStore.NormalizeProcessName(bound[i]), wanted,
+                        StringComparison.OrdinalIgnoreCase)) return true;
+                }
+                return false;
+            }
+            return string.Equals(ConfigStore.NormalizeProcessName(preset.Process), wanted,
+                StringComparison.OrdinalIgnoreCase);
         }
 
         public static ShortcutPreset FindById(AppSettings settings, string id)

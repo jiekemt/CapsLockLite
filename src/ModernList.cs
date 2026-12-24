@@ -786,31 +786,9 @@ namespace CapsLockLite
             base.OnMouseDown(e);
             Focus();
 
-            // Right click is a menu gesture, never an action: it may select the
-            // row under the pointer but must not flip its switch or start a drag.
-            if (e.Button == MouseButtons.Right)
-            {
-                int target = IndexAt(e.Location);
-                if (target < 0)
-                {
-                    EventHandler empty = EmptyContextRequested;
-                    if (empty != null) empty(this, EventArgs.Empty);
-                    return;
-                }
-                if (_multiSelect && _selection.IsSelected(target))
-                {
-                    // Keep the block: the menu acts on every selected row.
-                    _selection.SetLead(target);
-                    RaiseSelection();
-                }
-                else
-                {
-                    SelectedIndex = target;
-                }
-                EventHandler context = ItemContextRequested;
-                if (context != null) context(this, EventArgs.Empty);
-                return;
-            }
+            // Right click is a menu gesture, never an action. It may select the
+            // row under the pointer, but only when the button is released (see
+            // OnMouseUp): a press alone must not flip its switch or start a drag.
             if (e.Button != MouseButtons.Left) return;
 
             if (InBarZone(e.Location) && Overflows)
@@ -910,6 +888,30 @@ namespace CapsLockLite
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
+            if (e.Button == MouseButtons.Right)
+            {
+                if (!ClientRectangle.Contains(e.Location)) return;
+                int target = IndexAt(e.Location);
+                if (target < 0)
+                {
+                    EventHandler empty = EmptyContextRequested;
+                    if (empty != null) empty(this, EventArgs.Empty);
+                    return;
+                }
+                if (_multiSelect && _selection.IsSelected(target))
+                {
+                    // Keep the block: the menu acts on every selected row.
+                    _selection.SetLead(target);
+                    RaiseSelection();
+                }
+                else
+                {
+                    SelectedIndex = target;
+                }
+                EventHandler context = ItemContextRequested;
+                if (context != null) context(this, EventArgs.Empty);
+                return;
+            }
             if (_barDrag)
             {
                 _barDrag = false;

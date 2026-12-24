@@ -844,6 +844,7 @@ namespace CapsLockLite
         private const string TitleText = "键盘";
 
         private bool _hover;
+        private bool _pressed;
         private float _chevron = 1f;
         private string _summary = "";
 
@@ -854,6 +855,10 @@ namespace CapsLockLite
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
                 ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.Selectable |
                 ControlStyles.SupportsTransparentBackColor, true);
+            // Raise Click from our own press/release pair below. Control's default
+            // click path drops the second press of a fast double-click, which made
+            // this header feel unresponsive when toggling quickly.
+            SetStyle(ControlStyles.StandardClick | ControlStyles.StandardDoubleClick, false);
             BackColor = Color.Transparent;
             Cursor = Cursors.Hand;
             TabStop = true;
@@ -882,10 +887,10 @@ namespace CapsLockLite
         {
             Graphics g = e.Graphics;
             Theme.Prepare(g);
-            if (_hover)
+            if (_hover || _pressed)
             {
                 Theme.FillRound(g, new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f),
-                    Theme.SF(Theme.RadiusControl), Theme.SurfaceHover);
+                    Theme.SF(Theme.RadiusControl), _pressed ? Theme.SurfacePressed : Theme.SurfaceHover);
             }
 
             TextRenderer.DrawText(g, TitleText, Theme.BodyStrong,
@@ -916,7 +921,7 @@ namespace CapsLockLite
             GraphicsState state = g.Save();
             g.TranslateTransform(cx, cy);
             g.RotateTransform(180f * _chevron);
-            using (Pen pen = new Pen(_hover ? Theme.TextPrimary : Theme.TextSecondary, Theme.SF(1.5f)))
+            using (Pen pen = new Pen((_hover || _pressed) ? Theme.TextPrimary : Theme.TextSecondary, Theme.SF(1.5f)))
             {
                 pen.StartCap = LineCap.Round;
                 pen.EndCap = LineCap.Round;
@@ -946,8 +951,30 @@ namespace CapsLockLite
             base.OnKeyDown(e);
         }
 
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            // Own every left press, including the second click of a fast double-click.
+            // The animated fold stays reversible, so no click is swallowed mid-flight.
+            if (e.Button == MouseButtons.Left)
+            {
+                _pressed = true;
+                Focus();
+                Invalidate();
+            }
+            base.OnMouseDown(e);
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            bool fire = _pressed && e.Button == MouseButtons.Left && ClientRectangle.Contains(e.Location);
+            _pressed = false;
+            Invalidate();
+            if (fire) OnClick(EventArgs.Empty);
+            base.OnMouseUp(e);
+        }
+
         protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
-        protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseLeave(EventArgs e) { _hover = false; _pressed = false; Invalidate(); base.OnMouseLeave(e); }
         protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
         protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
     }
@@ -972,7 +999,7 @@ namespace CapsLockLite
         internal const int CardPaddingXLogical = 20;
         internal const int CardPaddingTopLogical = 10;
         internal const int CardHeaderHeightLogical = 28;
-        internal const int CardHeaderGapLogical = 6;
+        internal const int CardHeaderGapLogical = 9;
         internal const int CardPaddingBottomLogical = 18;
         internal const int CollapsedBottomLogical = 14;
 
@@ -1582,8 +1609,18 @@ namespace CapsLockLite
             // the board slides up behind this boundary rather than over the title.
             int contentTop = Math.Max(0, Math.Min(Height, CardContentTop));
             int contentBottom = Math.Max(contentTop, Height - CardPaddingBottom);
+            // At rest the favourite glow, engaged ring and 190 ms sparkle burst
+            // belong to the cap, but may reach a few logical pixels above its top
+            // face. The top row sits right below the header, so clipping strictly at
+            // contentTop used to slice the top rays of those stars on row 0. Let the
+            // settled board paint into the header gap (down to the bottom of the
+            // title text strip). While folding, keep the old boundary so keys never
+            // spill up behind the title.
+            int clipTop = contentTop;
+            if (_foldInteractive && _foldVeil <= 0.001f && Math.Abs(_verticalOffset) < 0.01f)
+                clipTop = Math.Max(0, Math.Min(contentTop, Theme.S(CardPaddingTopLogical + CardHeaderHeightLogical)));
             GraphicsState state = g.Save();
-            g.SetClip(new RectangleF(0f, contentTop, Width, Math.Max(0, contentBottom - contentTop)), CombineMode.Intersect);
+            g.SetClip(new RectangleF(0f, clipTop, Width, Math.Max(0, contentBottom - clipTop)), CombineMode.Intersect);
             try
             {
                 for (int i = 0; i < _caps.Count; i++) DrawKey(g, i);
@@ -2190,26 +2227,32 @@ namespace CapsLockLite
                 ApplyLeftClick(index, Environment.TickCount, false);
                 return;
             }
-
-            if (e.Button == MouseButtons.Right)
-            {
-                // Modifier caps only have a menu inside a chord; a main key always
-                // offers "新增到 <键>" — that is the neutral overview's way in.
-                if (cap.Modifier != KeyModifier.None && !HasSelection) return;
-                if (cap.Modifier == KeyModifier.None && !_selectedSet.Contains(index))
-                {
-                    SelectOnly(index);
-                    Invalidate();
-                    RaiseSelectionChanged();
-                }
-                EventHandler context = KeyContextRequested;
-                if (context != null) context(this, EventArgs.Empty);
-            }
         }
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
+            if (e.Button == MouseButtons.Right)
+            {
+                // Context menus belong to the release, like the Windows desktop: a
+                // right press only dismisses an open menu, it never selects or opens.
+                if (!ClientRectangle.Contains(e.Location)) return;
+                int rightIndex = IndexAt(e.Location);
+                if (rightIndex < 0) return;
+                KeyCap rightCap = _caps[rightIndex];
+                // Modifier caps only have a menu inside a chord; a main key always
+                // offers "新增到 <键>" — that is the neutral overview's way in.
+                if (rightCap.Modifier != KeyModifier.None && !HasSelection) return;
+                if (rightCap.Modifier == KeyModifier.None && !_selectedSet.Contains(rightIndex))
+                {
+                    SelectOnly(rightIndex);
+                    Invalidate();
+                    RaiseSelectionChanged();
+                }
+                EventHandler context = KeyContextRequested;
+                if (context != null) context(this, EventArgs.Empty);
+                return;
+            }
             if (e.Button == MouseButtons.Left && _favoritePending >= 0)
             {
                 int pending = _favoritePending;

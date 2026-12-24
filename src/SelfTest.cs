@@ -322,6 +322,27 @@ namespace CapsLockLite
             Check("one program keeps one preset",
                 normalized[0].Process == "Code" && normalized[1].Process == "",
                 normalized[0].Process + " / " + normalized[1].Process);
+            Check("legacy Process-only preset migrates to the Processes list",
+                normalized[0].Processes.Count == 1 && normalized[0].Processes[0] == "Code"
+                && normalized[1].Processes.Count == 0 && normalized[0].Process == normalized[0].Processes[0], "");
+
+            ShortcutPreset multi = new ShortcutPreset();
+            multi.Id = "preset-multi";
+            multi.Name = "多程序工作区";
+            multi.Processes = new List<string> { " C:\\Apps\\Code.exe ", "Notepad.EXE", " code ", "", "chrome.exe" };
+            ShortcutPreset partial = new ShortcutPreset();
+            partial.Id = "preset-partial";
+            partial.Name = "部分冲突";
+            partial.Processes = new List<string> { "code.EXE", "WINWORD.exe", "notepad.exe", "C:\\Office\\Winword.exe" };
+            List<ShortcutPreset> many = ConfigStore.NormalizePresetList(new List<ShortcutPreset> { multi, partial });
+            Check("one preset accepts several distinct processes in order",
+                many.Count == 2 && many[0].Processes.Count == 3
+                && many[0].Processes[0] == "Code" && many[0].Processes[1] == "Notepad" && many[0].Processes[2] == "chrome"
+                && many[0].Process == "Code" && many[0].Name == "多程序工作区",
+                string.Join(",", many[0].Processes.ToArray()));
+            Check("duplicate and conflicting processes drop individually without dropping other bindings",
+                many[1].Processes.Count == 1 && many[1].Processes[0] == "WINWORD" && many[1].Process == "WINWORD",
+                string.Join(",", many[1].Processes.ToArray()));
 
             ShortcutPreset clone = normalized[0].Clone();
             clone.Mappings[0].Param = "Ctrl + V";
@@ -338,6 +359,46 @@ namespace CapsLockLite
                 ShortcutSets.ForProcess(settings, "code.exe") == normalized[0].Mappings, "");
             Check("unknown process falls back to the global list",
                 ShortcutSets.ForProcess(settings, "notepad") == settings.Mappings, "");
+
+            ShortcutPreset cloneMulti = many[0].Clone();
+            cloneMulti.Processes[1] = "excel";
+            Check("preset clone copies the process list independently",
+                many[0].Processes[1] == "Notepad" && cloneMulti.Processes[0] == "Code" && cloneMulti.Processes[2] == "chrome"
+                && !ReferenceEquals(many[0].Processes, cloneMulti.Processes), "");
+
+            AppSettings multiSettings = new AppSettings();
+            multiSettings.Mappings.Add(global);
+            multiSettings.Presets.Add(many[0]);
+            multiSettings.Presets.Add(many[1]);
+            Check("every process bound to a preset resolves to that preset's shortcut list",
+                ShortcutSets.ForProcess(multiSettings, "code.exe") == many[0].Mappings
+                && ShortcutSets.ForProcess(multiSettings, "NOTEPAD.exe") == many[0].Mappings
+                && ShortcutSets.ForProcess(multiSettings, "chrome") == many[0].Mappings
+                && ShortcutSets.ForProcess(multiSettings, "winword.EXE") == many[1].Mappings,
+                "");
+            Check("FindByProcess recognizes secondary bound processes case-insensitively",
+                ShortcutSets.FindByProcess(multiSettings, " ChRoMe.EXE ") == many[0]
+                && ShortcutSets.FindByProcess(multiSettings, "notepad") == many[0]
+                && ShortcutSets.FindByProcess(multiSettings, "unknown") == null, "");
+            Check("unbound fallback still uses global after multi-bind matching",
+                ShortcutSets.ForProcess(multiSettings, "unknown") == multiSettings.Mappings, "");
+
+            string path = Path.Combine(ConfigStore.ConfigDirectory, "selftest-preset-multibind.json");
+            try
+            {
+                ConfigStore.Export(multiSettings, path);
+                AppSettings restored = ConfigStore.Import(path);
+                Check("multi-process bindings survive config export/import with legacy mirror",
+                    restored.Presets.Count == 2 && restored.Presets[0].Processes.Count == 3
+                    && restored.Presets[0].Processes[0] == "Code" && restored.Presets[0].Processes[2] == "chrome"
+                    && restored.Presets[0].Process == "Code" && restored.Presets[1].Processes.Count == 1
+                    && restored.Presets[1].Processes[0] == "WINWORD" && restored.Presets[1].Process == "WINWORD",
+                    "");
+                Check("imported multi-process preset still drives shortcut resolution",
+                    ShortcutSets.ForProcess(restored, "chrome.exe") == restored.Presets[0].Mappings
+                    && ShortcutSets.FindByProcess(restored, "winword") == restored.Presets[1], "");
+            }
+            finally { try { File.Delete(path); } catch { } }
         }
 
         private static void TestMappingClipboard()

@@ -384,7 +384,6 @@ namespace CapsLockLite
             }
             catch { }
         }
-
         /// <summary>Windows 11 rounded window corners (DWMWA_WINDOW_CORNER_PREFERENCE).</summary>
         public static void SetRoundedCorners(IntPtr hwnd, bool round)
         {

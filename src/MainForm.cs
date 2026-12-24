@@ -1706,6 +1706,9 @@ namespace CapsLockLite
                     }
                     ApplyThemeAware(this);
                     Theme.RefreshLabelColors();
+                    // The caption is native: follow the chosen theme's light/dark state
+                    // immediately, not only after the next rebuild or restart.
+                    Native.SetDarkTitleBar(base.Handle, Theme.IsDark);
                     PluginRuntime.NotifyThemeChanged();
                     if (_trayMenu != null)
                     {

@@ -2,11 +2,30 @@
 
 本项目的版本号遵循 `主版本.次版本.修订号`。1.21.4 是第一个公开版本，此前版本只在本地迭代，没有公开发布。
 
-## 未发布
+## 1.28.1 — 2026-12-24
+
+### 星标星芒与标题栏跟随深浅主题
+
+- **顶行星芒完整显示**：收藏光晕、按住 Alt 时的光环与点击收藏后的 190 ms 星爆可向键帽上方少量溢出；此前第 1 行（Esc、F1、F2 等）的这些光芒被裁剪在键盘内容区上边缘。现在键盘展开并静止时允许画到标题条底边，同时把标题条与键帽的间距由 6 逻辑像素微调到 9 逻辑像素，顶行星芒不再被上方区域挡住；折叠动画期间仍按原边界裁剪，键帽不会穿到标题上。
+- **标题栏随主题深浅切换**：在设置页切换六套主题时立即刷新原生标题栏深浅，不再只在启动或重建界面时生效。深海曜石／石墨／莓紫三套深色主题使用系统黑色标题栏，燕麦／晨雾瓷／赤陶三套浅色主题使用系统白色标题栏；仍为系统原生标题栏，不引入自绘标题栏。
+- 版本号更新为 **1.28.1**（程序内版本文本、程序集版本、打包脚本默认版本与发布文档同步）。
+
+### 非激活弹窗、多进程预设与可反悔的选择流程
+
+- **非激活菜单与首次点击穿透**：预设选择器和键帽右键菜单继续使用 owner 拥有的非激活 `MPopupMenu`，标题栏激活外观、打开右键菜单不抢编辑器焦点。应用级 `PopupInputFilter` 路由键盘与外部鼠标：菜单外左键按下时先同步关闭菜单，再返回 false，把同一条按下消息交给下方控件，随后正常抬起完成一次点击；右键仍为按下关闭并吞下、抬起交给下方菜单；Enter/Space 选完后的尾部 char/keyup 被清理，不落入底层编辑器。
+- **预设多进程绑定**：`ShortcutPreset.Processes` 成为权威列表，`Process` 保留为首程序兼容镜像；旧配置自动迁移，同一程序仍只归一个预设，任一绑定程序都匹配该预设快捷键。绑定页支持 Ctrl/Shift 多选。
+- **浏览先暂存，用户确认才绑定**：“浏览…”选定 exe 后仅加入“手动添加”行并勾选，窗口不关闭、配置不改；已有选择保留，重复选择去重，搜索时清过滤器并滚动到新行。按“绑定”才提交，取消无副作用；新建未绑定预设不再预选任意首项。
+- **重命名预设**：活动预设菜单新增“重命名预设…”，聚焦全选的输入、trim、非空内联校验、最长 60、Enter 保存 / Esc 取消；只改显示名，不改 Id、绑定或快捷键。跨预设冲突一次确认，取消原子，确认只迁移冲突程序并保留原预设的其余绑定和快捷键。
+
+### 预设展示框：左键循环切换，右键打开菜单
+
+- **左键只循环切换预设**：点击展示框不再打开菜单，而是按预设菜单的展示顺序循环：`全局 → 第一个预设 → … → 最后一个预设 → 全局`；仅跳过空项，未绑定但可见的预设同样参与。切换后立即更新活动预设、展示框文字、快捷键列表与键盘预览，不写配置、不改变已有绑定。Enter/Space 在聚焦的展示框上也执行同一主操作。
+- **右键显式打开菜单**：右键点击展示框仍打开不抢焦点、不激活的预设菜单并勾选当前项，不切换预设；菜单开着再右键仍是按下关闭并重开。菜单开着时左键按展示框，会先关闭旧菜单，同一次点击只循环一次。
+- **不再自动展开或自动收起**：悬停展示框不会弹出菜单、切换预设或启动计时器；菜单不会因鼠标离开而自动收起，只在选择菜单项、点击别处、owner 失焦或切换页面时关闭。
 
 ### 自检精简
 
-- 将无界面自检收敛回单一 `SelfTest.cs` 核心冒烟文件，移除 `SelfTest.CardFold.cs`、`SelfTest.HostV2.cs`、`SelfTest.ScheduledStartup.cs`、`SelfTest.ThemeCatalog.cs`、`SelfTest.UiPolish.cs` 五个专项扩展回归文件及其调用；同时移除 `SelfTest.cs` 里针对字幕排版插件的临时呈现测试 `TestPluginPresentation`、`PresentationProbeAction`、`LegacyProbeAction`、`LegacyChoiceProbeAction` 与 `ProbeDef`。字幕排版由独立插件提供，不属于本软件；宿主插件扩展接口与插件开发文档保留，本次删除的只是主程序自检中的模拟插件和临时断言。保留的冒烟检查覆盖默认映射、配置往返、键位解析、Caps 状态机、冲突/预设/剪贴板、收藏、指针钉住、修饰键对账和驱动安装器纯逻辑。最终 `--selftest` 为 **90 PASS / 0 FAIL / 1 FATAL**，退出码 1，唯一 FATAL 仍是既有本机 TEMP 目录 ACL 问题；主程序大小由 769,536 bytes 降至 724,992 bytes。
+- 将无界面自检收敛回单一 `SelfTest.cs` 核心冒烟文件，移除 `SelfTest.CardFold.cs`、`SelfTest.HostV2.cs`、`SelfTest.ScheduledStartup.cs`、`SelfTest.ThemeCatalog.cs`、`SelfTest.UiPolish.cs` 五个专项扩展回归文件及其调用；同时移除 `SelfTest.cs` 里针对字幕排版插件的临时呈现测试 `TestPluginPresentation`、`PresentationProbeAction`、`LegacyProbeAction`、`LegacyChoiceProbeAction` 与 `ProbeDef`。字幕排版由独立插件提供，不属于本软件；宿主插件扩展接口与插件开发文档保留，本次删除的只是主程序自检中的模拟插件和临时断言。保留的冒烟检查覆盖默认映射、配置往返、键位解析、Caps 状态机、冲突/预设/剪贴板、收藏、指针钉住、修饰键对账和驱动安装器纯逻辑。该阶段 `--selftest` 为 **90 PASS / 0 FAIL / 1 FATAL**，退出码 1，唯一 FATAL 仍是既有本机 TEMP 目录 ACL 问题；主程序大小由 769,536 bytes 降至 724,992 bytes（后续正式合并的当前结果见上方条目）。
 
 ### 插件标记、局部预设删除与计划任务启动
 
@@ -67,7 +86,7 @@
 - 新公开可选接口 `IPluginWithSettingsSchema`：插件只返回 `PluginSettingsSchema`（标题、说明、`PluginSettingsSection` 分组、`PluginSettingField` 字段），宿主校验并接管整页绘制与保存。字段支持 Toggle、Text、MultilineText、整数 Number（范围、步进、单位）、Choice（Value/Label）；键值沿用现有每插件 `settings.json`，修改即时写入，离开页面照旧兜底保存。Throw/无效描述不会打开页面，状态栏提示具体原因。
 - 新增宿主 `PluginSchemaSettingsView` 与 `PluginSettingsSchemaRules`：使用本体的 `MCard` 与 `MToggle/MTextBox/MTextArea/MNumberBox/MComboBox`，完整继承六主题、字体、圆角、焦点、间距、DPI 与滚动条；宽页左文右控件，窄于 620 逻辑像素自动堆叠为上行说明下输入。插件代码不含任何颜色/字体/画笔。
 - 新增公开只读 `PluginThemePalette`：Id/Name/IsDark/Dpi、Canvas/Surface/SurfaceAlt/SurfaceHover/SurfacePressed/Field/Layer、Border/BorderStrong、TextPrimary/Secondary/Muted、Accent/Hover/Pressed/Soft/Border/OnAccent、Success/Warning/Danger/DangerSoft 以及已缩放的 RadiusCard/RadiusControl/RadiusChip/ControlHeight。宿主 `PluginSettingsContext` 实现可选 `IPluginThemedSettingsContext.Palette` 每次返回当前主题快照；`PluginHostInfo.Theme` 提供加载时快照。旧 `IPluginSettingsContext` 成员不改，旧自绘页面可用新配色接口立即随六主题重绘。
-- `PluginStatus.HasSettings` 同时识别声明式与旧自绘接口；插件设置二级页副标题区分「由 CapsLockLite 统一绘制 · 随当前主题」与「插件自绘设置页（旧接口）」。PLUGIN.md §4.5 重写为声明式契约、完整示例、配色接口用法与七条界面规范：新插件必须优先 schema，不夹带自建 Control／颜色／字体；仅真实可视化可使用旧自绘并只用语义色、跟随宿主圆角/控件高度/Dpi、亮暗无硬分支、六主题和窄宽度验收、不得反射宿主私有实现。
+- `PluginStatus.HasSettings` 同时识别声明式与旧自绘接口；插件设置二级页副标题区分「由 CapsLockLite 统一绘制 · 随当前主题」与「插件自绘设置页（旧接口）」。PLUGIN.md `4.5 重写为声明式契约、完整示例、配色接口用法与七条界面规范：新插件必须优先 schema，不夹带自建 Control／颜色／字体；仅真实可视化可使用旧自绘并只用语义色、跟随宿主圆角/控件高度/Dpi、亮暗无硬分支、六主题和窄宽度验收、不得反射宿主私有实现。
 - 新增自测验证新插件接口只凭可枚举公开属性即可被识别，宿主真实生成五类控件、默认值和编辑值写入正确，色板随 Oat→Mulberry 切换即时变为烟莓粉深色；负向校验覆盖重复 Key、无选项 Choice、反向数值范围。
 
 ### 组合键收藏（按记录只读）
@@ -82,7 +101,6 @@
 - 收藏视觉配色 V1（按确认的深浅参考稿落地）：深色静息改用低饱和拉丝黄铜（静息描边 `#C2A36E`、星体 `#D2B274`、暖染约 8.6%、星体略收小、光晕更弱），只有按住 Alt 才升为香槟金（`#F0D18E`／`#E7C883`、暖染约 22%）；浅色改用透亮蜂蜜金（描边 `#DDA033`、星体 `#FFBE3D`、亮面 `#FFF0B0`），暖染改为杏橙 `#FFAD5C` 约 24% 并在浅蓝底上呈奶油杏色，边影改成较轻的暖琥珀，按住 Alt 再亮到 `#F2A318`／`#FFCA4A`。虚线／空心星提示、列表小星、规则鼠标热区和左右不规则键同步色板。
 - 收藏暖染与柔光改在标签、计数徽标之前绘制（`DrawBackdrop`），只把金线、星体、点亮环放在文字上方（`DrawForeground`），不再让暖底光蒙暗文字；新增 V1 精确色板、约 9% 静息暖染透明度及前景/背景分层自测。
 - 新增 `src/FavoriteKeys.cs`、`src/FavoriteVisual.cs` 与收藏自测，更新 `Models.cs`、`ConfigStore.cs`、`MappingClipboard.cs`、`MainForm.cs`、`MainFormKeyboard.cs`、`MainFormPresets.cs`、`MainFormHistory.cs`、`KeyboardPreview.cs`、`MousePad.cs`、`ListItems.cs`、`SelfTest.cs` 及用户文档。版本号不变。
-
 
 ### 界面配色：潮汐层（深海曜石／晨雾瓷）
 

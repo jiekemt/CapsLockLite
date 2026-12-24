@@ -418,21 +418,24 @@ namespace CapsLockLite
 
         /// <summary>
         /// Presets are user data like macros: repair shapes here once instead of
-        /// in every reader. One program can only own one preset, so later
-        /// duplicates are detached (their shortcuts stay) rather than dropped.
+        /// in every reader. A preset may bind several programs, but one program
+        /// can only own one preset: a later duplicate binding is detached (the
+        /// preset's remaining bindings and shortcuts stay) rather than dropped.
         /// </summary>
         private static void NormalizePresets(AppSettings settings)
         {
             settings.Presets = NormalizePresetList(settings.Presets);
         }
 
-        /// <summary>Repairs a preset list: ids, names, processes and shortcut lists.</summary>
+        /// <summary>Repairs a preset list: ids, names, bound programs and shortcut lists.</summary>
         public static List<ShortcutPreset> NormalizePresetList(List<ShortcutPreset> source)
         {
             List<ShortcutPreset> result = new List<ShortcutPreset>();
             if (source == null) return result;
 
             HashSet<string> ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            // Programs already claimed by an earlier preset. A preset may list many
+            // distinct programs; each individual program maps to only one preset.
             HashSet<string> processes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < source.Count && result.Count < 50; i++)
             {
@@ -444,16 +447,36 @@ namespace CapsLockLite
 
                 preset.Name = preset.Name == null ? "" : preset.Name.Trim();
                 if (preset.Name.Length > 60) preset.Name = preset.Name.Substring(0, 60);
-                preset.Process = NormalizeProcessName(preset.Process);
-                if (preset.Name.Length == 0)
+
+                // Processes is authoritative. Old configs only contain Process, so seed
+                // the list from that mirror when no new-format bindings are present.
+                List<string> candidates = new List<string>();
+                HashSet<string> own = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                if (preset.Processes != null)
                 {
-                    preset.Name = preset.Process.Length > 0 ? preset.Process : "未命名预设";
+                    for (int p = 0; p < preset.Processes.Count; p++)
+                    {
+                        string name = NormalizeProcessName(preset.Processes[p]);
+                        if (name.Length > 0 && own.Add(name)) candidates.Add(name);
+                    }
                 }
-                // A hand-edited file can bind two presets to one program. Keep the
-                // first match and leave the other one unbound so its shortcuts are
-                // not silently thrown away.
-                if (preset.Process.Length > 0 && !processes.Add(preset.Process))
-                    preset.Process = "";
+                if (candidates.Count == 0)
+                {
+                    string legacy = NormalizeProcessName(preset.Process);
+                    if (legacy.Length > 0 && own.Add(legacy)) candidates.Add(legacy);
+                }
+                List<string> kept = new List<string>();
+                for (int p = 0; p < candidates.Count; p++)
+                {
+                    // A hand-edited file can bind one program to two presets. Keep
+                    // the first preset's claim and drop only the conflicting program
+                    // from the later preset; its other bindings and shortcuts remain.
+                    if (processes.Add(candidates[p])) kept.Add(candidates[p]);
+                }
+                preset.Processes = kept;
+                preset.Process = kept.Count > 0 ? kept[0] : "";
+                if (preset.Name.Length == 0)
+                    preset.Name = preset.Process.Length > 0 ? preset.Process : "未命名预设";
 
                 preset.Mappings = NormalizeMappings(preset.Mappings);
                 FavoriteKeys.Normalize(preset.Mappings);

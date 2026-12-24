@@ -307,9 +307,11 @@ namespace CapsLockLite
     }
 
     /// <summary>
-    /// A shortcut list bound to one program. While that program owns the
-    /// foreground window its list replaces the global one; when it is empty (a
-    /// freshly created preset) the global list stays in charge.
+    /// A shortcut list bound to one or more programs. While any bound program
+    /// owns the foreground window its list replaces the global one; a freshly
+    /// created preset has no bound process and leaves the global list in charge.
+    /// A program still belongs to at most one preset, but a preset may cover
+    /// several programs that should share the same shortcuts.
     /// </summary>
     internal sealed class ShortcutPreset
     {
@@ -317,10 +319,16 @@ namespace CapsLockLite
         public string Name { get; set; }
 
         /// <summary>
-        /// Executable file name without its extension, compared ignoring case.
-        /// Empty means "not bound to a program yet".
+        /// Legacy single-program field, kept as a mirror of the first entry in
+        /// Processes so older builds and previously written configs remain readable.
+        /// New code must read and write Processes; ConfigStore normalizes both.
+        /// Entries are executable names without .exe, compared ignoring case.
+        /// An empty Processes list means "not bound to a program yet".
         /// </summary>
         public string Process { get; set; }
+
+        /// <summary>All programs bound to this preset, in selection order.</summary>
+        public List<string> Processes { get; set; }
 
         public List<KeyMapping> Mappings { get; set; }
 
@@ -329,13 +337,14 @@ namespace CapsLockLite
             Id = Guid.NewGuid().ToString("N");
             Name = "";
             Process = "";
+            Processes = new List<string>();
             Mappings = new List<KeyMapping>();
         }
 
         [ScriptIgnore]
         public bool Bound
         {
-            get { return !string.IsNullOrEmpty(Process); }
+            get { return (Processes != null && Processes.Count > 0) || !string.IsNullOrEmpty(Process); }
         }
 
         public ShortcutPreset Clone()
@@ -344,6 +353,8 @@ namespace CapsLockLite
             copy.Id = Id;
             copy.Name = Name;
             copy.Process = Process;
+            if (Processes != null) copy.Processes.AddRange(Processes);
+            else if (!string.IsNullOrEmpty(Process)) copy.Processes.Add(Process);
             copy.Mappings = new List<KeyMapping>();
             if (Mappings != null)
             {
