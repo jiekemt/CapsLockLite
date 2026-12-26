@@ -283,7 +283,7 @@ namespace CapsLockLite
             }
             try
             {
-                File.WriteAllText(_path, _text.Text, new UTF8Encoding(false));
+                ConfigStore.SaveConfigTextAtomic(_path, _text.Text);
                 Changed = true;
                 DialogResult = DialogResult.OK;
                 Close();

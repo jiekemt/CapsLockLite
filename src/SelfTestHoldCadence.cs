@@ -90,13 +90,13 @@ namespace CapsLockLite
             if (backendField == null) throw new InvalidOperationException("InputPipeline backend field missing");
             object oldBackend = backendField.GetValue(null);
             Func<Keys, bool> oldIsDown = ModifierGuard.KeyIsDown;
-            Action<Keys> oldSendUp = ModifierGuard.SendUp;
+            Func<Keys, bool> oldSendUp = ModifierGuard.SendUp;
             HoldTestSink sink = new HoldTestSink();
             backendField.SetValue(null, sink);
             // A fake sink can never change the real modifier state. Tell the guard
             // the modifiers landed so its timer does not try to repair through SendInput.
             ModifierGuard.KeyIsDown = delegate { return true; };
-            ModifierGuard.SendUp = delegate { };
+            ModifierGuard.SendUp = delegate { return true; };
             try
             {
                 body(sink);
@@ -243,12 +243,41 @@ namespace CapsLockLite
                     click.Invoke(executor, new object[] { (Keys)MouseKeys.Left, 1500 });
                     int mDowns = HeldCount(sink, (Keys)MouseKeys.Left, true, true);
                     int mUps = HeldCount(sink, (Keys)MouseKeys.Left, false, true);
-                    bool mouseShape = sink.Events.Count == 47 && sink.Events[0].Mouse && sink.Events[0].Down
-                        && sink.Events[46].Mouse && !sink.Events[46].Down;
-                    long mouseSpan = sink.Events[46].AtMs - sink.Events[0].AtMs;
-                    Check("hold emit: left mouse button 1500 ms immediately sends 46 downs then one up",
-                        mouseShape && mDowns == 46 && mUps == 1 && sink.Events[0].AtMs < 300 && mouseSpan >= 1400,
+                    bool mouseShape = sink.Events.Count == 2 && sink.Events[0].Mouse && sink.Events[0].Down
+                        && sink.Events[1].Mouse && !sink.Events[1].Down;
+                    long mouseSpan = sink.Events[1].AtMs - sink.Events[0].AtMs;
+                    Check("hold emit: left mouse button 1500 ms sends one down, waits, then one up",
+                        mouseShape && mDowns == 1 && mUps == 1 && sink.Events[0].AtMs < 300 && mouseSpan >= 1400,
                         "events=" + sink.Events.Count + " downs=" + mDowns + " span=" + mouseSpan);
+
+                    bool allMouseKeys = true;
+                    string[] mouseNames = { "鼠标左键", "鼠标右键", "鼠标中键" };
+                    Keys[] mouseButtons = { (Keys)MouseKeys.Left, (Keys)MouseKeys.Right, (Keys)MouseKeys.Middle };
+                    for (int i = 0; i < mouseNames.Length; i++)
+                    {
+                        sink.Reset();
+                        executor.ExecuteAction("input.keys", mouseNames[i], 80);
+                        if (sink.Events.Count != 2 || HeldCount(sink, mouseButtons[i], true, true) != 1
+                            || HeldCount(sink, mouseButtons[i], false, true) != 1
+                            || !sink.Events[0].Down || sink.Events[1].Down) allMouseKeys = false;
+                    }
+                    Check("hold emit: custom-key left, right and middle each send exactly one down and one up",
+                        allMouseKeys, "one or more mouse buttons repeated or missed its release");
+
+                    bool allClickButtons = true;
+                    string[] clickPrefixes = { "L", "R", "M" }; // same order as mouseButtons above
+                    System.Drawing.Point mouseAt = Cursor.Position;
+                    for (int i = 0; i < clickPrefixes.Length; i++)
+                    {
+                        sink.Reset();
+                        string clickAt = clickPrefixes[i] + ";" + mouseAt.X + ";" + mouseAt.Y;
+                        executor.ExecuteAction("mouse.click", clickAt, 80);
+                        if (sink.Events.Count != 2 || HeldCount(sink, mouseButtons[i], true, true) != 1
+                            || HeldCount(sink, mouseButtons[i], false, true) != 1
+                            || !sink.Events[0].Down || sink.Events[1].Down) allClickButtons = false;
+                    }
+                    Check("hold emit: mouse.click left, middle and right each send exactly one down and one up",
+                        allClickButtons, "one or more mouse.click buttons repeated or missed its release");
 
                     sink.Reset();
                     send.Invoke(executor, new object[] { "Ctrl + F9", 150 });
@@ -376,7 +405,7 @@ namespace CapsLockLite
                     before = sink.Events.Count;
                     Thread.Sleep(80);
                     Check("hold cancel: mouse button wakes from the hold and releases once",
-                        mouseClock.ElapsedMilliseconds < 1000 && mDowns >= 1 && mDowns < 45 && mUps == 1
+                        mouseClock.ElapsedMilliseconds < 1000 && mDowns == 1 && mUps == 1
                         && mouseLast.Mouse && !mouseLast.Down && sink.Events.Count == before,
                         "elapsed=" + mouseClock.ElapsedMilliseconds + " downs=" + mDowns + " ups=" + mUps);
 
@@ -394,7 +423,7 @@ namespace CapsLockLite
                     int clickDowns = HeldCount(sink, (Keys)MouseKeys.Left, true, true);
                     int clickUps = HeldCount(sink, (Keys)MouseKeys.Left, false, true);
                     Check("hold cancel: mouse.click wakes early, releases its button and drains its pin",
-                        clickClock.ElapsedMilliseconds < 1000 && clickDowns >= 1 && clickDowns < 45
+                        clickClock.ElapsedMilliseconds < 1000 && clickDowns == 1
                         && clickUps == 1 && clickClean && sink.Events.Count == clickDowns + clickUps,
                         "elapsed=" + clickClock.ElapsedMilliseconds + " mouse=" + clickDowns + "/" + clickUps);
 
@@ -446,8 +475,8 @@ namespace CapsLockLite
                         HoldTestEvent first = sink.Events[0];
                         HoldTestEvent last = sink.Events[sink.Events.Count - 1];
                         long span = last.AtMs - first.AtMs;
-                        Check("hold cancel: deferred Ctrl+click drops repeats and releases click and modifiers",
-                            ctrlDn == 1 && ctrlUp == 1 && ctrlMouseDn >= 1 && ctrlMouseDn < 45
+                        Check("hold cancel: deferred Ctrl+click keeps one press and releases its button and modifiers",
+                            ctrlDn == 1 && ctrlUp == 1 && ctrlMouseDn == 1
                             && ctrlMouseUp == 1 && span < 1000 && pendingClean && first.Down && !first.Mouse
                             && first.Key == Keys.LControlKey && !last.Down && !last.Mouse
                             && last.Key == Keys.LControlKey
@@ -490,8 +519,8 @@ namespace CapsLockLite
                         int clickUp = HeldCount(sink, (Keys)MouseKeys.Left, false, true);
                         HoldTestEvent first = sink.Events[0];
                         HoldTestEvent last = sink.Events[sink.Events.Count - 1];
-                        Check("hold cancel: deferred mouse.click drops repeats and releases click, modifiers and pin",
-                            ctrlDn == 1 && ctrlUp == 1 && clickDn >= 1 && clickDn < 45 && clickUp == 1
+                        Check("hold cancel: deferred mouse.click keeps one press and releases click, modifiers and pin",
+                            ctrlDn == 1 && ctrlUp == 1 && clickDn == 1 && clickUp == 1
                             && last.AtMs - first.AtMs < 1000 && clickClean && first.Down && !first.Mouse
                             && first.Key == Keys.LControlKey && last.Key == Keys.LControlKey && !last.Down
                             && sink.Events.Count == clickDn + clickUp + ctrlDn + ctrlUp,

@@ -4,6 +4,8 @@ using System.IO;
 using System.IO.Compression;
 using System.Net;
 using System.Security.Cryptography;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 
 namespace CapsLockLite
@@ -101,13 +103,51 @@ namespace CapsLockLite
             return RunInstaller(true, progress);
         }
 
+        internal static string Uninstall(Action<string> progress, Action beforeElevated)
+        {
+            return RunInstaller(true, progress, beforeElevated);
+        }
+
+        private static void ApplyPrivateDirectoryAcl(string dir)
+        {
+            try
+            {
+                DirectorySecurity sec = new DirectorySecurity();
+                sec.SetAccessRuleProtection(true, false);
+                SecurityIdentifier user = WindowsIdentity.GetCurrent().User;
+                InheritanceFlags inh = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
+                PropagationFlags prop = PropagationFlags.None;
+                if (user != null)
+                    sec.AddAccessRule(new FileSystemAccessRule(user, FileSystemRights.FullControl, inh, prop, AccessControlType.Allow));
+                sec.AddAccessRule(new FileSystemAccessRule(
+                    new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
+                    FileSystemRights.FullControl, inh, prop, AccessControlType.Allow));
+                sec.AddAccessRule(new FileSystemAccessRule(
+                    new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
+                    FileSystemRights.FullControl, inh, prop, AccessControlType.Allow));
+                new DirectoryInfo(dir).SetAccessControl(sec);
+            }
+            catch (Exception ex)
+            {
+                ConfigStore.Log("驱动临时目录 ACL 收紧失败：" + ex.Message);
+                throw new InvalidOperationException("无法保护驱动临时目录，已中止提权执行：" + ex.Message);
+            }
+        }
+
         private static string RunInstaller(bool uninstall, Action<string> progress)
+        {
+            return RunInstaller(uninstall, progress, null);
+        }
+
+        private static string RunInstaller(bool uninstall, Action<string> progress, Action beforeElevated)
         {
             string workDir = Path.Combine(Path.GetTempPath(),
                 "CapsLockLite-driver-" + Guid.NewGuid().ToString("N"));
+            bool keepWorkDir = false;
             try
             {
                 Directory.CreateDirectory(workDir);
+                ApplyPrivateDirectoryAcl(workDir);
                 string zipPath = Path.Combine(workDir, "Interception.zip");
                 Report(progress, "正在从 GitHub 下载 Interception 驱动安装包…");
                 Download(zipPath);
@@ -123,13 +163,16 @@ namespace CapsLockLite
 
                 string extractDir = Path.Combine(workDir, "files");
                 Directory.CreateDirectory(extractDir);
+                ApplyPrivateDirectoryAcl(extractDir);
                 ZipFile.ExtractToDirectory(zipPath, extractDir);
                 string installer = FindInstaller(extractDir);
+                ApplyPrivateDirectoryAcl(extractDir);
 
                 Report(progress, uninstall
                     ? "正在以管理员权限卸载驱动（请在 UAC 提示里确认）…"
                     : "正在以管理员权限安装驱动（请在 UAC 提示里确认）…");
-                RunInstallerProcess(installer, uninstall);
+                if (beforeElevated != null) beforeElevated();
+                keepWorkDir = RunInstallerProcess(installer, uninstall);
                 return "";
             }
             catch (Exception ex)
@@ -138,7 +181,9 @@ namespace CapsLockLite
             }
             finally
             {
-                TryDelete(workDir);
+                // An elevated installer may still be running after a failed kill.
+                // Never delete its working directory in that case.
+                if (!keepWorkDir) TryDelete(workDir);
             }
         }
 
@@ -176,6 +221,7 @@ namespace CapsLockLite
             request.AllowAutoRedirect = true;
             request.UserAgent = "CapsLockLite/" + AppInfo.Version;
 
+            long startMs = Native.NowMs();
             using (WebResponse response = request.GetResponse())
             {
                 long length = response.ContentLength;
@@ -190,6 +236,8 @@ namespace CapsLockLite
                     int read;
                     while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
                     {
+                        if (Native.NowMs() - startMs > 180000)
+                            throw new InvalidDataException("驱动下载超过 3 分钟仍未完成（网络速度过慢），已中止。");
                         total += read;
                         if (total > MaxDownloadBytes)
                             throw new InvalidDataException("安装包超过大小上限，已中止下载。");
@@ -199,8 +247,9 @@ namespace CapsLockLite
             }
         }
 
-        private static void RunInstallerProcess(string installer, bool uninstall)
+        private static bool RunInstallerProcess(string installer, bool uninstall)
         {
+            bool keepWorkDir = false;
             ProcessStartInfo info = new ProcessStartInfo();
             info.FileName = installer;
             info.Arguments = uninstall ? "/uninstall" : "/install";
@@ -232,12 +281,24 @@ namespace CapsLockLite
             {
                 if (!process.WaitForExit(120000))
                 {
-                    try { process.Kill(); } catch { }
-                    throw new InvalidOperationException("驱动安装程序在 2 分钟内没有结束，已终止。");
+                    bool killed = false;
+                    string killNote = "";
+                    try { process.Kill(); killed = process.WaitForExit(5000); }
+                    catch (Exception killEx) { killNote = killEx.Message; }
+                    if (!killed) keepWorkDir = true;
+                    throw new InvalidOperationException(killed
+                        ? "驱动安装程序在 2 分钟内没有结束，已终止。"
+                        : "驱动安装程序超时未结束，且无法终止提权进程（可能仍在后台运行）；临时文件已保留以免破坏运行中的程序，请重启电脑后再试。"
+                            + (killNote.Length > 0 ? "（" + killNote + "）" : ""));
                 }
-                int exitCode = 0;
+                int exitCode;
                 try { exitCode = process.ExitCode; }
-                catch { /* shell-launched process: verify the files instead */ }
+                catch
+                {
+                    // Without a trustworthy exit code neither install nor uninstall
+                    // can be reported as successful. Presence alone proves nothing.
+                    throw new InvalidOperationException("无法确认驱动安装程序是否已成功完成，请重启电脑后检查驱动状态。");
+                }
                 if (exitCode != 0)
                 {
                     throw new InvalidOperationException((uninstall ? "驱动卸载程序" : "驱动安装程序")
@@ -247,6 +308,7 @@ namespace CapsLockLite
                             : "。常见原因：内存完整性（内核隔离）或杀毒软件拦截了未签名驱动。"));
                 }
             }
+            return keepWorkDir;
         }
 
         private static void Report(Action<string> progress, string stage)

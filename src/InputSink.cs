@@ -73,8 +73,7 @@ namespace CapsLockLite
 
         public bool SendText(string text)
         {
-            Native.SendUnicodeText(text);
-            return true;
+            return Native.SendUnicodeText(text);
         }
 
         public bool SendMouseButton(Keys key, bool up)
@@ -206,30 +205,50 @@ namespace CapsLockLite
         {
             if (strokes == null || strokes.Count == 0) return true;
             IInputSink sink = _backend;
-            if (!sink.MarksOwnEvents)
+            bool booked = !sink.MarksOwnEvents;
+            if (booked)
             {
                 for (int i = 0; i < strokes.Count; i++)
                     SyntheticLedger.Record(strokes[i].Key, strokes[i].Down);
             }
-            bool sent;
-            if (sink.SendStrokes(strokes))
+
+            InterceptionSink ic = sink as InterceptionSink;
+            if (ic != null)
             {
-                sent = true;
-            }
-            else if (ReferenceEquals(sink, _system))
-            {
-                sent = false;
-            }
-            else
-            {
-                // The driver refused the batch (a key it cannot express, or the driver
-                // went away). Withdraw the claims it will never see and retry through
-                // the system sink so the shortcut still fires.
-                SyntheticLedger.Forget(strokes);
-                ConfigStore.Log("驱动注入失败，本次回退到 SendInput。");
-                sent = _system.SendStrokes(strokes);
+                int sentCount = ic.SendStrokesCount(strokes);
+                if (sentCount < 0) sentCount = 0;
+                if (sentCount >= strokes.Count)
+                {
+                    for (int i = 0; i < strokes.Count; i++)
+                        ModifierGuard.NoteStroke(strokes[i].Key, strokes[i].Down);
+                    return true;
+                }
+                // Only the unsent tail failed: withdraw its claims and retry that tail
+                // via SendInput. Re-sending an already injected prefix would double-tap.
+                List<InputStroke> tail = new List<InputStroke>();
+                for (int i = sentCount; i < strokes.Count; i++) tail.Add(strokes[i]);
+                if (booked) SyntheticLedger.Forget(tail);
+                if (sentCount > 0)
+                    ConfigStore.Log("驱动部分写入（" + sentCount + "/" + strokes.Count
+                        + " 笔），未发部分回退 SendInput。");
+                else
+                    ConfigStore.Log("驱动注入失败，本次回退到 SendInput。");
+                bool tailSent = false;
+                try { tailSent = _system.SendStrokes(tail); }
+                catch { tailSent = false; }
+                for (int i = 0; i < strokes.Count; i++)
+                {
+                    if (i < sentCount || tailSent)
+                        ModifierGuard.NoteStroke(strokes[i].Key, strokes[i].Down);
+                }
+                if (tailSent) return true;
+                RetryReleases(tail);
+                return false;
             }
 
+            bool sent;
+            try { sent = sink.SendStrokes(strokes); }
+            catch { sent = false; }
             if (sent)
             {
                 for (int i = 0; i < strokes.Count; i++)
@@ -238,9 +257,8 @@ namespace CapsLockLite
             }
 
             // Failed. A lost key-up is the one failure that leaves a key stuck down
-            // (a lost key-down only means the action did not happen), so send every
-            // release of this batch once more through SendInput. Duplicate releases
-            // are harmless; a missing one is not.
+            // (and a partially landed modifier down is just as bad), so send every
+            // modifier release for this batch once more through SendInput.
             RetryReleases(strokes);
             return false;
         }
@@ -251,24 +269,31 @@ namespace CapsLockLite
         /// </summary>
         private static void RetryReleases(IList<InputStroke> strokes)
         {
-            List<InputStroke> ups = null;
+            // Retry every release in the failed batch, not just Shift/Ctrl/Alt/Win.
+            // A lost ordinary key-up (e.g. a macro's held A) is just as sticky. Duplicate
+            // ups are harmless; do not repeat downs from the batch, which would double-tap.
+            List<InputStroke> ups = new List<InputStroke>();
+            HashSet<Keys> seen = new HashSet<Keys>();
             for (int i = 0; i < strokes.Count; i++)
             {
                 if (strokes[i].Down) continue;
-                if (ups == null) ups = new List<InputStroke>();
-                ups.Add(strokes[i]);
+                Keys k = strokes[i].Key & Keys.KeyCode;
+                if (k == Keys.None || !seen.Add(k)) continue;
+                ups.Add(new InputStroke(strokes[i].Key, false));
             }
-            if (ups == null) return;
+            if (ups.Count == 0) return;
             try
             {
                 if (_system.SendStrokes(ups))
-                {
-                    ConfigStore.Log("输入发送失败，已单独补发修饰键抬起。");
-                    for (int i = 0; i < ups.Count; i++)
-                        ModifierGuard.NoteStroke(ups[i].Key, false);
-                }
+                    ConfigStore.Log("输入发送失败，已单独补发按键抬起。");
             }
             catch { }
+            finally
+            {
+                // Record the intended release even when SendInput itself was refused
+                // (e.g. UIPI): believed=false lets ModifierGuard keep repairing modifiers.
+                for (int i = 0; i < ups.Count; i++) ModifierGuard.NoteStroke(ups[i].Key, false);
+            }
         }
 
         public static bool SendKeyState(Keys key, bool up)

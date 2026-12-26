@@ -743,12 +743,33 @@ namespace CapsLockLite
             menu.ShowBelow(this, false);
         }
 
+        public bool UseClickOnKeyboardOpen { get; set; }
+
+        public void OpenDropdown()
+        {
+            if (!Enabled) return;
+            if (UseClickOnKeyboardOpen)
+            {
+                OnClick(EventArgs.Empty);
+                return;
+            }
+            if (_items.Count > 0) ShowMenu();
+        }
+
+        protected override bool IsInputKey(Keys keyData)
+        {
+            Keys key = keyData & Keys.KeyCode;
+            if (key == Keys.Down) return true;
+            if (UseClickOnKeyboardOpen && (key == Keys.Enter || key == Keys.Space)) return true;
+            return base.IsInputKey(keyData);
+        }
+
         protected override void OnKeyDown(KeyEventArgs e)
         {
             if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space || e.KeyCode == Keys.Down)
             {
-                if (!Enabled || _items.Count == 0) return;
-                ShowMenu();
+                if (!Enabled || (!UseClickOnKeyboardOpen && _items.Count == 0)) return;
+                OpenDropdown();
                 e.Handled = true;
                 e.SuppressKeyPress = true;
             }
@@ -914,23 +935,35 @@ namespace CapsLockLite
                 if (ItemBounds(i).Contains(e.Location)) { SelectedIndex = i; break; }
         }
 
+        protected override bool IsInputKey(Keys keyData)
+        {
+            Keys key = keyData & Keys.KeyCode;
+            if (key == Keys.Left || key == Keys.Right || key == Keys.Up || key == Keys.Down
+                || key == Keys.Home || key == Keys.End) return true;
+            return base.IsInputKey(keyData);
+        }
+
         protected override void OnKeyDown(KeyEventArgs e)
         {
-            if (Enabled && _items.Count > 0)
+            Keys key = e.KeyCode;
+            bool navKey = key == Keys.Left || key == Keys.Right || key == Keys.Up
+                || key == Keys.Down || key == Keys.Home || key == Keys.End;
+            if (navKey && Enabled && _items.Count > 0)
             {
                 int target = _selected;
-                if (e.KeyCode == Keys.Left || e.KeyCode == Keys.Up) target--;
-                else if (e.KeyCode == Keys.Right || e.KeyCode == Keys.Down) target++;
-                else if (e.KeyCode == Keys.Home) target = 0;
-                else if (e.KeyCode == Keys.End) target = _items.Count - 1;
+                if (key == Keys.Left || key == Keys.Up) target--;
+                else if (key == Keys.Right || key == Keys.Down) target++;
+                else if (key == Keys.Home) target = 0;
+                else if (key == Keys.End) target = _items.Count - 1;
+                target = Math.Max(0, Math.Min(_items.Count - 1, target));
 
                 if (target != _selected)
                 {
                     _hideFocusRing = false;
                     SelectedIndex = target;
-                    e.Handled = true;
-                    e.SuppressKeyPress = true;
                 }
+                e.Handled = true;
+                e.SuppressKeyPress = true;
             }
             base.OnKeyDown(e);
         }

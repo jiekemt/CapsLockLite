@@ -459,6 +459,7 @@ namespace CapsLockLite
             _repeat.Interval = 450;
             _repeat.Tick += delegate
             {
+                if (IsDisposed || Disposing) return;
                 if (_repeat.Interval != 70)
                 {
                     _repeat.Interval = 70;
@@ -680,6 +681,7 @@ namespace CapsLockLite
             // turned into the dialog's AcceptButton by the message loop.
             Keys code = keyData & Keys.KeyCode;
             if (code == Keys.Enter || code == Keys.Left || code == Keys.Right ||
+                code == Keys.Up || code == Keys.Down ||
                 code == Keys.Home || code == Keys.End || code == Keys.Delete || code == Keys.Back)
                 return true;
             return base.IsInputKey(keyData);
@@ -688,8 +690,8 @@ namespace CapsLockLite
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
-            if (e.KeyCode == Keys.Up) { Step(1); e.Handled = true; return; }
-            if (e.KeyCode == Keys.Down) { Step(-1); e.Handled = true; return; }
+            if (e.KeyCode == Keys.Up) { Step(1); e.Handled = true; e.SuppressKeyPress = true; return; }
+            if (e.KeyCode == Keys.Down) { Step(-1); e.Handled = true; e.SuppressKeyPress = true; return; }
             if (e.KeyCode == Keys.Enter)
             {
                 CommitEdit();
@@ -718,17 +720,31 @@ namespace CapsLockLite
                 e.Handled = true;
                 return;
             }
+            if (e.Control && e.KeyCode == Keys.V)
+            {
+                PasteClipboard();
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                return;
+            }
+            if (!e.Control && !e.Alt && (e.KeyCode == Keys.OemMinus || e.KeyCode == Keys.Subtract))
+            {
+                ToggleMinus();
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                return;
+            }
             if (e.KeyCode == Keys.Left) { MoveCaret(-1, e.Shift); e.Handled = true; return; }
             if (e.KeyCode == Keys.Right) { MoveCaret(1, e.Shift); e.Handled = true; return; }
             if (e.KeyCode == Keys.Home) { MoveCaretTo(0, e.Shift); e.Handled = true; return; }
             if (e.KeyCode == Keys.End) { MoveCaretTo(DisplayText.Length, e.Shift); e.Handled = true; return; }
-            if (e.KeyCode >= Keys.D0 && e.KeyCode <= Keys.D9)
+            if (!e.Control && !e.Alt && e.KeyCode >= Keys.D0 && e.KeyCode <= Keys.D9)
             {
                 Append((char)('0' + (e.KeyCode - Keys.D0)));
                 e.Handled = true;
                 return;
             }
-            if (e.KeyCode >= Keys.NumPad0 && e.KeyCode <= Keys.NumPad9)
+            if (!e.Control && !e.Alt && e.KeyCode >= Keys.NumPad0 && e.KeyCode <= Keys.NumPad9)
             {
                 Append((char)('0' + (e.KeyCode - Keys.NumPad0)));
                 e.Handled = true;
@@ -764,12 +780,17 @@ namespace CapsLockLite
                 _caret = SelStart;
                 _selectionAnchor = -1;
             }
-            // The editable digit count follows the current upper bound (600000 needs six).
-            int maxDigits = Math.Max(1, _maximum.ToString().Length);
+            // The editable length includes a leading minus when Minimum allows negatives.
+            int maxDigits = MaxEditLength();
             if (text.Length < maxDigits) text = text.Insert(_caret, c.ToString());
             else { _edit = text; _replaceOnType = false; Invalidate(); return; }
+            if (text.IndexOf('-') > 0)
+            {
+                text = "-" + text.Replace("-", "");
+            }
             _edit = text;
             _caret++;
+            if (_caret > _edit.Length) _caret = _edit.Length;
             _selectionAnchor = -1;
             _replaceOnType = false;
             Invalidate();
@@ -786,14 +807,119 @@ namespace CapsLockLite
             Invalidate();
         }
 
+        private int MaxEditLength()
+        {
+            return Math.Max(Math.Max(1, _maximum.ToString().Length), _minimum.ToString().Length);
+        }
+
+        private static string FilterNumeric(string source, bool allowMinus, int maxLength)
+        {
+            System.Text.StringBuilder sb = new System.Text.StringBuilder();
+            for (int i = 0; i < source.Length; i++)
+            {
+                char ch = source[i];
+                if (ch >= '0' && ch <= '9') sb.Append(ch);
+                else if (ch == '-' && allowMinus && sb.Length == 0) sb.Append(ch);
+            }
+            string result = sb.ToString();
+            if (result.Length > maxLength) result = result.Substring(0, maxLength);
+            return result;
+        }
+
+        private void ToggleMinus()
+        {
+            if (_minimum >= 0) return;
+            string text = BeginEdit();
+            if (_replaceOnType)
+            {
+                _edit = "-";
+                _caret = 1;
+                _selectionAnchor = -1;
+            }
+            else
+            {
+                if (HasSelection)
+                {
+                    text = text.Remove(SelStart, SelEnd - SelStart);
+                    _caret = SelStart;
+                    _selectionAnchor = -1;
+                }
+                string digitsOnly = text.Replace("-", "");
+                if (text.StartsWith("-"))
+                {
+                    _edit = digitsOnly;
+                }
+                else if (digitsOnly.Length + 1 <= MaxEditLength())
+                {
+                    _edit = "-" + digitsOnly;
+                }
+                else
+                {
+                    _edit = text;
+                }
+                _caret = _edit.Length;
+                _selectionAnchor = -1;
+            }
+            _replaceOnType = false;
+            Invalidate();
+        }
+
+        private void PasteClipboard()
+        {
+            try
+            {
+                if (!Clipboard.ContainsText()) return;
+                string raw = Clipboard.GetText();
+                if (string.IsNullOrEmpty(raw)) return;
+                string filtered = FilterNumeric(raw, _minimum < 0, MaxEditLength());
+                if (filtered.Length == 0) return;
+
+                string text = BeginEdit();
+                ClampSelection();
+                if (_replaceOnType)
+                {
+                    text = string.Empty;
+                    _caret = 0;
+                    _selectionAnchor = -1;
+                }
+                else if (HasSelection)
+                {
+                    text = text.Remove(SelStart, SelEnd - SelStart);
+                    _caret = SelStart;
+                    _selectionAnchor = -1;
+                }
+                string combined = FilterNumeric(text.Insert(_caret, filtered), _minimum < 0, MaxEditLength());
+                _edit = combined;
+                _caret = Math.Min(combined.Length, _caret + filtered.Length);
+                _selectionAnchor = -1;
+                _replaceOnType = false;
+                Invalidate();
+            }
+            catch { }
+        }
+
         private void Step(int direction)
         {
+            if (IsDisposed || Disposing || !Enabled) return;
             CommitEdit();
-            Value = _value + direction * _increment;
+            long next = (long)_value + (long)direction * (long)_increment;
+            if (next > int.MaxValue) next = int.MaxValue;
+            if (next < int.MinValue) next = int.MinValue;
+            Value = (int)next;
             _edit = null;
             _replaceOnType = false;
             ResetSelection();
             Invalidate();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _repeat.Stop();
+                _repeat.Dispose();
+            }
+            base.Dispose(disposing);
         }
 
         protected override void OnGotFocus(EventArgs e)

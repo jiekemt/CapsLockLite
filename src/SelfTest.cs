@@ -63,6 +63,7 @@ namespace CapsLockLite
                 TestFavorites();
                 TestFavoriteVisuals();
                 TestInterfaceTheme();
+                TestWindowTitleBarTheme();
                 TestPlugins();
                 TestHighOrderMacros();
                 TestHoldCadence();
@@ -503,7 +504,7 @@ namespace CapsLockLite
             // The settle window is a timing guard; a test cannot wait for it.
             ModifierGuard.SettleMs = 0;
             List<Keys> sent = new List<Keys>();
-            ModifierGuard.SendUp = delegate(Keys key) { sent.Add(key); };
+            ModifierGuard.SendUp = delegate(Keys key) { sent.Add(key); return true; };
 
             bool osDown = true;
             ModifierGuard.KeyIsDown = delegate(Keys key) { return osDown; };

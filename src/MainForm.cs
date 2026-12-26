@@ -177,6 +177,12 @@ namespace CapsLockLite
 
             Resize += delegate { LayoutShell(); ScheduleWindowSizeSave(); };
             Shown += MainFormShown;
+            Shown += delegate
+            {
+                string notice = ConfigStore.LastLoadNotice;
+                if (!string.IsNullOrEmpty(notice))
+                    BeginInvoke(new Action(delegate { ShowStatus(notice, MInfoSeverity.Warning); }));
+            };
             FormClosing += MainFormClosing;
             LayoutShell();
         }
@@ -1335,6 +1341,7 @@ namespace CapsLockLite
         {
             if (_syncing) return;
             _settings.Enabled = enabled;
+            if (!enabled) StopRunningMacros();
             if (_engine != null)
             {
                 _engine.UpdateSettings(_settings);
@@ -1347,25 +1354,32 @@ namespace CapsLockLite
                 enabled ? MInfoSeverity.Success : MInfoSeverity.Info);
         }
 
-        private void SaveAndApply()
+        private bool SaveAndApply()
         {
-            SaveQuiet();
+            bool ok = SaveQuiet();
+            // Many controls mutate the in-memory configuration before saving. Keep
+            // the live hotkeys/status consistent with that state even when the disk
+            // write failed; otherwise the UI would show a change that the engine never
+            // received (and a later successful save would unexpectedly activate it).
             RestartEngine();
             UpdateStatusUi();
+            return ok;
         }
 
-        private void SaveQuiet()
+        private bool SaveQuiet()
         {
-            try { ConfigStore.Save(_settings); }
+            try { ConfigStore.Save(_settings); return true; }
             catch (Exception ex)
             {
                 ConfigStore.Log("保存配置失败：" + ex);
                 ShowStatus("保存失败：" + ex.Message, MInfoSeverity.Error);
+                return false;
             }
         }
 
         private void RestartEngine()
         {
+            StopRunningMacros();
             if (_engine == null) return;
             _engine.UpdateSettings(_settings);
             _engine.Stop();
@@ -1374,6 +1388,17 @@ namespace CapsLockLite
             RunOnInputAndWait(delegate { InputPipeline.Apply(_settings); });
             if (_settings.Enabled) _engine.Start();
             UpdateStatusUi();
+        }
+
+        /// <summary>Stops standard and high-order macros on the input thread (never blocks on a wedged UI).</summary>
+        private void StopRunningMacros()
+        {
+            MacroRunner runner = _macroRunner;
+            if (runner == null) return;
+            runner.RequestStop();
+            DispatcherThread input = _inputThread;
+            if (input != null && !input.IsOwnThread && input.IsReady)
+                input.Send(delegate { if (runner.IsRunning) runner.Stop(); }, 3000);
         }
 
         private void UpdateStatusUi()
@@ -1483,14 +1508,15 @@ namespace CapsLockLite
         public void ReloadFromDisk()
         {
             _settings = ConfigStore.LoadOrCreate();
+            string loadNotice = ConfigStore.LastLoadNotice;
             PauseEngine();
             try
             {
                 ConfigStore.Normalize(_settings);
                 if (_engine != null) _engine.UpdateSettings(_settings);
-                SyncStartup();
             }
             finally { ResumeEngine(); }
+            SyncStartup();
             MacroLibrary.RefreshCatalog(_settings.Macros);
             SyncControlsFromSettings();
             // The reload replaces every preset object too; the selector must not
@@ -1503,40 +1529,126 @@ namespace CapsLockLite
             ClearMappingHistory();
             if (_currentPage == "macros") RefreshMacros();
             if (_currentPage == "plugins") RefreshPlugins();
-            ShowStatus("配置已重新加载", MInfoSeverity.Success);
+            ShowStatus(loadNotice ?? "配置已重新加载", loadNotice != null ? MInfoSeverity.Warning : MInfoSeverity.Success);
         }
 
-                private void SyncStartup(bool adoptExisting = true)
+        private bool _startupOpBusy;
+        private System.Threading.Thread _startupWorker;
+
+        private sealed class StartupOperation
         {
-            if (_settings.RunAtStartup)
+            public Action Work;
+            public Action<string> Completed;
+        }
+
+        private readonly Queue<StartupOperation> _startupOperations = new Queue<StartupOperation>();
+
+        private void SetStartupTogglesEnabled(bool enabled)
+        {
+            if (_startupToggle != null) _startupToggle.Enabled = enabled;
+            if (_minimizedToggle != null) _minimizedToggle.Enabled = enabled;
+        }
+
+        private void RunStartupOnBackground(Action workOnThread, Action<string> afterOnUi)
+        {
+            if (workOnThread == null || IsDisposed || Disposing) return;
+            // Enrollment and cleanup may arrive while a UAC prompt or task update is
+            // still in flight (for example, importing a config). Serialize them in
+            // arrival order instead of silently dropping the later request.
+            _startupOperations.Enqueue(new StartupOperation { Work = workOnThread, Completed = afterOnUi });
+            StartNextStartupOperation();
+        }
+
+        private void StartNextStartupOperation()
+        {
+            if (_startupOpBusy || _startupOperations.Count == 0) return;
+            StartupOperation operation = _startupOperations.Dequeue();
+            _startupOpBusy = true;
+            SetStartupTogglesEnabled(false);
+            System.Threading.Thread worker = new System.Threading.Thread(delegate()
             {
-                if (!StartupManager.Apply(true, _settings.StartMinimized))
+                string caughtError = null;
+                try { operation.Work(); }
+                catch (Exception ex) { caughtError = ex.Message; ConfigStore.Log("后台自启操作异常：" + ex); }
+                PostToUi(delegate
+                {
+                    _startupOpBusy = false;
+                    if (IsDisposed || Disposing) return;
+                    SetStartupTogglesEnabled(true);
+                    SyncControlsFromSettings();
+                    try { if (operation.Completed != null) operation.Completed(caughtError); }
+                    finally { StartNextStartupOperation(); }
+                });
+            });
+            worker.IsBackground = true;
+            worker.Name = "CapsLockLite.Startup";
+            _startupWorker = worker;
+            worker.Start();
+        }
+
+        /// <summary>
+        /// A Windows shutdown/taskbar exit can arrive while a startup task update or
+        /// its UAC helper is still running. Let the current worker finish and pump
+        /// queued latest-intent operations before tearing down configuration/hooks.
+        /// The bound prevents an abandoned elevation prompt hanging exit forever.
+        /// </summary>
+        private void DrainStartupOperationsOnExit(int timeoutMs)
+        {
+            if (!_startupOpBusy && _startupOperations.Count == 0) return;
+            long deadline = Native.NowMs() + Math.Max(0, timeoutMs);
+            while ((_startupOpBusy || _startupOperations.Count > 0) && Native.NowMs() < deadline)
+            {
+                Application.DoEvents();
+                System.Threading.Thread.Sleep(10);
+            }
+            if (_startupOpBusy || _startupOperations.Count > 0)
+                ConfigStore.Log("退出时开机启动操作仍未完成，已等待超时；请求的启动设置已保存，下次启动会重新同步。");
+        }
+
+        private void SyncStartup(bool adoptExisting = true)
+        {
+            if (IsDisposed || Disposing) return;
+            bool wantStartup = _settings.RunAtStartup;
+            bool minimized = _settings.StartMinimized;
+            string errorBox = null;
+            bool adoptFound = false, applyFailed = false;
+            RunStartupOnBackground(delegate
+            {
+                if (wantStartup)
+                {
+                    if (!StartupManager.Apply(true, minimized))
+                        applyFailed = true;
+                    return;
+                }
+                if (adoptExisting && StartupManager.IsLiveForThisExecutable())
+                {
+                    adoptFound = true;
+                    return;
+                }
+                string error;
+                if (!StartupManager.RemoveLegacyOnly(out error) && !string.IsNullOrEmpty(error))
+                    errorBox = "无法清理旧版开机启动项：" + error;
+            }, delegate
+            {
+                if (applyFailed)
                 {
                     _settings.RunAtStartup = false;
                     SaveQuiet();
+                    _syncing = true;
+                    try { if (_startupToggle != null) _startupToggle.Checked = false; }
+                    finally { _syncing = false; }
                     ShowStatus("无法创建计划任务开机启动，已自动关闭该选项：" + StartupManager.LastError, MInfoSeverity.Error);
                 }
-                return;
-            }
-            // A user-made compatible task for this exact executable is already a
-            // working registration even if the old config only knew about Run keys.
-            // Adopt it so the switch tells the truth and normalize --minimized.
-            if (adoptExisting && StartupManager.IsLiveForThisExecutable())
-            {
-                _settings.RunAtStartup = true;
-                // Do not rewrite (and do not prompt for UAC) merely because the
-                // app launched. Existing arguments are kept until the user
-                // explicitly changes the startup or minimized setting.
-                SaveQuiet();
-                if (_startupToggle != null)
+                else if (adoptFound)
                 {
-                    _syncing = true; _startupToggle.Checked = true; _syncing = false;
+                    _settings.RunAtStartup = true;
+                    SaveQuiet();
+                    _syncing = true;
+                    try { if (_startupToggle != null) _startupToggle.Checked = true; }
+                    finally { _syncing = false; }
                 }
-                return;
-            }
-            string error;
-            if (!StartupManager.RemoveLegacyOnly(out error) && !string.IsNullOrEmpty(error))
-                ShowStatus("无法清理旧版开机启动项：" + error, MInfoSeverity.Error);
+                if (!string.IsNullOrEmpty(errorBox)) ShowStatus(errorBox, MInfoSeverity.Error);
+            });
         }
 
         private void ExportSettings()
@@ -1614,6 +1726,7 @@ namespace CapsLockLite
                         throw;
                     }
                     _settings = imported;
+                    MacroLibrary.RefreshCatalog(_settings.Macros);
                     // The selector points at a preset from the previous settings;
                     // fall back to 全局 before the list is rebuilt.
                     ResetPresetState();
@@ -1621,22 +1734,32 @@ namespace CapsLockLite
                     // imported one; mixing them would let 撤回 restore foreign rows.
                     ClearMappingHistory();
                     if (_engine != null) _engine.UpdateSettings(_settings);
-                    PauseEngine();
-                    try
-                    {
-                        // Imported config promises startup stays off; do not let
-                        // auto-adoption immediately turn it back on.
-                        bool removed = StartupManager.Apply(false, _settings.StartMinimized);
-                        SyncStartup(false);
-                        if (!removed && !string.IsNullOrEmpty(StartupManager.LastError))
-                            ShowStatus("配置已导入，但计划任务未能关闭：" + StartupManager.LastError, MInfoSeverity.Error);
-                    }
-                    finally { ResumeEngine(); }
                     SyncControlsFromSettings();
                     RestartEngine();
                     RefreshList();
+                    if (_currentPage == "macros") RefreshMacros();
                     if (_currentPage == "plugins") RefreshPlugins();
-                    ShowStatus("配置已导入并暂停；请检查快捷键后再启用。", MInfoSeverity.Warning);
+                    string startupError = null;
+                    RunStartupOnBackground(delegate
+                    {
+                        // Imported config promises startup stays off; do not let
+                        // auto-adoption immediately turn it back on.
+                        bool removed = StartupManager.Apply(false, imported.StartMinimized);
+                        if (!removed && !string.IsNullOrEmpty(StartupManager.LastError))
+                            startupError = StartupManager.LastError;
+                        if (startupError == null)
+                        {
+                            string legacyErr;
+                            if (!StartupManager.RemoveLegacyOnly(out legacyErr) && !string.IsNullOrEmpty(legacyErr))
+                                startupError = legacyErr;
+                        }
+                    }, delegate
+                    {
+                        if (!string.IsNullOrEmpty(startupError))
+                            ShowStatus("配置已导入，但计划任务/旧启动项未能关闭：" + startupError, MInfoSeverity.Error);
+                        else
+                            ShowStatus("配置已导入并暂停；请检查快捷键后再启用。", MInfoSeverity.Warning);
+                    });
                 }
                 catch (Exception ex) { ShowStatus("导入失败：" + ex.Message, MInfoSeverity.Error); }
             }
@@ -2062,40 +2185,42 @@ namespace CapsLockLite
             _engine.HoldStarted += delegate(KeyMapping mapping)
             {
                 ActionExecutor executor = _executor;
-                if (executor != null) executor.Post(delegate { executor.BeginKeyHold(mapping); });
+                if (executor != null) executor.Post(delegate { executor.BeginKeyHold(mapping); }, false);
             };
             _engine.HoldRepeated += delegate(KeyMapping mapping)
             {
                 ActionExecutor executor = _executor;
-                if (executor != null) executor.Post(delegate { executor.RepeatKeyHold(mapping); });
+                if (executor != null) executor.Post(delegate { executor.RepeatKeyHold(mapping); }, false);
             };
             _engine.HoldEnded += delegate(KeyMapping mapping)
             {
                 ActionExecutor executor = _executor;
-                if (executor != null) executor.Post(delegate { executor.EndKeyHold(mapping); });
+                if (executor != null) executor.Post(delegate { executor.EndKeyHold(mapping); }, false);
             };
             _engine.HighOrderPressed += delegate(KeyMapping mapping, long token)
             {
-                ActionExecutor executor = _executor;
-                if (executor == null) return;
-                executor.Post(delegate
+                MacroRunner runner = _macroRunner;
+                if (runner == null || _executor == null) return;
+                // Decide on the hook thread whether to accept or reject. A busy macro
+                // rejects here and now — nothing is queued to start later.
+                string error;
+                if (!runner.TryScheduleHighOrder(mapping.Action, token,
+                    delegate(string started)
                 {
-                    MacroRunner runner = _macroRunner;
-                    if (runner == null) return;
-                    string error;
-                    if (!runner.StartHighOrder(mapping.Action, token, out error))
-                    {
-                        if (!string.IsNullOrEmpty(error))
-                            RunOnUi(delegate { ShowStatus(error, MInfoSeverity.Error); });
-                        return;
-                    }
-                    string started = runner.RunningName;
                     RunOnUi(delegate
                     {
                         if (_currentPage == "macros") RefreshMacros();
                         else ShowStatus("正在运行高阶宏“" + started + "”", MInfoSeverity.Info);
                     });
-                });
+                },
+                    delegate(string failed)
+                    {
+                        RunOnUi(delegate { ShowStatus(failed, MInfoSeverity.Error); });
+                    }, out error))
+                {
+                    if (!string.IsNullOrEmpty(error))
+                        RunOnUi(delegate { ShowStatus(error, MInfoSeverity.Error); });
+                }
             };
             _engine.HighOrderReleased += delegate(long token)
             {
@@ -2107,13 +2232,10 @@ namespace CapsLockLite
             };
             _engine.HighOrderCanceled += delegate
             {
-                ActionExecutor executor = _executor;
-                if (executor == null) return;
-                executor.Post(delegate
-                {
-                    MacroRunner runner = _macroRunner;
-                    if (runner != null) runner.Stop();
-                });
+                // Cancel signals immediately from this thread so a sleeping Hold wakes
+                // without queueing behind it on the input thread.
+                MacroRunner runner = _macroRunner;
+                if (runner != null) runner.RequestStop();
             };
             _engine.UiPost = delegate(Action work)
             {
@@ -2138,25 +2260,40 @@ namespace CapsLockLite
             DispatcherThread input = _inputThread;
             ActionExecutor createdExecutor = null;
             MacroRunner createdRunner = null;
-            input.Send(delegate
+            bool inputBuilt = false;
+            try
             {
-                createdExecutor = new ActionExecutor(_uiHost, input.Anchor);
-                createdRunner = new MacroRunner(createdExecutor, _uiHost,
-                    delegate { return _settings.Macros; },
-                    delegate { return _settings.MacroRunLog; });
-                createdRunner.StateChanged += delegate { OnMacroStateChanged(); };
-                createdExecutor.MacroStartHook = StartMacroFromAction;
-                // A deferred mouse action wakes the macro runner the moment it is done,
-                // so a click step costs no extra timer tick.
-                createdExecutor.Idle += delegate
+                inputBuilt = input.Send(delegate
                 {
-                    MacroRunner current = createdRunner;
-                    if (current != null) current.Wake();
-                };
-            });
+                    createdExecutor = new ActionExecutor(_uiHost, input.Anchor);
+                    createdRunner = new MacroRunner(createdExecutor, _uiHost,
+                        delegate { return _settings.Macros; },
+                        delegate { return _settings.MacroRunLog; });
+                    createdRunner.StateChanged += delegate { OnMacroStateChanged(); };
+                    createdExecutor.MacroStartHook = StartMacroFromAction;
+                    // A deferred mouse action wakes the macro runner the moment it is done,
+                    // so a click step costs no extra timer tick.
+                    createdExecutor.Idle += delegate
+                    {
+                        MacroRunner current = createdRunner;
+                        if (current != null) current.Wake();
+                    };
+                });
+            }
+            catch (Exception ex) { ConfigStore.Log("初始化输入线程异常：" + ex); }
+            if (!inputBuilt || createdExecutor == null || createdRunner == null)
+            {
+                // Never leave an apparently running application whose input worker
+                // fields are null: every hotkey and macro would silently do nothing.
+                _executor = null;
+                _macroRunner = null;
+                _runtimeStarted = false;
+                ConfigStore.Log("输入线程初始化失败，快捷键运行时未启动。");
+                throw new InvalidOperationException("输入线程初始化失败，快捷键运行时未启动。请重启程序后重试。");
+            }
             _executor = createdExecutor;
             _macroRunner = createdRunner;
-            if (_engine != null && createdRunner != null)
+            if (_engine != null)
                 _engine.HighOrderHoldProbe = delegate { return createdRunner.IsHighOrderHolding; };
 
             MacroLibrary.RefreshCatalog(_settings.Macros);
@@ -2579,6 +2716,8 @@ namespace CapsLockLite
         private void ExitApplication()
         {
             _exiting = true;
+            DrainStartupOperationsOnExit(120000);
+            StopRunningMacros();
             ReleaseAllHolds();
             if (_tray != null) _tray.Visible = false;
             Close();
@@ -2593,6 +2732,8 @@ namespace CapsLockLite
         internal void StartPluginRestart()
         {
             _exiting = true;
+            DrainStartupOperationsOnExit(120000);
+            StopRunningMacros();
             ReleaseAllHolds();
             if (_tray != null) _tray.Visible = false;
             ShowStatus("插件已卸载，正在重启 CapsLock Lite…", MInfoSeverity.Info);
@@ -2742,6 +2883,12 @@ namespace CapsLockLite
                     {
                         _engine.Dispose();
                         _engine = null;
+                    }
+                    // Flush debounced settings text while plugin instances are still alive.
+                    if (_pluginSettingsOpen)
+                    {
+                        try { ClosePluginSettings(); }
+                        catch (Exception ex) { ConfigStore.Log("退出时关闭插件设置失败：" + ex.Message); }
                     }
                     PluginRuntime.Shutdown();
                 }

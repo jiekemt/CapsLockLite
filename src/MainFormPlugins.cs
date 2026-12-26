@@ -442,17 +442,25 @@ namespace CapsLockLite
             }
             if (targets.Count == 0) return;
 
-            string question;
-            if (targets.Count == 1)
+            // Remember the reviewed content hashes. Loading may migrate the source
+            // into its plugin folder and delete the staged path, so hashing that old
+            // path after TrustFiles would report a loaded plugin as failed.
+            List<string> targetHashes = new List<string>();
+            for (int i = 0; i < targets.Count; i++)
             {
-                PluginStatus plugin = targets[0];
-                string hash;
-                try { hash = PluginRuntime.ComputeHash(plugin.FilePath); }
+                try { targetHashes.Add(PluginRuntime.ComputeHash(targets[i].FilePath)); }
                 catch (Exception ex)
                 {
                     ShowStatus("读取插件失败：" + ex.Message, MInfoSeverity.Error);
                     return;
                 }
+            }
+
+            string question;
+            if (targets.Count == 1)
+            {
+                PluginStatus plugin = targets[0];
+                string hash = targetHashes[0];
                 question = "信任后，这个文件会在本进程中编译并以当前用户权限运行。\r\n\r\n"
                     + "文件：" + plugin.FilePath + "\r\n"
                     + "SHA-256：" + hash + "\r\n\r\n"
@@ -475,19 +483,41 @@ namespace CapsLockLite
             PauseEngine();
             try
             {
-                for (int i = 0; i < targets.Count; i++)
-                {
-                    if (!PluginRuntime.TrustFile(targets[i].FilePath)) all = false;
-                }
+                List<string> paths = new List<string>();
+                for (int i = 0; i < targets.Count; i++) paths.Add(targets[i].FilePath);
+                all = PluginRuntime.TrustFiles(paths);
             }
             finally { ResumeEngine(); }
 
+            bool allLoaded = all;
+            if (all)
+            {
+                HashSet<PluginStatus> claimed = new HashSet<PluginStatus>();
+                for (int i = 0; i < targets.Count; i++)
+                {
+                    string targetHash = targetHashes[i];
+                    bool foundLoaded = false;
+                    foreach (PluginStatus status in PluginRuntime.Plugins)
+                    {
+                        if (status != null && status.IsLoaded && !claimed.Contains(status)
+                            && string.Equals(status.Hash, targetHash, StringComparison.OrdinalIgnoreCase))
+                        {
+                            // One loaded instance accounts for one selected file. Two
+                            // identical sources may hash the same while only one loads.
+                            claimed.Add(status);
+                            foundLoaded = true;
+                            break;
+                        }
+                    }
+                    if (!foundLoaded) { allLoaded = false; break; }
+                }
+            }
             RefreshPlugins();
             RefreshList();
             string message = targets.Count == 1
-                ? (all ? "插件已信任并重新加载。" : "插件信任失败，请查看日志。")
-                : (all ? "已信任 " + targets.Count + " 个插件。" : "部分插件信任失败，请查看日志。");
-            ShowStatus(message, all ? MInfoSeverity.Success : MInfoSeverity.Error);
+                ? (allLoaded ? "插件已信任并重新加载。" : (all ? "插件已信任但未能加载，请查看插件列表中的错误原因。" : "插件信任失败，请查看日志。"))
+                : (allLoaded ? "已信任并加载 " + targets.Count + " 个插件。" : "部分插件信任或加载失败，请查看插件列表中的错误原因。");
+            ShowStatus(message, allLoaded ? MInfoSeverity.Success : (all ? MInfoSeverity.Warning : MInfoSeverity.Error));
         }
 
         /// <summary>
@@ -528,10 +558,13 @@ namespace CapsLockLite
             PauseEngine();
             try
             {
+                HashSet<string> hashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 for (int i = 0; i < targets.Count; i++)
                 {
-                    if (!PluginRuntime.UntrustFile(targets[i].FilePath)) all = false;
+                    if (!string.IsNullOrEmpty(targets[i].Hash)) hashes.Add(targets[i].Hash);
+                    try { if (File.Exists(targets[i].FilePath)) hashes.Add(PluginRuntime.ComputeHash(targets[i].FilePath)); } catch { }
                 }
+                all = PluginRuntime.UntrustHashes(hashes);
             }
             finally { ResumeEngine(); }
 
@@ -633,15 +666,38 @@ namespace CapsLockLite
                 ShowStatus("插件信任库保存失败，未加载这些文件；请检查目录权限。", MInfoSeverity.Error);
                 return;
             }
-            if (failed > 0)
+
+            int loaded = 0;
+            StringBuilder loadErrors = new StringBuilder();
+            for (int i = 0; i < results.Count; i++)
             {
-                ShowStatus("已信任并加载 " + staged + " 个插件，" + failed + " 个未通过识别",
+                PluginImportResult result = results[i];
+                if (result == null || !result.Imported || !result.Trusted) continue;
+                if (result.Loaded) loaded++;
+                else loadErrors.AppendLine("· " + result.DisplayName + "：" + result.Error);
+            }
+
+            if (loaded == staged && failed == 0)
+            {
+                ShowStatus("已信任并加载 " + loaded + " 个插件，现在可以在快捷键里绑定",
+                    MInfoSeverity.Success);
+            }
+            else if (loaded > 0)
+            {
+                ShowStatus("已加载 " + loaded + " 个插件；" + (staged - loaded + failed) + " 个未成功",
                     MInfoSeverity.Warning);
+                string detail = "部分插件未能加载：\r\n\r\n" + loadErrors.ToString();
+                if (failed > 0) detail += "\r\n另有 " + failed + " 个文件未通过导入识别。";
+                if (detail.Length > 1200) detail = detail.Substring(0, 1200) + "…";
+                MDialog.Tell(this, "部分插件未加载", detail.TrimEnd(), MDialogKind.Warning);
             }
             else
             {
-                ShowStatus("已信任并加载 " + staged + " 个插件，现在可以在快捷键里绑定",
-                    MInfoSeverity.Success);
+                ShowStatus("插件已写入信任库但未能加载，请查看插件列表中的错误原因。", MInfoSeverity.Error);
+                string detail = "以下插件已信任但加载失败（文件已放入对应插件目录，可修正后重新加载或卸载）：\r\n\r\n"
+                    + loadErrors.ToString();
+                if (detail.Length > 1200) detail = detail.Substring(0, 1200) + "…";
+                MDialog.Tell(this, "插件加载失败", detail.TrimEnd(), MDialogKind.Warning);
             }
         }
 
@@ -750,21 +806,40 @@ namespace CapsLockLite
                     + "卸载完成后程序会自动重启，无需手动重新打开。";
             if (!MDialog.Confirm(this, "卸载插件", question, "卸载", "取消", MDialogKind.Warning)) return;
 
-            int removed = 0;
-            int cleaned = 0;
-            string failure = null;
-            List<string> hashes = new List<string>();
+            StopRunningMacros();
+
+            HashSet<string> hashSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < selected.Count; i++)
             {
                 PluginStatus plugin = selected[i];
                 if (plugin == null) continue;
-                string hash = plugin.Hash;
-                if (string.IsNullOrEmpty(hash))
-                {
-                    try { hash = PluginRuntime.ComputeHash(plugin.FilePath); }
-                    catch { hash = null; }
-                }
-                if (!string.IsNullOrEmpty(hash)) hashes.Add(hash);
+                if (!string.IsNullOrEmpty(plugin.Hash)) hashSet.Add(plugin.Hash);
+                try { if (File.Exists(plugin.FilePath)) hashSet.Add(PluginRuntime.ComputeHash(plugin.FilePath)); } catch { }
+            }
+            List<string> hashes = new List<string>(hashSet);
+            bool hadTrusted = false;
+            for (int i = 0; i < hashes.Count; i++)
+                if (PluginRuntime.IsHashTrusted(hashes[i])) { hadTrusted = true; break; }
+
+            // Revoke trust and unload before touching files; UntrustHashes reloads once.
+            bool untrusted = false;
+            PauseEngine();
+            try { untrusted = PluginRuntime.UntrustHashes(hashes); }
+            finally { ResumeEngine(); }
+            if (!untrusted)
+            {
+                ShowStatus("取消插件信任失败，未删除任何文件，请查看日志。", MInfoSeverity.Error);
+                RefreshPlugins();
+                RefreshList();
+                return;
+            }
+
+            int removed = 0;
+            int cleaned = 0;
+            string failure = null;
+            for (int i = 0; i < selected.Count; i++)
+            {
+                PluginStatus plugin = selected[i];
                 try
                 {
                     if (File.Exists(plugin.FilePath)) File.Delete(plugin.FilePath);
@@ -788,11 +863,13 @@ namespace CapsLockLite
                 return;
             }
 
-            // A removed plugin must not stay trusted: importing the same file
-            // again has to go through the trust prompt once more.
-            PluginRuntime.UntrustHashes(hashes);
-
-            ReloadPlugins(false);
+            // UntrustHashes may have reloaded while the files still existed (or
+            // skipped reloading when no record changed). Re-scan after deletion so
+            // untrusted/error rows cannot linger as ghost plugins, and so an active
+            // instance is really unloaded before we decide whether a restart is needed.
+            PluginRuntime.Reload();
+            RefreshPlugins();
+            RefreshList();
 
             if (wasLoaded)
             {
@@ -808,7 +885,7 @@ namespace CapsLockLite
                 ? "已卸载：" + selected[0].Name
                 : "已卸载 " + removed + " 个插件";
             if (cleaned > 0) message += "，并清除了 " + cleaned + " 个数据目录";
-            if (hashes.Count > 0) message += "，并清除了信任记录";
+            if (hadTrusted) message += "，并清除了信任记录";
             if (failure != null) message += "；部分文件无法删除：" + failure;
             ShowStatus(message, failure == null ? MInfoSeverity.Success : MInfoSeverity.Warning);
         }
@@ -876,6 +953,7 @@ namespace CapsLockLite
 
             IPluginSettingsPage page = null;
             Control view = null;
+            bool handedOff = false;
             string pageTitle = null;
             string subtitle = plugin.Name;
             PluginSettingsStore store = new PluginSettingsStore(plugin.Id);
@@ -917,12 +995,23 @@ namespace CapsLockLite
                     pageTitle = page.Title;
                     subtitle = plugin.Name + " · 插件自绘设置页（旧接口）";
                 }
+                // The view is now owned by this method and will be handed to the
+                // host below; finally must only dispose it on failure/early exit.
+                handedOff = true;
             }
             catch (Exception ex)
             {
                 ConfigStore.Log("打开插件设置失败：" + plugin.Id + " - " + ex);
                 ShowStatus("打开插件设置失败：" + ex.Message, MInfoSeverity.Error);
-                return;
+            }
+            finally
+            {
+                if (!handedOff)
+                {
+                    try { if (view != null) view.Dispose(); } catch { }
+                    IDisposable d = page as IDisposable;
+                    if (d != null) { try { d.Dispose(); } catch { } }
+                }
             }
 
             if (view == null)
@@ -951,6 +1040,7 @@ namespace CapsLockLite
                     catch (InvalidOperationException) { }
                 };
             }
+
             _pluginSettingsPluginId = plugin.Id;
             _pluginSettingsPage = page;
             _pluginSettingsContext = context;
@@ -1008,7 +1098,7 @@ namespace CapsLockLite
             PluginSettingsContext concrete = _pluginSettingsContext as PluginSettingsContext;
             if (concrete != null && !concrete.HasChanges) return;
 
-            try { _pluginSettingsContext.Save(); }
+            try { if (!_pluginSettingsContext.Save() && concrete != null) concrete.Rollback(); }
             catch (Exception ex) { ConfigStore.Log("保存插件设置失败：" + ex.Message); }
         }
 

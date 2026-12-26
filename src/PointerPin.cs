@@ -39,6 +39,7 @@ namespace CapsLockLite
         private static int _blocked;
         private static int _generation;
         private static bool _macro;
+        private static int _macroScope;
         private static int _seen;
         private static int _totalBlocked;
         /// <summary>
@@ -55,7 +56,16 @@ namespace CapsLockLite
         /// </summary>
         public static void BeginMacro()
         {
-            lock (_gate) _macro = true;
+            lock (_gate) { _macroScope++; _macro = true; }
+        }
+
+        public static void EndMacroScope()
+        {
+            lock (_gate)
+            {
+                if (_macroScope > 0) _macroScope--;
+                if (_macroScope == 0) ClearLocked();
+            }
         }
 
         /// <summary>True while a point is pinned (and the pin has not expired).</summary>
@@ -117,11 +127,17 @@ namespace CapsLockLite
         {
             lock (_gate)
             {
-                if (!_active) _blocked = 0;
+                // Per-pin counters start fresh for the new pin; fold the old pin's
+                // blocked moves into the macro-wide total so TakeBlocked() never loses them.
+                if (_blocked != 0)
+                {
+                    _totalBlocked += _blocked;
+                    _blocked = 0;
+                }
+                _seen = 0;
                 _active = true;
                 _x = x;
                 _y = y;
-                _blocked = 0;
                 _generation++;
                 int duration = _macro ? MacroRunMs : (durationMs < 1 ? 1 : durationMs);
                 _until = unchecked(Environment.TickCount + duration);
@@ -134,28 +150,33 @@ namespace CapsLockLite
         {
             lock (_gate)
             {
-                // Mid-macro the pin has to outlive a single action: the next step may be
-                // a wait, and the pointer must not move during it.
-                if (_macro) return 0;
-                if (!_active || generation != _generation) return 0;
+                if (_macroScope > 0 || !_active || generation != _generation) return 0;
+                return ReleaseUnscoped();
             }
-            return Release();
+        }
+
+        private static int ReleaseUnscoped()
+        {
+            bool was = _active;
+            _active = false;
+            int blocked = _blocked;
+            _blocked = 0;
+            _seen = 0;
+            if (was) _totalBlocked += blocked;
+            return blocked;
+        }
+
+        private static int ClearLocked()
+        {
+            _macroScope = 0;
+            _macro = false;
+            return ReleaseUnscoped();
         }
 
         /// <summary>Drops the pin and reports how many moves it swallowed.</summary>
         public static int Release()
         {
-            lock (_gate)
-            {
-                bool was = _active;
-                _macro = false;
-                _active = false;
-                int blocked = _blocked;
-                _blocked = 0;
-                _seen = 0;
-                if (was) _totalBlocked += blocked;
-                return blocked;
-            }
+            lock (_gate) return ClearLocked();
         }
 
         /// <summary>
@@ -187,9 +208,12 @@ namespace CapsLockLite
             {
                 if (!_active) return false;
                 if (unchecked(Environment.TickCount - _until) < 0) return true;
-                // Expired: drop it so the pointer can never stay frozen.
+                // Expired: drop it so the pointer can never stay frozen. Keep the
+                // swallowed moves in the macro total instead of dropping them.
                 _active = false;
+                _totalBlocked += _blocked;
                 _blocked = 0;
+                _seen = 0;
                 return false;
             }
         }

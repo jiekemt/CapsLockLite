@@ -34,23 +34,28 @@ namespace CapsLockLite
 
         private sealed class HeldKey
         {
-            /// <summary>Which key-down booked this hold; 0 for an unpaired release.</summary>
-            public long Sequence;
-            /// <summary>0 while the key is still down, otherwise when the release was sent.</summary>
+            /// <summary>Sequences of holds booked and not yet retired by a release landing.</summary>
+            public readonly List<long> OpenSeqs = new List<long>();
+            /// <summary>Subset of OpenSeqs whose release has not been recorded yet.</summary>
+            public readonly List<long> UnreleasedSeqs = new List<long>();
+            /// <summary>0 while a hold still has no release sent, otherwise when the last release was sent.</summary>
             public long ReleasedAt;
+            public long CreatedAt;
         }
 
         private const int DefaultTtlMs = 2000;
         // An injected release that never arrives (driver gone, dropped stroke) must
         // not keep claiming the key forever.
         private const int ReleaseSafetyMs = 1000;
+        // Longer than any allowed macro HoldMs; cleans a hold record whose release was never recorded.
+        private const int OrphanHoldSafetyMs = 11 * 60 * 1000;
 
         private static readonly object _gate = new object();
         private static readonly List<Entry> _entries = new List<Entry>();
         private static readonly Dictionary<int, HeldKey> _held = new Dictionary<int, HeldKey>();
         private static long _sequence;
         private static int _ttlMs = DefaultTtlMs;
-        private static bool _mouseClaimsActive;
+        private static volatile bool _mouseClaimsActive;
 
         /// <summary>How long an unmatched entry is trusted. Tests lower it.</summary>
         internal static int TtlMs
@@ -103,21 +108,43 @@ namespace CapsLockLite
                 if (down)
                 {
                     entry.Sequence = ++_sequence;
-                    HeldKey held = new HeldKey();
-                    held.Sequence = entry.Sequence;
+                    HeldKey held;
+                    if (!_held.TryGetValue(code, out held))
+                    {
+                        held = new HeldKey();
+                        held.CreatedAt = Now;
+                        _held[code] = held;
+                    }
+                    // Reference-count holds of the same key: a tap on top of a long
+                    // press adds a second hold instead of overwriting the first, so
+                    // pairing the tap's release cannot clear the long hold early.
+                    held.OpenSeqs.Add(entry.Sequence);
+                    held.UnreleasedSeqs.Add(entry.Sequence);
                     held.ReleasedAt = 0;
-                    _held[code] = held;
                 }
                 else
                 {
                     HeldKey previous;
                     _held.TryGetValue(code, out previous);
-                    entry.Sequence = previous == null ? 0 : previous.Sequence;
+                    if (previous != null && previous.UnreleasedSeqs.Count > 0)
+                    {
+                        // Pair newest-first: a tap's release retires the tap, not
+                        // the long hold underneath it.
+                        int last = previous.UnreleasedSeqs.Count - 1;
+                        entry.Sequence = previous.UnreleasedSeqs[last];
+                        previous.UnreleasedSeqs.RemoveAt(last);
+                    }
+                    else
+                    {
+                        entry.Sequence = 0;
+                    }
                     // Keep the record until this release is actually delivered: a
                     // repeat the OS derived from the hold may still be queued and has
                     // to stay recognized as ours. No time tail, so a fast re-press of
-                    // the same key is never eaten afterwards.
-                    if (previous != null) previous.ReleasedAt = Now;
+                    // the same key is never eaten afterwards. Only arm ReleasedAt
+                    // once every hold of this key has a release on its way.
+                    if (previous != null)
+                        previous.ReleasedAt = previous.UnreleasedSeqs.Count == 0 ? Now : 0;
                 }
                 _entries.Add(entry);
             }
@@ -140,7 +167,12 @@ namespace CapsLockLite
                     _entries.RemoveAt(i);
                     // Our release has landed: the key is no longer held by us, so an
                     // unbooked key-down of it is user input again.
-                    if (!down) _held.Remove(code);
+                    if (!down)
+                    {
+                        HeldKey held;
+                        if (_held.TryGetValue(code, out held))
+                            RetireHold(code, held, entry.Sequence);
+                    }
                     return true;
                 }
                 // Nothing booked matches, so this is not a stroke the app sent. The
@@ -185,8 +217,8 @@ namespace CapsLockLite
                         if (entry.Key != code || entry.Down != down) continue;
                         _entries.RemoveAt(j);
                         HeldKey held;
-                        if (_held.TryGetValue(code, out held) && held.Sequence == entry.Sequence)
-                            _held.Remove(code);
+                        if (_held.TryGetValue(code, out held))
+                            RetireHold(code, held, entry.Sequence);
                         break;
                     }
                 }
@@ -266,6 +298,36 @@ namespace CapsLockLite
             return (int)(key & Keys.KeyCode);
         }
 
+        /// <summary>Caller must hold _gate. Retires one hold and drops the record only when none remain.</summary>
+        private static void RetireHold(int code, HeldKey held, long sequence)
+        {
+            if (sequence != 0)
+            {
+                held.OpenSeqs.Remove(sequence);
+                held.UnreleasedSeqs.Remove(sequence);
+            }
+            if (held.OpenSeqs.Count == 0 && held.UnreleasedSeqs.Count == 0
+                && !HasPendingUpEntry(code))
+            {
+                _held.Remove(code);
+                return;
+            }
+            if (held.UnreleasedSeqs.Count > 0)
+                held.ReleasedAt = 0;
+            else if (held.ReleasedAt == 0)
+                held.ReleasedAt = Now;
+        }
+
+        /// <summary>Caller must hold _gate.</summary>
+        private static bool HasPendingUpEntry(int code)
+        {
+            for (int i = 0; i < _entries.Count; i++)
+            {
+                if (_entries[i].Key == code && !_entries[i].Down) return true;
+            }
+            return false;
+        }
+
         private static bool Expired(long at, long now)
         {
             // TickCount wraps every ~49 days; the signed difference survives the wrap.
@@ -285,15 +347,21 @@ namespace CapsLockLite
                 if (!entry.Down) continue;
                 HeldKey held;
                 if (!_held.TryGetValue(entry.Key, out held)) continue;
-                if (held.Sequence == entry.Sequence) _held.Remove(entry.Key);
+                RetireHold(entry.Key, held, entry.Sequence);
             }
             if (_held.Count == 0) return;
             List<int> stale = null;
             foreach (KeyValuePair<int, HeldKey> pair in _held)
             {
                 HeldKey held = pair.Value;
-                if (held.ReleasedAt == 0) continue;
-                if (unchecked((int)(now - held.ReleasedAt)) <= ReleaseSafetyMs) continue;
+                if (held.ReleasedAt != 0)
+                {
+                    if (now - held.ReleasedAt >= 0 && now - held.ReleasedAt <= ReleaseSafetyMs) continue;
+                }
+                else
+                {
+                    if (now - held.CreatedAt >= 0 && now - held.CreatedAt <= OrphanHoldSafetyMs) continue;
+                }
                 if (stale == null) stale = new List<int>();
                 stale.Add(pair.Key);
             }

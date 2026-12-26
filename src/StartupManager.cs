@@ -34,6 +34,9 @@ namespace CapsLockLite
         public string Arguments = "";
         public string SchemaVersion = "";
         public string Xml = "";
+        public bool DisallowStartOnBatteries = true;
+        public bool StopOnBattery = true;
+        public string ExecutionTimeLimit = "PT72H";
     }
 
     internal sealed class StartupTaskSpec
@@ -77,7 +80,7 @@ namespace CapsLockLite
             b.Append("<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n");
             b.Append("  <RegistrationInfo><Author>").Append(Xml(s.Author)).Append("</Author><URI>\\").Append(Xml(s.TaskName)).Append("</URI></RegistrationInfo>\r\n");
             b.Append("  <Principals><Principal id=\"Author\"><UserId>").Append(Xml(s.UserSid)).Append("</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>\r\n");
-            b.Append("  <Settings><DisallowStartIfOnBatteries>true</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>true</StopIfGoingOnBatteries><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><IdleSettings><StopOnIdleEnd>true</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings></Settings>\r\n");
+            b.Append("  <Settings><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><IdleSettings><StopOnIdleEnd>true</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings><ExecutionTimeLimit>PT0S</ExecutionTimeLimit></Settings>\r\n");
             b.Append("  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>").Append(Xml(s.Author)).Append("</UserId></LogonTrigger></Triggers>\r\n");
             b.Append("  <Actions Context=\"Author\"><Exec><Command>").Append(Xml(s.Executable)).Append("</Command>");
             if (!string.IsNullOrEmpty(s.Arguments)) b.Append("<Arguments>").Append(Xml(s.Arguments)).Append("</Arguments>");
@@ -118,12 +121,16 @@ namespace CapsLockLite
         {
             if (s == null || !s.Exists || s.ActionCount != 1 || s.ActionType != 0) return false;
             string p = NormalizePath(s.Executable);
-            return p.Length > 0 && string.Equals(Path.GetFileName(p), ProgramFileName, StringComparison.OrdinalIgnoreCase);
+            string args = Args(s);
+            bool knownArgs = args.Length == 0 || string.Equals(args, "--minimized", StringComparison.Ordinal);
+            return knownArgs && p.Length > 0 && string.Equals(Path.GetFileName(p), ProgramFileName, StringComparison.OrdinalIgnoreCase);
         }
 
         public static bool Matches(StartupTaskSnapshot s, StartupTaskSpec spec)
         {
             return LooksLikeOurs(s) && s.Enabled && !s.Hidden && s.TriggerCount == 1 && s.TriggerType == 9
+                && !s.DisallowStartOnBatteries && !s.StopOnBattery
+                && string.Equals((s.ExecutionTimeLimit ?? "").Trim(), "PT0S", StringComparison.OrdinalIgnoreCase)
                 && s.TriggerEnabled && SameAccount(s.TriggerUser, spec.Author) && string.IsNullOrEmpty((s.TriggerDelay ?? "").Trim())
                 && string.Equals(s.PrincipalUser, spec.UserSid, StringComparison.OrdinalIgnoreCase)
                 && s.LogonType == 3 && s.RunLevel == 0 && SameAccount(s.Author, spec.Author)
@@ -234,19 +241,27 @@ namespace CapsLockLite
             try
             {
                 string ignored = "";
+                bool restored = false;
                 if (before != null && before.Exists && !string.IsNullOrEmpty(before.Xml))
                 {
-                    if (_backend.Restore(spec.TaskName, before.Xml, spec.Author, out ignored)) return;
-                    if (!_skipLegacyForTest && IsAccessDenied(ignored) && StartupTaskRules.SamePath(before.Executable, Application.ExecutablePath)
+                    restored = _backend.Restore(spec.TaskName, before.Xml, spec.Author, out ignored);
+                    if (!restored && !_skipLegacyForTest && IsAccessDenied(ignored) && StartupTaskRules.SamePath(before.Executable, Application.ExecutablePath)
                         && (StartupTaskRules.Args(before) == "" || StartupTaskRules.Args(before) == "--minimized"))
-                    { TryElevatedRegister(StartupTaskRules.CreateSpec(DefaultTaskName, Application.ExecutablePath, StartupTaskRules.Args(before) == "--minimized", CurrentAuthor, CurrentSid), out ignored); }
+                    {
+                        string bAuthor = string.IsNullOrEmpty(before.Author) ? spec.Author : before.Author;
+                        string bSid = string.IsNullOrEmpty(before.PrincipalUser) ? spec.UserSid : before.PrincipalUser;
+                        restored = TryElevatedRegister(StartupTaskRules.CreateSpec(DefaultTaskName, Application.ExecutablePath, StartupTaskRules.Args(before) == "--minimized", bAuthor, bSid), out ignored);
+                    }
                 }
                 else if (before == null || !before.Exists)
                 {
-                    if (!_backend.Delete(spec.TaskName, out ignored) && !_skipLegacyForTest && IsAccessDenied(ignored)) TryElevatedRemove(out ignored);
+                    restored = _backend.Delete(spec.TaskName, out ignored);
+                    if (!restored && !_skipLegacyForTest && IsAccessDenied(ignored)) restored = TryElevatedRemove(out ignored);
                 }
+                if (!restored)
+                    LastError = (string.IsNullOrEmpty(LastError) ? "" : LastError + " ") + "回滚原计划任务也未成功：" + ignored;
             }
-            catch { }
+            catch (Exception ex) { LastError = LastError + " 回滚原计划任务异常：" + ex.Message; }
         }
 
         private static bool Disable()
@@ -273,11 +288,24 @@ namespace CapsLockLite
                 if (!RemoveLegacy(out legacyError))
                 {
                     LastError = "无法移除旧的开机启动项：" + legacyError;
-                    if (before.Exists) { string ignored; _backend.Restore(_taskName, before.Xml, CurrentAuthor, out ignored); }
+                    if (before.Exists)
+                    {
+                        string ignored;
+                        if (!_backend.Restore(_taskName, before.Xml, CurrentAuthor, out ignored)
+                            && IsAccessDenied(ignored) && !_skipLegacyForTest)
+                            TryElevatedRegister(specForRestore(before), out ignored);
+                    }
                     return false;
                 }
             }
             LastMethod = "removed"; return true;
+        }
+
+        private static StartupTaskSpec specForRestore(StartupTaskSnapshot before)
+        {
+            string author = string.IsNullOrEmpty(before.Author) ? CurrentAuthor : before.Author;
+            string sid = string.IsNullOrEmpty(before.PrincipalUser) ? CurrentSid : before.PrincipalUser;
+            return StartupTaskRules.CreateSpec(DefaultTaskName, Application.ExecutablePath, StartupTaskRules.Args(before) == "--minimized", author, sid);
         }
 
         /// <summary>True only for a live compatible task for this exact executable.
@@ -299,7 +327,7 @@ namespace CapsLockLite
         {
             StartupTaskSnapshot s = _backend.Read(_taskName);
             if (s.Exists && StartupTaskRules.LooksLikeOurs(s)) return s.Executable + (string.IsNullOrEmpty(StartupTaskRules.Args(s)) ? "" : " " + StartupTaskRules.Args(s));
-            try { using (RegistryKey k = Registry.CurrentUser.OpenSubKey(RunKey, false)) { object v = k == null ? null : k.GetValue(ValueName); return v == null ? "" : v.ToString(); } } catch { return ""; }
+            try { using (RegistryKey k = Registry.CurrentUser.OpenSubKey(RunKey, false)) { object v = k == null ? null : k.GetValue(ValueName); return IsOurLegacyCommand(v == null ? null : v.ToString()) ? v.ToString() : ""; } } catch { return ""; }
         }
 
         public static string StartupFilePath
@@ -307,8 +335,39 @@ namespace CapsLockLite
 
         private static bool HasLegacy()
         {
-            try { using (RegistryKey k = Registry.CurrentUser.OpenSubKey(RunKey, false)) if (k != null && k.GetValue(ValueName) != null) return true; } catch { }
-            try { return File.Exists(StartupFilePath); } catch { return false; }
+            try
+            {
+                using (RegistryKey k = Registry.CurrentUser.OpenSubKey(RunKey, false))
+                {
+                    object v = k == null ? null : k.GetValue(ValueName);
+                    if (v != null && IsOurLegacyCommand(v.ToString())) return true;
+                }
+            }
+            catch { }
+            try
+            {
+                return File.Exists(StartupFilePath)
+                    && IsOurLegacyCommand(File.ReadAllText(StartupFilePath, Encoding.Default));
+            }
+            catch { return false; }
+        }
+
+        private static bool IsOurLegacyCommand(string command)
+        {
+            if (string.IsNullOrEmpty(command)) return false;
+            string lower = command.ToLowerInvariant();
+            // Match the executable token, not an unrelated program's note containing
+            // the word "capslocklite" in a different folder's filename.
+            string exeName = StartupTaskRules.ProgramFileName.ToLowerInvariant();
+            int idx = lower.IndexOf(exeName, StringComparison.Ordinal);
+            while (idx >= 0)
+            {
+                int end = idx + exeName.Length;
+                bool rightOk = end == lower.Length || lower[end] == '"' || char.IsWhiteSpace(lower[end]);
+                if (rightOk) return true;
+                idx = lower.IndexOf(exeName, idx + 1, StringComparison.Ordinal);
+            }
+            return false;
         }
 
         private static bool IsAccessDenied(string error)
@@ -324,15 +383,32 @@ namespace CapsLockLite
         /// arbitrary executable path, command line shell or script is accepted:
         /// it only ensures/removes CapsLockLite.exe itself as the root user task.
         /// The user sees and must approve the normal Windows UAC consent dialog.</summary>
-        internal static int RunElevatedHelper(string mode, bool minimized)
+        internal static bool IsValidSidString(string sid)
+        {
+            return !string.IsNullOrEmpty(sid)
+                && System.Text.RegularExpressions.Regex.IsMatch(sid, @"^S-\d+-\d+(-\d+)+$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        }
+
+        internal static int RunElevatedHelper(string mode, bool minimized, string userSid = null)
         {
             try
             {
                 ScheduledTaskComBackend backend = new ScheduledTaskComBackend();
                 if (string.Equals(mode, "register", StringComparison.OrdinalIgnoreCase))
                 {
-                    StartupTaskSpec spec = StartupTaskRules.CreateSpec(DefaultTaskName, Application.ExecutablePath, minimized, CurrentAuthor, CurrentSid);
+                    if (!string.IsNullOrEmpty(userSid) && !IsValidSidString(userSid)) return 4;
+                    string author = CurrentAuthor, sid = CurrentSid;
+                    if (!string.IsNullOrEmpty(userSid))
+                    {
+                        sid = userSid;
+                        try { author = new SecurityIdentifier(userSid).Translate(typeof(NTAccount)).Value; }
+                        catch { author = userSid; }
+                    }
+                    StartupTaskSpec spec = StartupTaskRules.CreateSpec(DefaultTaskName, Application.ExecutablePath, minimized, author, sid);
                     if (string.IsNullOrEmpty(spec.Author) || string.IsNullOrEmpty(spec.UserSid)) return 1;
+                    StartupTaskSnapshot before = backend.Read(DefaultTaskName);
+                    if (!string.IsNullOrEmpty(before.Error)) return 1;
+                    if (before.Exists && !StartupTaskRules.LooksLikeOurs(before)) return 2;
                     string error; if (!backend.Register(spec, out error)) return 1;
                     StartupTaskSnapshot check = backend.Read(DefaultTaskName);
                     return string.IsNullOrEmpty(check.Error) && StartupTaskRules.Matches(check, spec) ? 0 : 1;
@@ -352,13 +428,18 @@ namespace CapsLockLite
             catch { return 1; }
         }
 
-        private static bool RunElevatedOperation(string mode, bool minimized, out string error)
+        private static bool RunElevatedOperation(string mode, bool minimized, string userSid, out string error)
         {
             error = ""; Process process = null;
             try
             {
                 ProcessStartInfo info = new ProcessStartInfo(Application.ExecutablePath);
                 info.Arguments = "--startup-task=" + mode + (minimized ? " --minimized" : "");
+                if (!string.IsNullOrEmpty(userSid))
+                {
+                    if (!IsValidSidString(userSid)) { error = "用户 SID 格式无效，拒绝提权。"; return false; }
+                    info.Arguments += " --user-sid=" + userSid;
+                }
                 info.UseShellExecute = true; info.Verb = "runas"; info.WindowStyle = ProcessWindowStyle.Hidden;
                 process = Process.Start(info);
                 if (process == null) { error = "Windows 未能启动授权操作。"; return false; }
@@ -381,14 +462,14 @@ namespace CapsLockLite
             error = "";
             if (_exeOverride != null || !StartupTaskRules.SamePath(spec.Executable, Application.ExecutablePath) || spec.TaskName != DefaultTaskName)
             { error = "拒绝为其他程序或其他任务请求授权。"; return false; }
-            return RunElevatedOperation("register", spec.Arguments == "--minimized", out error);
+            return RunElevatedOperation("register", spec.Arguments == "--minimized", spec.UserSid, out error);
         }
 
         private static bool TryElevatedRemove(out string error)
         {
             error = "";
             if (_exeOverride != null) { error = "测试后端不支持授权操作。"; return false; }
-            return RunElevatedOperation("remove", false, out error);
+            return RunElevatedOperation("remove", false, null, out error);
         }
 
         /// <summary>Startup sync with RunAtStartup=false must not delete a task the
@@ -402,6 +483,9 @@ namespace CapsLockLite
         private static bool RemoveLegacy(out string error)
         {
             error = "";
+            string runVal = null;
+            RegistryValueKind runKind = RegistryValueKind.String;
+            bool runExisted = false;
             try
             {
                 // Probe with read access first: opening Run for write when it has no
@@ -409,15 +493,43 @@ namespace CapsLockLite
                 // ordinary medium-integrity launch show a spurious cleanup error.
                 bool legacyValue = false;
                 using (RegistryKey ro = Registry.CurrentUser.OpenSubKey(RunKey, false))
-                    legacyValue = ro != null && ro.GetValue(ValueName) != null;
+                {
+                    object raw = ro == null ? null : ro.GetValue(ValueName);
+                    if (raw != null && IsOurLegacyCommand(raw.ToString()))
+                    {
+                        legacyValue = true; runExisted = true; runVal = raw.ToString();
+                        try { runKind = ro.GetValueKind(ValueName); } catch { }
+                    }
+                }
                 if (legacyValue)
                     using (RegistryKey k = Registry.CurrentUser.OpenSubKey(RunKey, true))
                         if (k != null && k.GetValue(ValueName) != null) k.DeleteValue(ValueName, false);
             }
             catch (Exception ex) { error = "注册表启动项：" + ex.Message; return false; }
+
+            string cmdSnapshot = null;
             try
-            { if (File.Exists(StartupFilePath)) File.Delete(StartupFilePath); }
-            catch (Exception ex) { error = "启动文件夹脚本：" + ex.Message; return false; }
+            {
+                if (File.Exists(StartupFilePath))
+                {
+                    cmdSnapshot = File.ReadAllText(StartupFilePath, Encoding.Default);
+                    if (IsOurLegacyCommand(cmdSnapshot)) File.Delete(StartupFilePath);
+                    else cmdSnapshot = null; // Not ours: never touch it.
+                }
+            }
+            catch (Exception ex)
+            {
+                // Roll back whatever legacy entries we already removed before failing.
+                try
+                {
+                    if (runExisted && runVal != null)
+                        using (RegistryKey k = Registry.CurrentUser.OpenSubKey(RunKey, true))
+                            if (k != null) k.SetValue(ValueName, runVal, runKind);
+                }
+                catch (Exception rbEx) { ConfigStore.Log("恢复旧 Run 启动项失败：" + rbEx.Message); }
+                error = "启动文件夹脚本：" + ex.Message;
+                return false;
+            }
             return true;
         }
     }

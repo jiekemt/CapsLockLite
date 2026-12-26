@@ -32,6 +32,8 @@ namespace CapsLockLite
         {
             if (string.IsNullOrEmpty(directory)) return;
             _configDirectory = Path.GetFullPath(directory);
+            _saveBlockedReason = null;
+            LastLoadNotice = null;
         }
 
         public static string ConfigPath
@@ -47,7 +49,15 @@ namespace CapsLockLite
         /// </summary>
         public static bool IsConfigDirectoryPrivate
         {
-            get { return IsDirectoryPrivate(ConfigDirectory); }
+            get
+            {
+                if (!IsDirectoryPrivate(ConfigDirectory)) return false;
+                string plugins = Path.Combine(ConfigDirectory, "plugins");
+                if (Directory.Exists(plugins) && !IsDirectoryPrivate(plugins)) return false;
+                string trust = Path.Combine(plugins, "trusted.txt");
+                if (File.Exists(trust) && !IsPathPrivateToTrustedPrincipals(trust)) return false;
+                return true;
+            }
         }
 
         public static string LogPath
@@ -123,37 +133,104 @@ namespace CapsLockLite
                 DirectorySecurity security = info.GetAccessControl();
                 AuthorizationRuleCollection rules = security.GetAccessRules(
                     true, true, typeof(SecurityIdentifier));
-
-                const FileSystemRights writeMask =
-                    FileSystemRights.WriteData | FileSystemRights.AppendData |
-                    FileSystemRights.WriteExtendedAttributes | FileSystemRights.WriteAttributes |
-                    FileSystemRights.Delete | FileSystemRights.DeleteSubdirectoriesAndFiles |
-                    FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership;
-
-                foreach (AuthorizationRule raw in rules)
-                {
-                    FileSystemAccessRule rule = raw as FileSystemAccessRule;
-                    if (rule == null) continue;
-                    if (rule.AccessControlType != AccessControlType.Allow) continue;
-                    if ((rule.FileSystemRights & writeMask) == 0) continue;
-
-                    string sid = rule.IdentityReference == null ? "" : rule.IdentityReference.Value;
-                    if (sid == "S-1-1-0"          // Everyone
-                        || sid == "S-1-5-4"       // INTERACTIVE
-                        || sid == "S-1-5-7"       // ANONYMOUS LOGON
-                        || sid == "S-1-5-11"      // Authenticated Users
-                        || sid == "S-1-5-32-545"  // BUILTIN\Users
-                        || sid == "S-1-5-32-546") // BUILTIN\Guests
-                        return false;
-                }
-                return true;
+                return RulesOnlyAllowTrustedPrincipals(rules);
             }
             catch
             {
-                // If the ACL cannot be read, fail closed: the caller will still
-                // use the directory for settings, but plugins will stay disabled.
                 return false;
             }
+        }
+
+        private static bool IsPathPrivateToTrustedPrincipals(string path)
+        {
+            try
+            {
+                if (Directory.Exists(path))
+                {
+                    DirectorySecurity security = new DirectoryInfo(path).GetAccessControl();
+                    return RulesOnlyAllowTrustedPrincipals(security.GetAccessRules(true, true, typeof(SecurityIdentifier)));
+                }
+                if (File.Exists(path))
+                {
+                    FileSecurity security = new FileInfo(path).GetAccessControl();
+                    return RulesOnlyAllowTrustedPrincipals(security.GetAccessRules(true, true, typeof(SecurityIdentifier)));
+                }
+                return IsDirectoryPrivate(Path.GetDirectoryName(path));
+            }
+            catch { return false; }
+        }
+
+        private static HashSet<string> GetTrustedPrincipalSids()
+        {
+            HashSet<string> sids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            sids.Add("S-1-5-18");
+            sids.Add("S-1-5-32-544");
+            sids.Add("S-1-3-0");
+            sids.Add("S-1-3-1");
+            try
+            {
+                SecurityIdentifier user = WindowsIdentity.GetCurrent().User;
+                if (user != null) sids.Add(user.Value);
+            }
+            catch { }
+            return sids;
+        }
+
+        private static bool RulesOnlyAllowTrustedPrincipals(AuthorizationRuleCollection rules)
+        {
+            HashSet<string> allowed = GetTrustedPrincipalSids();
+            foreach (AuthorizationRule raw in rules)
+            {
+                FileSystemAccessRule rule = raw as FileSystemAccessRule;
+                if (rule == null) continue;
+                if (rule.AccessControlType != AccessControlType.Allow) continue;
+                string sid = rule.IdentityReference == null ? "" : rule.IdentityReference.Value;
+                if (!allowed.Contains(sid)) return false;
+            }
+            return true;
+        }
+
+        internal static void EnsurePrivateDirectoryAcl(string directory)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory)) return;
+                DirectorySecurity security = new DirectorySecurity();
+                security.SetAccessRuleProtection(true, false);
+                const InheritanceFlags inherit = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
+                foreach (string sid in new string[] { "S-1-5-18", "S-1-5-32-544" })
+                {
+                    security.AddAccessRule(new FileSystemAccessRule(
+                        new SecurityIdentifier(sid), FileSystemRights.FullControl, inherit, PropagationFlags.None, AccessControlType.Allow));
+                }
+                SecurityIdentifier user = WindowsIdentity.GetCurrent().User;
+                if (user != null)
+                    security.AddAccessRule(new FileSystemAccessRule(
+                        user, FileSystemRights.FullControl, inherit, PropagationFlags.None, AccessControlType.Allow));
+                new DirectoryInfo(directory).SetAccessControl(security);
+            }
+            catch (Exception ex) { Log("设置私有目录 ACL 失败：" + ex.Message); }
+        }
+
+        internal static void EnsurePrivateFileAcl(string path)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(path) || !File.Exists(path)) return;
+                FileSecurity security = new FileSecurity();
+                security.SetAccessRuleProtection(true, false);
+                foreach (string sid in new string[] { "S-1-5-18", "S-1-5-32-544" })
+                {
+                    security.AddAccessRule(new FileSystemAccessRule(
+                        new SecurityIdentifier(sid), FileSystemRights.FullControl, AccessControlType.Allow));
+                }
+                SecurityIdentifier user = WindowsIdentity.GetCurrent().User;
+                if (user != null)
+                    security.AddAccessRule(new FileSystemAccessRule(
+                        user, FileSystemRights.FullControl, AccessControlType.Allow));
+                new FileInfo(path).SetAccessControl(security);
+            }
+            catch (Exception ex) { Log("设置私有文件 ACL 失败：" + ex.Message); }
         }
 
         private static bool CanWrite(string directory)
@@ -172,34 +249,144 @@ namespace CapsLockLite
             }
         }
 
-        private static readonly JavaScriptSerializer _serializer = new JavaScriptSerializer();
+        public const int MaxJsonLength = 64 * 1024 * 1024;
+
+        private static JavaScriptSerializer CreateSerializer()
+        {
+            JavaScriptSerializer s = new JavaScriptSerializer();
+            s.MaxJsonLength = MaxJsonLength;
+            return s;
+        }
+
+        private static readonly JavaScriptSerializer _serializer = CreateSerializer();
+
+        public static string LastLoadNotice { get; private set; }
+
+        // A failed read must not turn the defaults shown in memory into the next
+        // autosave's "latest" configuration. Keep the session read-only until a
+        // later LoadOrCreate actually manages to read or write the store.
+        private static volatile string _saveBlockedReason;
+
+        internal static bool IsSaveBlocked { get { return _saveBlockedReason != null; } }
+
+        private static void BlockSaves(string reason)
+        {
+            _saveBlockedReason = string.IsNullOrEmpty(reason) ? "配置读写失败。" : reason;
+        }
 
         public static AppSettings LoadOrCreate()
         {
+            LastLoadNotice = null;
+            _saveBlockedReason = null;
+            if (!File.Exists(ConfigPath))
+            {
+                AppSettings fromBak = TryRecoverBackup(true);
+                if (fromBak != null) return fromBak;
+                AppSettings fresh = CreateDefault();
+                try { Save(fresh); }
+                catch (Exception ex) { Log("默认配置首次写入失败：" + ex.Message); }
+                return fresh;
+            }
+
+            bool jsonCorrupt = false;
+            Exception lastIo = null;
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                try
+                {
+                    string json = File.ReadAllText(ConfigPath, Encoding.UTF8);
+                    AppSettings settings = _serializer.Deserialize<AppSettings>(json);
+                    if (settings == null) throw new InvalidDataException("配置文件内容为空。");
+                    Normalize(settings);
+                    return settings;
+                }
+                catch (Exception ex)
+                {
+                    if (ex is IOException || ex is UnauthorizedAccessException)
+                    {
+                        lastIo = ex;
+                        if (attempt < 2) Thread.Sleep(100);
+                        continue;
+                    }
+                    jsonCorrupt = true;
+                    Log("配置 JSON 解析失败：" + ex.Message);
+                    break;
+                }
+            }
+
+            if (!jsonCorrupt && lastIo != null)
+            {
+                // Antivirus / sync lock / ACL error: never write defaults over a file
+                // we merely failed to read, and never rotate the good .bak.
+                BlockSaves("配置文件暂时无法读取：" + lastIo.Message);
+                LastLoadNotice = "配置文件暂时被占用，本次暂未加载已保存的快捷键；原文件与备份均未改动。本次运行不会保存配置，请解除占用后重新加载或重启。";
+                Log("配置被占用（重试 3 次后仍失败），本次不覆盖写盘：" + lastIo.Message);
+                return CreateDefault();
+            }
+
+            // Keep the damaged main file before recovery replaces it. The backup
+            // write uses no rotation, so this copy is the only forensic record.
+            string brokenPath = ConfigPath + ".broken-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff") + ".json";
+            bool brokenCopied = false;
+            try { File.Copy(ConfigPath, brokenPath, false); brokenCopied = true; }
+            catch (Exception ex) { Log("损坏配置原文另存失败：" + ex.Message); }
+            AppSettings recovered = TryRecoverBackup(brokenCopied);
+            if (recovered != null) return recovered;
+
+            AppSettings defaults = CreateDefault();
+            bool defaultsWritten = false;
             try
             {
-                if (!File.Exists(ConfigPath))
-                {
-                    AppSettings fresh = CreateDefault();
-                    Save(fresh);
-                    return fresh;
-                }
+                WriteAtomic(ConfigPath, JsonPretty.Format(_serializer.Serialize(defaults)), false);
+                defaultsWritten = true;
+            }
+            catch (Exception ex) { Log("损坏配置另存/默认配置写入失败：" + ex.Message); }
+            if (!defaultsWritten) BlockSaves("损坏配置未能安全保存为默认配置。");
+            LastLoadNotice = defaultsWritten
+                ? (brokenCopied ? "配置文件及备份均损坏，已重置为默认配置（原文件已另存为 .broken 备份）。"
+                    : "配置文件及备份均损坏，已重置为默认配置，但未能另存原损坏文件。")
+                : "配置文件及备份均损坏，默认配置仅载入内存，未能安全写回；本次运行不会自动保存配置。";
+            Log(LastLoadNotice);
+            return defaults;
+        }
 
-                string json = File.ReadAllText(ConfigPath, Encoding.UTF8);
-                AppSettings settings = _serializer.Deserialize<AppSettings>(json);
-                if (settings == null)
-                    throw new InvalidDataException("配置文件内容为空。");
-                Normalize(settings);
-                return settings;
+        private static AppSettings TryRecoverBackup(bool canReplaceMain)
+        {
+            string bak = ConfigPath + ".bak";
+            try
+            {
+                if (!File.Exists(bak)) return null;
+                string json = File.ReadAllText(bak, Encoding.UTF8);
+                AppSettings bakSettings = _serializer.Deserialize<AppSettings>(json);
+                if (bakSettings == null) return null;
+                Normalize(bakSettings);
+                if (!canReplaceMain)
+                {
+                    BlockSaves("损坏的主配置未能另存，未写回恢复内容。");
+                    LastLoadNotice = "已从备份 (.bak) 恢复配置到内存，但未能在替换前另存损坏的主文件；本次运行不会自动保存配置。";
+                    Log(LastLoadNotice);
+                    return bakSettings;
+                }
+                try
+                {
+                    WriteAtomic(ConfigPath, JsonPretty.Format(_serializer.Serialize(bakSettings)), false);
+                    LastLoadNotice = "配置文件异常，已从备份 (.bak) 恢复。";
+                }
+                catch (Exception writeEx)
+                {
+                    // The main file is still the broken one. Allowing a normal Save
+                    // to rotate it into .bak would destroy the only good copy.
+                    BlockSaves("从备份恢复后写回主文件失败：" + writeEx.Message);
+                    LastLoadNotice = "已从备份 (.bak) 恢复配置到内存，但写回主文件失败；本次运行不会自动保存配置：" + writeEx.Message;
+                    Log(LastLoadNotice);
+                }
+                Log("已从 .bak 恢复配置。");
+                return bakSettings;
             }
             catch (Exception ex)
             {
-                Log("加载配置失败：" + ex);
-                TryBackupBrokenConfig();
-                AppSettings fallback = CreateDefault();
-                try { Save(fallback); }
-                catch { }
-                return fallback;
+                Log(".bak 备份也不可用：" + ex.Message);
+                return null;
             }
         }
 
@@ -214,39 +401,65 @@ namespace CapsLockLite
         public static void Save(AppSettings settings)
         {
             if (settings == null) throw new ArgumentNullException("settings");
+            string blocked = _saveBlockedReason;
+            if (blocked != null)
+                throw new InvalidOperationException("配置处于只读降级状态，未写入文件以免覆盖已保存的配置（" + blocked + "）。");
             Normalize(settings);
-            Directory.CreateDirectory(ConfigDirectory);
             string json = JsonPretty.Format(_serializer.Serialize(settings));
-            string temp = ConfigPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            WriteAtomic(ConfigPath, json, true);
+        }
+
+        internal static void WriteAtomic(string path, string text, bool rotateBackup)
+        {
+            string dir = Path.GetDirectoryName(Path.GetFullPath(path));
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            File.WriteAllText(temp, text, new UTF8Encoding(false));
+            bool ok = false;
             try
             {
-                File.WriteAllText(temp, json, new UTF8Encoding(false));
-                if (File.Exists(ConfigPath))
+                string backup = path + ".bak";
+                if (File.Exists(path))
                 {
-                    string backup = ConfigPath + ".bak";
                     try
                     {
-                        File.Replace(temp, ConfigPath, backup, true);
+                        File.Replace(temp, path, rotateBackup ? backup : null, true);
                     }
-                    catch (Exception)
+                    catch (PlatformNotSupportedException)
                     {
-                        // Some file systems do not support Replace; fall back to
-                        // a copy while still keeping the old file until the new
-                        // content has been written successfully.
-                        File.Copy(temp, ConfigPath, true);
+                        // Only unsupported API (not real IO failures): copy fallback.
+                        if (rotateBackup) { try { File.Copy(path, backup, true); } catch { } }
+                        File.Copy(temp, path, true);
+                        TryDelete(temp);
+                    }
+                    catch (NotSupportedException)
+                    {
+                        if (rotateBackup) { try { File.Copy(path, backup, true); } catch { } }
+                        File.Copy(temp, path, true);
                         TryDelete(temp);
                     }
                 }
                 else
                 {
-                    File.Move(temp, ConfigPath);
+                    File.Move(temp, path);
                 }
+                ok = true;
             }
-            catch
+            finally
             {
-                TryDelete(temp);
-                throw;
+                // Keep .tmp on write failure so a half-written copy never leaves
+                // the user with zero intact copies of their configuration.
+                if (ok) TryDelete(temp);
             }
+        }
+
+        internal static void SaveConfigTextAtomic(string path, string text)
+        {
+            // Validate the edited text parses into settings before replacing on disk.
+            AppSettings parsed = _serializer.Deserialize<AppSettings>(text);
+            if (parsed == null) throw new InvalidDataException("JSON 内容为空或不是有效配置。");
+            Normalize(parsed);
+            WriteAtomic(path, JsonPretty.Format(_serializer.Serialize(parsed)), true);
         }
 
         private static void TryDelete(string path)
@@ -257,9 +470,8 @@ namespace CapsLockLite
 
         public static void Export(AppSettings settings, string path)
         {
-            Normalize(settings);
             string json = JsonPretty.Format(_serializer.Serialize(settings));
-            File.WriteAllText(path, json, new UTF8Encoding(false));
+            WriteAtomic(path, json, false);
         }
 
         public static AppSettings Import(string path)
@@ -267,6 +479,8 @@ namespace CapsLockLite
             string json = File.ReadAllText(path, Encoding.UTF8);
             AppSettings settings = _serializer.Deserialize<AppSettings>(json);
             if (settings == null) throw new InvalidDataException("不是有效的配置文件。");
+            string capError = MacroLibrary.ValidateImportLimits(null, settings.Macros);
+            if (capError != null) throw new InvalidDataException(capError);
             Normalize(settings);
             return settings;
         }
@@ -524,7 +738,7 @@ namespace CapsLockLite
             if (source == null) return result;
 
             HashSet<string> ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            for (int i = 0; i < source.Count && result.Count < 200; i++)
+            for (int i = 0; i < source.Count && result.Count < MacroLibrary.MaxMacros; i++)
             {
                 Macro macro = source[i];
                 if (macro == null) continue;
@@ -548,7 +762,7 @@ namespace CapsLockLite
                 else if (string.Equals(macro.Kind, MacroKinds.HighOrder, StringComparison.OrdinalIgnoreCase))
                     macro.Kind = MacroKinds.HighOrder;
 
-                int budget = 500;
+                int budget = MacroLibrary.MaxMacroSteps;
                 if (macro.IsHighOrder)
                 {
                     // Normalize a malformed Kind=highOrder file that still carries
@@ -631,7 +845,9 @@ namespace CapsLockLite
         {
             try
             {
-                string line = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + message + Environment.NewLine;
+                string safe = (message ?? "").Replace("\r\n", " / ").Replace('\r', ' ').Replace('\n', ' ').Replace('\0', ' ');
+                if (safe.Length > 2048) safe = safe.Substring(0, 2048) + "…";
+                string line = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + safe + Environment.NewLine;
                 lock (_logGate)
                 {
                     if (_logQueue.Count >= MaxQueuedLines)
@@ -654,10 +870,10 @@ namespace CapsLockLite
         /// <summary>Writes what is queued, then returns. Used when the app is closing.</summary>
         public static void FlushLog(int timeoutMs)
         {
-            long limit = Environment.TickCount + (timeoutMs < 1 ? 1 : timeoutMs);
+            long limit = Native.NowMs() + (timeoutMs < 1 ? 1 : timeoutMs);
             try
             {
-                while (unchecked(Environment.TickCount - limit) < 0)
+                while (Native.NowMs() < limit)
                 {
                     lock (_logGate)
                     {
@@ -672,8 +888,10 @@ namespace CapsLockLite
         private static void LogWriterLoop()
         {
             StringBuilder batch = new StringBuilder();
+            string lastFailedPayload = null;
             while (true)
             {
+                bool ok = true;
                 try
                 {
                     lock (_logGate)
@@ -694,27 +912,60 @@ namespace CapsLockLite
                         lock (_logGate) _logWriting = false;
                         continue;
                     }
-                    WriteBatch(batch.ToString());
+                    string payload = batch.ToString();
                     batch.Length = 0;
-                    lock (_logGate) _logWriting = false;
+                    ok = WriteBatch(payload);
+                    lock (_logGate)
+                    {
+                        _logWriting = false;
+                        if (ok)
+                        {
+                            lastFailedPayload = null;
+                        }
+                        else if (!ReferenceEquals(lastFailedPayload, payload))
+                        {
+                            // Requeue a failed batch at most once; drop the oldest
+                            // lines on overflow so a full disk never grows RAM forever.
+                            string[] lines = payload.Split(new string[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries);
+                            for (int i = 0; i < lines.Length; i++)
+                            {
+                                if (_logQueue.Count >= MaxQueuedLines)
+                                {
+                                    _logQueue.Dequeue();
+                                    _logDropped++;
+                                }
+                                _logQueue.Enqueue(lines[i] + Environment.NewLine);
+                            }
+                            lastFailedPayload = payload;
+                            Monitor.Pulse(_logGate);
+                        }
+                        else
+                        {
+                            int lost = 0;
+                            for (int i = 0; i < payload.Length; i++) if (payload[i] == '\n') lost++;
+                            _logDropped += Math.Max(1, lost);
+                            lastFailedPayload = null;
+                        }
+                    }
                 }
                 catch
                 {
                     lock (_logGate) _logWriting = false;
-                    Thread.Sleep(200);
                 }
+                if (!ok) Thread.Sleep(500);
             }
         }
 
-        private static void WriteBatch(string text)
+        private static bool WriteBatch(string text)
         {
             try
             {
                 Directory.CreateDirectory(ConfigDirectory);
                 RotateLogIfNeeded();
                 File.AppendAllText(LogPath, text, Encoding.UTF8);
+                return true;
             }
-            catch { }
+            catch { return false; }
         }
 
         private static void RotateLogIfNeeded()

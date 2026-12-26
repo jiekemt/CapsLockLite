@@ -153,6 +153,10 @@ namespace CapsLockLite
             s.RunLevel = string.IsNullOrEmpty(run) || string.Equals(run, "LeastPrivilege", StringComparison.OrdinalIgnoreCase) ? 0 : 1;
             XmlElement settings = Child(root, "Settings");
             s.Hidden = BoolText(ChildText(settings, "Hidden"), false);
+            s.DisallowStartOnBatteries = BoolText(ChildText(settings, "DisallowStartIfOnBatteries"), true);
+            s.StopOnBattery = BoolText(ChildText(settings, "StopIfGoingOnBatteries"), true);
+            string limit = ChildText(settings, "ExecutionTimeLimit");
+            s.ExecutionTimeLimit = string.IsNullOrEmpty(limit) ? "PT72H" : limit;
             XmlElement triggers = Child(root, "Triggers");
             s.TriggerCount = ChildCount(triggers);
             if (triggers != null)

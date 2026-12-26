@@ -27,12 +27,13 @@ namespace CapsLockLite
             string startupTask = GetArgValue(args, "--startup-task=");
             if (startupTask.Length > 0)
             {
-                Environment.ExitCode = StartupManager.RunElevatedHelper(startupTask, HasArg(args, "--minimized"));
+                Environment.ExitCode = StartupManager.RunElevatedHelper(startupTask, HasArg(args, "--minimized"), GetArgValue(args, "--user-sid="));
                 return;
             }
             EnableDpiAwareness();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
             Application.ThreadException += ApplicationThreadException;
             AppDomain.CurrentDomain.UnhandledException += DomainUnhandledException;
             // Clicking a blank/non-focusable surface drops focus from the active
@@ -178,11 +179,30 @@ namespace CapsLockLite
             }
         }
 
+        private static long _lastUiExceptionTick;
+
         private static void ApplicationThreadException(object sender, ThreadExceptionEventArgs e)
         {
             ConfigStore.Log("未处理的界面异常：" + e.Exception);
-            MessageBox.Show("程序遇到一个错误，但仍在运行。\r\n\r\n" + e.Exception.Message,
-                "CapsLock Lite", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            // Never show a modal MessageBox here: an exception loop would spawn endless
+            // modal dialogs on top of each other and freeze input handling. Report once
+            // per few seconds in the status area instead, non-modally.
+            long now = Native.NowMs();
+            if (now - _lastUiExceptionTick < 5000) return;
+            _lastUiExceptionTick = now;
+            try
+            {
+                foreach (Form form in Application.OpenForms)
+                {
+                    IAppHost host = form as IAppHost;
+                    if (host == null || form.IsDisposed) continue;
+                    string message = "界面操作出现异常（已记录日志，程序继续运行）：" + e.Exception.Message;
+                    try { form.BeginInvoke(new Action(delegate { host.ShowStatus(message, MInfoSeverity.Error); })); }
+                    catch { }
+                    break;
+                }
+            }
+            catch { }
         }
 
         private static void DomainUnhandledException(object sender, UnhandledExceptionEventArgs e)

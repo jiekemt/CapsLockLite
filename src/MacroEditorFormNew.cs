@@ -180,8 +180,8 @@ namespace CapsLockLite
             catch { }
 
             int top = Theme.DialogHeader(this, Text, _isHighOrder
-                ? "利用一次按键的三种状态依次执行三段脚本。脚本内容为空则直接跳过。"
-                : "按顺序执行；每一步可设延迟与次数，列表可拖动排序。");
+                ? "利用一次按键的三种状态依次执行三段脚本。脚本内容为空则不执行任何操作。"
+                : "按顺序执行；每一步可设执行结束等待延迟与执行次数，列表可拖动排序。");
             int pad = Theme.S(Theme.PagePadding);
             int width = ClientSize.Width - pad * 2;
 
@@ -207,9 +207,9 @@ namespace CapsLockLite
                 _phaseCaption = Theme.MakeLabel("三段严格串行，不重叠", Theme.Caption, Theme.TextTertiary, 0, 0, Theme.S(260), Theme.S(22));
                 _phaseCaption.TextAlign = ContentAlignment.MiddleRight;
                 Controls.Add(_phaseCaption);
-                AddPhaseCard(PhasePress, "01", "按下", "触发后立即执行序列");
-                AddPhaseCard(PhaseHold, "02", "按住", "按下450ms后触发，期间重复执行序列");
-                AddPhaseCard(PhaseRelease, "03", "抬起", "触发后立即打断“按住”，再执行序列");
+                AddPhaseCard(PhasePress, "01", "按下", "立即执行序列（无法打断）");
+                AddPhaseCard(PhaseHold, "02", "按住", "按下达450ms且“按下”结束时触发，期间重复执行序列");
+                AddPhaseCard(PhaseRelease, "03", "抬起", "立即打断“按住”，然后执行序列（无法打断）");
             }
 
             _stepsCard = new MCard();

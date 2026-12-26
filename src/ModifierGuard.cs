@@ -45,6 +45,8 @@ namespace CapsLockLite
         // Short one-shot check for a key that looked wrong while still settling.
         private static Timer _verifyTimer;
         private static int _deferLogged;
+        private static int _nextRepairRetryAt;
+        private static int _repairRetryDelayMs = 1000;
 
         /// <summary>Real key state; swappable so a self-test can fake it.</summary>
         internal static Func<Keys, bool> KeyIsDown = delegate(Keys key)
@@ -52,10 +54,10 @@ namespace CapsLockLite
             return (Native.GetAsyncKeyState((int)key) & 0x8000) != 0;
         };
 
-        /// <summary>How to send a repair; swappable for tests.</summary>
-        internal static Action<Keys> SendUp = delegate(Keys key)
+        /// <summary>How to send a repair; returns true when injected. Swappable for tests.</summary>
+        internal static Func<Keys, bool> SendUp = delegate(Keys key)
         {
-            InputPipeline.SendKeyState(key, true);
+            return InputPipeline.SendKeyState(key, true);
         };
 
         /// <summary>
@@ -79,11 +81,11 @@ namespace CapsLockLite
                 _lastStrokeAt[key] = Environment.TickCount;
                 if (down)
                 {
-                    EnsureTimer();
+                    EnsureTimerLocked();
                 }
                 else if (CountDown() == 0)
                 {
-                    StopTimer();
+                    StopTimerLocked();
                 }
             }
         }
@@ -154,23 +156,49 @@ namespace CapsLockLite
                     continue;
                 }
 
+                int retryWait = RepairWaitMs();
+                if (retryWait > 0)
+                {
+                    // A short verify timer may already have been armed for the settle window.
+                    // Keep a wake-up scheduled past the shared backoff so a failed repair is retried.
+                    ScheduleVerify(retryWait);
+                    continue;
+                }
                 if (Interlocked.Exchange(ref _repairing, 1) == 1) continue;
+                bool sentOk = false;
                 try
                 {
-                    SendUp(key);
-                    ConfigStore.Log("修饰键对账：强制松开 " + KeyText.FormatKey(key)
-                        + "（" + reason + "）。");
-                    repaired++;
+                    sentOk = SendUp(key);
+                    if (sentOk)
+                    {
+                        ConfigStore.Log("修饰键对账：强制松开 " + KeyText.FormatKey(key)
+                            + "（" + reason + "）。");
+                        repaired++;
+                        NoteRepairSuccess();
+                    }
+                    else
+                    {
+                        NoteRepairFailure();
+                        ConfigStore.Log("修饰键对账：松开 " + KeyText.FormatKey(key)
+                            + " 暂未送达，稍后重试。");
+                    }
                 }
-                catch { }
+                catch
+                {
+                    sentOk = false;
+                    NoteRepairFailure();
+                }
                 finally
                 {
                     Interlocked.Exchange(ref _repairing, 0);
                 }
-                lock (_gate) _tracked[key] = false;
+                if (sentOk) lock (_gate) _tracked[key] = false;
             }
 
-            if (repaired > 0 && CountDown() == 0) StopTimer();
+            lock (_gate)
+            {
+                if (CountDown() == 0) StopTimerLocked();
+            }
             return repaired;
         }
 
@@ -214,18 +242,26 @@ namespace CapsLockLite
                 try { real = KeyIsDown(key); } catch { real = false; }
                 if (!held && (real || BelievedDown(key)))
                 {
-                    try
+                    bool sentOk = false;
+                    try { sentOk = SendUp(key); }
+                    catch { sentOk = false; }
+                    if (sentOk)
                     {
-                        SendUp(key);
                         released++;
                         ConfigStore.Log("修饰键对账：强制松开 " + KeyText.FormatKey(key)
                             + "（" + reason + "）。");
+                        lock (_gate) _tracked[key] = false;
                     }
-                    catch { }
                 }
-                lock (_gate) _tracked[key] = false;
+                else
+                {
+                    lock (_gate) _tracked[key] = false;
+                }
             }
-            if (released > 0) StopTimer();
+            lock (_gate)
+            {
+                if (CountDown() == 0) StopTimerLocked();
+            }
             return released;
         }
 
@@ -260,8 +296,15 @@ namespace CapsLockLite
                 if (_verifyTimer != null) return;
                 _verifyTimer = new Timer(delegate
                 {
-                    ClearVerifyTimer();
-                    Reconcile("复查");
+                    try
+                    {
+                        ClearVerifyTimer();
+                        Reconcile("复查");
+                    }
+                    catch (Exception ex)
+                    {
+                        try { ConfigStore.Log("修饰键复查异常：" + ex.Message); } catch { }
+                    }
                 }, null, delayMs, Timeout.Infinite);
             }
         }
@@ -300,14 +343,54 @@ namespace CapsLockLite
             return count;
         }
 
-        private static void EnsureTimer()
+        private static int RepairWaitMs()
         {
-            if (_timer != null) return;
-            _timer = new Timer(delegate { Reconcile("定时核对"); }, null,
-                ReconcileIntervalMs, ReconcileIntervalMs);
+            lock (_gate)
+            {
+                int remaining = unchecked(_nextRepairRetryAt - Environment.TickCount);
+                return remaining > 0 ? remaining : 0;
+            }
         }
 
-        private static void StopTimer()
+        private static void NoteRepairFailure()
+        {
+            int delay;
+            lock (_gate)
+            {
+                delay = _repairRetryDelayMs;
+                _nextRepairRetryAt = unchecked(Environment.TickCount + delay);
+                _repairRetryDelayMs = Math.Min(5000, _repairRetryDelayMs * 2);
+            }
+            // failed sends keep the key tracked; the retry must not depend on another
+            // physical stroke or macro end to happen.
+            ScheduleVerify(delay);
+        }
+
+        private static void NoteRepairSuccess()
+        {
+            lock (_gate)
+            {
+                _nextRepairRetryAt = 0;
+                _repairRetryDelayMs = 1000;
+            }
+        }
+
+        /// <summary>Caller must hold the gate.</summary>
+        private static void EnsureTimerLocked()
+        {
+            if (_timer != null) return;
+            _timer = new Timer(delegate
+            {
+                try { Reconcile("定时核对"); }
+                catch (Exception ex)
+                {
+                    try { ConfigStore.Log("修饰键定时核对异常：" + ex.Message); } catch { }
+                }
+            }, null, ReconcileIntervalMs, ReconcileIntervalMs);
+        }
+
+        /// <summary>Caller must hold the gate. Timer.Dispose does not wait for callbacks.</summary>
+        private static void StopTimerLocked()
         {
             Timer timer = _timer;
             _timer = null;
@@ -329,7 +412,7 @@ namespace CapsLockLite
                 _lastStrokeAt.Clear();
                 _deferLogged = 0;
                 SettleMs = SettleMsDefault;
-                StopTimer();
+                StopTimerLocked();
                 _physicalHeld = delegate(Keys key) { return false; };
             }
             ClearVerifyTimer();
@@ -337,7 +420,7 @@ namespace CapsLockLite
             {
                 return (Native.GetAsyncKeyState((int)key) & 0x8000) != 0;
             };
-            SendUp = delegate(Keys key) { InputPipeline.SendKeyState(key, true); };
+            SendUp = delegate(Keys key) { return InputPipeline.SendKeyState(key, true); };
         }
     }
 }

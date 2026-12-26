@@ -85,7 +85,7 @@ namespace CapsLockLite
         /// <summary>The same for a plain binding, where nobody expects a frozen pointer.</summary>
         private const int StandalonePinMs = 300;
         /// <summary>Set by the macro runner while a macro is running.</summary>
-        internal bool MacroActive;
+        internal volatile bool MacroActive;
         // -1 uses the action's own default press duration (macro steps pass a value).
         private int _overrideHoldMs = -1;
         // Set for the duration of one macro step. A high-order Hold gets a signal
@@ -191,6 +191,9 @@ namespace CapsLockLite
         private bool _pendingWakePosted;
         private static int _lastClickAt;
         private static int _clickQuietUntil;
+        private bool _clickQuietActive;
+        private int _lastHoldDownAt;
+        private Keys _lastHoldDownKey = Keys.None;
         private bool _draining;
         private bool _shuttingDown;
 
@@ -204,14 +207,32 @@ namespace CapsLockLite
         /// </summary>
         internal void Post(Action work)
         {
-            if (work == null) return;
+            Post(work, true);
+        }
+
+        internal bool Post(Action work, bool inlineFallback)
+        {
+            if (work == null) return false;
             Control target = Anchor;
             if (target != null && target.IsHandleCreated && !target.IsDisposed)
             {
-                try { target.BeginInvoke(work); return; }
-                catch (InvalidOperationException) { }
+                try { target.BeginInvoke(work); return true; }
+                catch (InvalidOperationException ex)
+                {
+                    if (!inlineFallback)
+                    {
+                        ConfigStore.Log("投递输入线程任务失败，已丢弃（不跨线程执行）：" + ex.Message);
+                        return false;
+                    }
+                }
+            }
+            if (!inlineFallback)
+            {
+                ConfigStore.Log("输入线程句柄不可用，已丢弃投递任务（不跨线程内联执行）。");
+                return false;
             }
             work();
+            return true;
         }
 
         /// <summary>
@@ -224,7 +245,7 @@ namespace CapsLockLite
             get
             {
                 if (_pending.Count > 0 || _draining) return true;
-                if (unchecked(Environment.TickCount - _clickQuietUntil) < 0) return true;
+                if (_clickQuietActive && unchecked(Environment.TickCount - _clickQuietUntil) < 0) return true;
                 if (!InputPipeline.TracksDelivery) return false;
                 // Strokes of ours the hook has not handed on yet: starting the next
                 // step now lets a later click overtake an earlier key press (the
@@ -244,10 +265,19 @@ namespace CapsLockLite
         {
         }
 
+        private readonly int _ownerThreadId;
+
         public ActionExecutor(IAppHost host, Control self)
         {
             _host = host;
             _self = self;
+            _ownerThreadId = Thread.CurrentThread.ManagedThreadId;
+        }
+
+        /// <summary>True when the caller is the thread that created this executor.</summary>
+        internal bool IsOwnThread
+        {
+            get { return Thread.CurrentThread.ManagedThreadId == _ownerThreadId; }
         }
 
         public void Enqueue(KeyMapping mapping)
@@ -314,6 +344,7 @@ namespace CapsLockLite
         private void Pump()
         {
             RunPending();
+            if (_pending.Count > 0) return;
             int processed = 0;
             while (processed < 12)
             {
@@ -421,7 +452,7 @@ namespace CapsLockLite
                     break;
 
                 case "system.calc":
-                    RunOnStaThread(delegate { if (_host != null) _host.OpenCalculator(); });
+                    if (_host != null) _host.OpenCalculator();
                     break;
                 case "system.show":
                     if (_host != null) _host.ShowMainWindow();
@@ -455,16 +486,19 @@ namespace CapsLockLite
                     break;
 
                 case "launch.program":
-                    RunOnStaThread(delegate { LaunchProgram(m.Param); });
+                    RunOnPoolThread(delegate { LaunchProgram(m.Param); });
                     break;
                 case "launch.folder":
-                    RunOnStaThread(delegate { OpenFolder(m.Param); });
+                    RunOnPoolThread(delegate { OpenFolder(m.Param); });
                     break;
                 case "launch.url":
-                    RunOnStaThread(delegate { OpenUrl(m.Param); });
+                    RunOnPoolThread(delegate { OpenUrl(m.Param); });
                     break;
                 case "input.text":
-                    RunOnStaThread(delegate { InputPipeline.SendText(m.Param); });
+                    // Pure SendInput Unicode needs no STA and runs serially on the input
+                    // thread so the next macro step cannot overtake an unfinished text.
+                    if (!InputPipeline.SendText(m.Param))
+                        PostStatus("目标窗口拦截了模拟输入，文字未能输入（目标可能是更高权限的程序）。", MInfoSeverity.Warning);
                     break;
                 case "input.keys":
                     SendCustomKeys(m.Param, _overrideHoldMs);
@@ -490,7 +524,37 @@ namespace CapsLockLite
                     // Anything else is a plugin action id ("plugin.<plugin>.<action>").
                     // Plugin code runs on its own STA thread so a slow or modal
                     // action cannot block the input thread.
-                    PluginRuntime.Dispatch(m, _host);
+                    HoldInterrupt macroSignal = _activeHoldInterrupt;
+                    if (macroSignal != null)
+                    {
+                        // Inside a macro step, wait (bounded, interruptible) for the plugin
+                        // action to finish on its STA thread so later steps stay in order.
+                        PluginWaitBox box = new PluginWaitBox();
+                        if (PluginRuntime.Dispatch(m, _host, box.Complete))
+                        {
+                            long deadline = Native.NowMs() + 10000;
+                            while (true)
+                            {
+                                lock (box.Gate)
+                                {
+                                    if (box.Done) break;
+                                }
+                                long left = deadline - Native.NowMs();
+                                if (left <= 0)
+                                {
+                                    ConfigStore.Log("宏内插件动作等待超时（10s），继续后续步骤：" + m.Action);
+                                    PostStatus("插件动作执行超时，已继续后续宏步骤。", MInfoSeverity.Warning);
+                                    break;
+                                }
+                                int slice = left > 100 ? 100 : (int)left;
+                                if (macroSignal.Wait(slice)) break;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        PluginRuntime.Dispatch(m, _host);
+                    }
                     break;
             }
         }
@@ -626,11 +690,12 @@ namespace CapsLockLite
                 bool mods = PressModifiers(ctrl, alt, shift, win);
                 try
                 {
-                    if (mods && hold > 0) WaitUnlessCancelled(hold);
+                    if (!mods) return;
+                    if (hold > 0) WaitUnlessCancelled(hold);
                 }
                 finally
                 {
-                    if (mods) ReleaseModifiers(ctrl, alt, shift, win);
+                    ReleaseModifiers(ctrl, alt, shift, win);
                 }
                 return;
             }
@@ -652,7 +717,8 @@ namespace CapsLockLite
                 bool mods = PressModifiers(ctrl, alt, shift, win);
                 try
                 {
-                    if (mods && !WaitUnlessCancelled(ModifierSettleMs)) return;
+                    if (!mods) return;
+                    if (!WaitUnlessCancelled(ModifierSettleMs)) return;
                     if (HoldCancelled) return;
                     bool down = InputPipeline.SendKeyState(key, false);
                     try
@@ -666,7 +732,7 @@ namespace CapsLockLite
                 }
                 finally
                 {
-                    if (mods) ReleaseModifiers(ctrl, alt, shift, win);
+                    ReleaseModifiers(ctrl, alt, shift, win);
                 }
                 return;
             }
@@ -720,6 +786,41 @@ namespace CapsLockLite
         }
 
         /// <summary>
+        /// Waits out a hold with no auto-repeat. Mouse buttons work this way:
+        /// one down, the configured duration, one up. Sending more downs would
+        /// be seen by the target as additional clicks. Cancellation still wakes
+        /// the wait immediately so the caller's finally can send the single up.
+        /// </summary>
+        private void WaitHoldingOnce(int holdMs)
+        {
+            if (holdMs <= 0) return;
+            HoldInterrupt signal = _activeHoldInterrupt;
+            Stopwatch clock = Stopwatch.StartNew();
+            Native.TimeBeginPeriod(1);
+            try
+            {
+                while (true)
+                {
+                    long elapsed = clock.ElapsedMilliseconds;
+                    if (elapsed >= holdMs) break;
+                    int remaining = (int)(holdMs - elapsed);
+                    if (signal == null)
+                    {
+                        Thread.Sleep(remaining);
+                    }
+                    else if (signal.Wait(remaining))
+                    {
+                        break;
+                    }
+                }
+            }
+            finally
+            {
+                Native.TimeEndPeriod(1);
+            }
+        }
+
+        /// <summary>
         /// One mouse button press or release. A wheel notch has no up state: it fires
         /// a single notch on the down call and ignores the release. The active sink
         /// tags the event (or books it) so the mouse hook never reads it back as a
@@ -752,7 +853,6 @@ namespace CapsLockLite
                 RunKeyClick(key, ctrl, alt, shift, win, false, holdMs);
                 return;
             }
-            PressModifiers(ctrl, alt, shift, win);
             PendingMouse item = new PendingMouse();
             item.Kind = PendingKind.KeyClick;
             item.Key = key;
@@ -762,7 +862,6 @@ namespace CapsLockLite
             item.Win = win;
             item.HoldMs = holdMs;
             QueuePending(item);
-            QueueReleaseModifiers(ctrl, alt, shift, win, key, false, 0);
         }
 
         /// <summary>
@@ -773,17 +872,18 @@ namespace CapsLockLite
         private void RunKeyClick(Keys key, bool ctrl, bool alt, bool shift, bool win,
             bool modifiersDown, int holdMs)
         {
-            bool pressing = !modifiersDown && (ctrl || alt || shift || win)
-                && PressModifiers(ctrl, alt, shift, win);
+            bool hasMods = ctrl || alt || shift || win;
+            bool pressing = !modifiersDown && hasMods && PressModifiers(ctrl, alt, shift, win);
             try
             {
+                if (!modifiersDown && hasMods && !pressing) return;
                 if (pressing && !WaitUnlessCancelled(ModifierSettleMs)) return;
                 if (HoldCancelled) return;
                 ClickButton(key, holdMs);
             }
             finally
             {
-                if (pressing) ReleaseModifiers(ctrl, alt, shift, win);
+                if (!modifiersDown && hasMods) ReleaseModifiers(ctrl, alt, shift, win);
             }
         }
 
@@ -814,16 +914,16 @@ namespace CapsLockLite
             bool up = false;
             try
             {
-                WaitHolding(holdMs < 0 ? ClickHoldMs : holdMs, down,
-                    delegate { SendMouseState(key, false); });
+                WaitHoldingOnce(holdMs < 0 ? ClickHoldMs : holdMs);
             }
             finally
             {
                 upAt = Cursor.Position;
                 up = SendMouseState(key, true);
+                _lastClickAt = Environment.TickCount;
                 // Hold back the next step for a beat: the release has only been *sent*.
-                _clickQuietUntil = HoldCancelled ? 0
-                    : unchecked(Environment.TickCount + ClickQuietMs);
+                _clickQuietUntil = unchecked(Environment.TickCount + ClickQuietMs);
+                _clickQuietActive = !HoldCancelled;
             }
             return down && up;
         }
@@ -900,7 +1000,12 @@ namespace CapsLockLite
                 // modifiers go out now, the button in the next turn.
                 if ((ctrl || alt || shift || win) && CanDefer())
                 {
-                    PressModifiers(ctrl, alt, shift, win);
+                    if (!PressModifiers(ctrl, alt, shift, win))
+                    {
+                        ReleaseModifiers(ctrl, alt, shift, win);
+                        _holds.Remove(mouse);
+                        return false;
+                    }
                     PendingMouse press = new PendingMouse();
                     press.Kind = PendingKind.HoldDown;
                     press.Key = key;
@@ -1067,7 +1172,12 @@ namespace CapsLockLite
                 PostStatus("无法移动到坐标 (" + point.X + ", " + point.Y + ")。", MInfoSeverity.Warning);
                 return;
             }
-            PressModifiers(point.Ctrl, point.Alt, point.Shift, point.Win);
+            if (!PressModifiers(point.Ctrl, point.Alt, point.Shift, point.Win))
+            {
+                ReleaseModifiers(point.Ctrl, point.Alt, point.Shift, point.Win);
+                PointerPin.Release(pin);
+                return;
+            }
             PendingMouse item = new PendingMouse();
             item.Kind = PendingKind.ClickAt;
             item.PressedAt = Environment.TickCount;
@@ -1079,6 +1189,7 @@ namespace CapsLockLite
             item.Win = point.Win;
             item.Key = MouseClickKey(point.Button);
             item.HoldMs = holdMs;
+            item.PinGeneration = pin;
             QueuePending(item);
             QueueReleaseModifiers(point.Ctrl, point.Alt, point.Shift, point.Win, item.Key, true, pin);
         }
@@ -1106,7 +1217,7 @@ namespace CapsLockLite
 
         private void DoClickAt(MouseClickPoint point, int holdMs)
         {
-            DoClickAt(point, 0, false, holdMs);
+            DoClickAt(point, 0, false, holdMs, 0);
         }
 
         /// <summary>
@@ -1121,18 +1232,25 @@ namespace CapsLockLite
         /// target. A macro that needs a hover should move first (a separate step) and
         /// click afterwards, which also makes the hover time explicit.
         /// </summary>
-        private void DoClickAt(MouseClickPoint point, int pressedAt, bool moved, int holdMs)
+        private void DoClickAt(MouseClickPoint point, int pressedAt, bool moved, int holdMs, int pinGeneration)
         {
-            if (HoldCancelled) return;
-            int pin = 0;
+            if (HoldCancelled)
+            {
+                if (moved && pinGeneration != 0) PointerPin.Release(pinGeneration);
+                return;
+            }
+            int pin = pinGeneration;
             int corrections = 0;
             if (moved)
             {
-                // A deferred click was moved into place earlier; the press happens now,
-                // so this is the moment the position has to be true again.
-                EnsureAt(point, out corrections);
+                if (!EnsureAt(point, out corrections))
+                {
+                    if (pinGeneration != 0) PointerPin.Release(pinGeneration);
+                    PostStatus("无法移动到坐标 (" + point.X + ", " + point.Y + ")。", MInfoSeverity.Warning);
+                    return;
+                }
             }
-                if (!moved)
+            if (!moved)
                 {
                 // Pin first, then move: a hand moving the mouse between the two would
                 // otherwise drag the cursor off the point before the click.
@@ -1216,10 +1334,10 @@ namespace CapsLockLite
             // A move is usually a hover: the following steps expect the cursor to stay
             // put while the menu opens. Pin it for the step's delay (a lot longer than
             // a click needs), and the macro releases the pin when it ends.
-            PointerPin.Pin(point.X, point.Y, MacroActive ? HoverPinMs : StandalonePinMs);
+            int movePin = PointerPin.Pin(point.X, point.Y, MacroActive ? HoverPinMs : StandalonePinMs);
             if (!Native.SetCursorPos(point.X, point.Y))
             {
-                PointerPin.Release();
+                PointerPin.Release(movePin);
                 PostStatus("无法移动到坐标 (" + point.X + ", " + point.Y + ")。", MInfoSeverity.Warning);
                 return;
             }
@@ -1245,18 +1363,45 @@ namespace CapsLockLite
             if (alt) strokes.Add(new InputStroke(Keys.LMenu, true));
             if (shift) strokes.Add(new InputStroke(Keys.LShiftKey, true));
             if (win) strokes.Add(new InputStroke(Keys.LWin, true));
-            if (strokes.Count == 0) return false;
+            if (strokes.Count == 0) return true;   // no modifiers requested: nothing to fail
             return InputPipeline.SendStrokes(strokes);
         }
 
-        private static void ReleaseModifiers(bool ctrl, bool alt, bool shift, bool win)
+        private void ReleaseModifiers(bool ctrl, bool alt, bool shift, bool win)
         {
+            ReleaseModifiers(ctrl, alt, shift, win, true);
+        }
+
+        private void ReleaseModifiers(bool ctrl, bool alt, bool shift, bool win, bool checkShared)
+        {
+            if (checkShared)
+            {
+                if (ctrl && (AnyHeld(true, false, false, false) || PendingNeeds(true, false, false, false))) ctrl = false;
+                if (alt && (AnyHeld(false, true, false, false) || PendingNeeds(false, true, false, false))) alt = false;
+                if (shift && (AnyHeld(false, false, true, false) || PendingNeeds(false, false, true, false))) shift = false;
+                if (win && (AnyHeld(false, false, false, true) || PendingNeeds(false, false, false, true))) win = false;
+            }
             List<InputStroke> strokes = new List<InputStroke>();
             if (win) strokes.Add(new InputStroke(Keys.LWin, false));
             if (shift) strokes.Add(new InputStroke(Keys.LShiftKey, false));
             if (alt) strokes.Add(new InputStroke(Keys.LMenu, false));
             if (ctrl) strokes.Add(new InputStroke(Keys.LControlKey, false));
             if (strokes.Count > 0) InputPipeline.SendStrokes(strokes);
+        }
+
+        private bool PendingNeeds(bool ctrl, bool alt, bool shift, bool win)
+        {
+            for (int i = 0; i < _pending.Count; i++)
+            {
+                PendingMouse p = _pending[i];
+                if (p.Kind != PendingKind.ClickAt && p.Kind != PendingKind.KeyClick
+                    && p.Kind != PendingKind.HoldDown) continue;
+                if (ctrl && p.Ctrl) return true;
+                if (alt && p.Alt) return true;
+                if (shift && p.Shift) return true;
+                if (win && p.Win) return true;
+            }
+            return false;
         }
 
         private void TranslateSelection()
@@ -1299,6 +1444,38 @@ namespace CapsLockLite
         /// copying must not run on the input thread: that thread serializes
         /// injected actions and macro steps, so blocking it stalls every shortcut.
         /// </summary>
+        private sealed class PluginWaitBox
+        {
+            public readonly object Gate = new object();
+            public bool Done;
+            public void Complete()
+            {
+                lock (Gate) { Done = true; Monitor.PulseAll(Gate); }
+            }
+        }
+
+        private void RunOnPoolThread(ThreadStart action)
+        {
+            if (action == null) return;
+            try
+            {
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    try { action(); }
+                    catch (Exception ex)
+                    {
+                        ConfigStore.Log("启动程序/打开目标失败：" + ex);
+                        PostStatus("操作失败：" + ex.Message, MInfoSeverity.Error);
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                ConfigStore.Log("线程池投递失败：" + ex.Message);
+                PostStatus("操作未能启动：" + ex.Message, MInfoSeverity.Error);
+            }
+        }
+
         private void RunOnStaThread(ThreadStart action)
         {
             if (action == null) return;
@@ -1502,6 +1679,20 @@ namespace CapsLockLite
                         && item.HoldInterrupt.IsCancellationRequested;
                     if (item.Kind != PendingKind.HoldUp && !cancelled && !Delivered(item))
                     {
+                        for (int i = 1; i < _pending.Count; i++)
+                        {
+                            PendingMouse later = _pending[i];
+                            bool laterCancel = later.HoldInterrupt != null
+                                && later.HoldInterrupt.IsCancellationRequested;
+                            bool extract = later.Kind == PendingKind.HoldUp
+                                || (later.Kind == PendingKind.ReleaseMods
+                                    && (laterCancel || unchecked(Environment.TickCount - later.Deadline) >= 0));
+                            if (!extract) continue;
+                            _pending.RemoveAt(i);
+                            try { RunPendingItem(later); }
+                            catch (Exception ex) { ConfigStore.Log("鼠标释放清理失败：" + ex); }
+                            i--;
+                        }
                         return;
                     }
                     _pending.RemoveAt(0);
@@ -1544,6 +1735,7 @@ namespace CapsLockLite
         internal bool FinishCancelledHold()
         {
             _clickQuietUntil = 0;
+            _clickQuietActive = false;
             RunPending(false);
             if (_draining) return true;
             // Wait only for cleanup carrying this cancelled hold. An unrelated queued
@@ -1593,12 +1785,22 @@ namespace CapsLockLite
             switch (item.Kind)
             {
                 case PendingKind.ClickAt:
-                    DoClickAt(item.Point, item.PressedAt, item.Moved, item.HoldMs);
-                    _lastClickAt = Environment.TickCount;
+                    DoClickAt(item.Point, item.PressedAt, item.Moved, item.HoldMs, item.PinGeneration);
                     break;
                 case PendingKind.KeyClick:
-                    ClickButton(item.Key, item.HoldMs);
-                    _lastClickAt = Environment.TickCount;
+                    if (item.HoldInterrupt == null || !item.HoldInterrupt.IsCancellationRequested)
+                    {
+                        bool hasMods = item.Ctrl || item.Alt || item.Shift || item.Win;
+                        bool pressed = !hasMods || PressModifiers(item.Ctrl, item.Alt, item.Shift, item.Win);
+                        try
+                        {
+                            if (pressed) ClickButton(item.Key, item.HoldMs);
+                        }
+                        finally
+                        {
+                            if (hasMods) ReleaseModifiers(item.Ctrl, item.Alt, item.Shift, item.Win, false);
+                        }
+                    }
                     break;
                 case PendingKind.ReleaseMods:
                     try
@@ -1613,10 +1815,25 @@ namespace CapsLockLite
                     }
                     break;
                 case PendingKind.HoldDown:
-                    SendMouseState(item.Key, false);
+                    if (item.HoldInterrupt == null || !item.HoldInterrupt.IsCancellationRequested)
+                    {
+                        if (SendMouseState(item.Key, false))
+                        {
+                            _lastHoldDownKey = item.Key;
+                            _lastHoldDownAt = Environment.TickCount;
+                        }
+                    }
                     break;
                 case PendingKind.HoldUp:
-                    if (item.ReleaseButton) SendMouseState(item.Key, true);
+                    if (item.ReleaseButton)
+                    {
+                        if (item.Key == _lastHoldDownKey)
+                        {
+                            int elapsed = unchecked(Environment.TickCount - _lastHoldDownAt);
+                            if (elapsed >= 0 && elapsed < 10) Native.SleepPrecise(10 - elapsed);
+                        }
+                        SendMouseState(item.Key, true);
+                    }
                     if (item.Win) InputPipeline.SendKeyState(Keys.LWin, true);
                     if (item.Shift) InputPipeline.SendKeyState(Keys.LShiftKey, true);
                     if (item.Alt) InputPipeline.SendKeyState(Keys.LMenu, true);
@@ -1637,15 +1854,95 @@ namespace CapsLockLite
             return !_shuttingDown && target != null && target.IsHandleCreated && !target.IsDisposed;
         }
 
+        internal void DrainReleasesForShutdown()
+        {
+            _shuttingDown = true;
+            _clickQuietUntil = 0;
+            _clickQuietActive = false;
+            EndKeyHold(null);
+            List<PendingMouse> cleanup = new List<PendingMouse>();
+            for (int i = _pending.Count - 1; i >= 0; i--)
+            {
+                PendingMouse item = _pending[i];
+                if (item.Kind == PendingKind.ReleaseMods || item.Kind == PendingKind.HoldUp)
+                    cleanup.Add(item);
+                _pending.RemoveAt(i);
+            }
+            cleanup.Reverse();
+            KeyMapping drop;
+            while (_queue.TryDequeue(out drop)) { }
+            for (int i = 0; i < cleanup.Count; i++)
+            {
+                PendingMouse item = cleanup[i];
+                try
+                {
+                    if (item.Kind == PendingKind.ReleaseMods)
+                    {
+                        ReleaseModifiers(item.Ctrl, item.Alt, item.Shift, item.Win, false);
+                        if (item.ReleasesPin) PointerPin.Release(item.PinGeneration);
+                    }
+                    else
+                    {
+                        if (item.ReleaseButton) SendMouseState(item.Key, true);
+                        if (item.Win) InputPipeline.SendKeyState(Keys.LWin, true);
+                        if (item.Shift) InputPipeline.SendKeyState(Keys.LShiftKey, true);
+                        if (item.Alt) InputPipeline.SendKeyState(Keys.LMenu, true);
+                        if (item.Ctrl) InputPipeline.SendKeyState(Keys.LControlKey, true);
+                    }
+                }
+                catch { }
+            }
+        }
+
+        /// <summary>
+        /// Stops a macro run: drops its unstarted deferred clicks and flushes
+        /// queued modifier/pin releases immediately.
+        /// </summary>
+        internal void CancelPendingForRun(HoldInterrupt runSignal, HoldInterrupt holdSignal)
+        {
+            List<PendingMouse> cleanup = new List<PendingMouse>();
+            for (int i = _pending.Count - 1; i >= 0; i--)
+            {
+                PendingMouse item = _pending[i];
+                bool mine = item.HoldInterrupt != null
+                    && (ReferenceEquals(item.HoldInterrupt, runSignal) || ReferenceEquals(item.HoldInterrupt, holdSignal));
+                if (!mine) continue;
+                _pending.RemoveAt(i);
+                if (item.Kind == PendingKind.ReleaseMods || item.Kind == PendingKind.HoldUp)
+                    cleanup.Add(item);
+                // ClickAt/KeyClick/HoldDown of this run are dropped so no new click starts.
+                // Other runs and ordinary bindings keep their own pending mouse actions.
+            }
+            cleanup.Reverse();
+            for (int i = 0; i < cleanup.Count; i++)
+            {
+                PendingMouse item = cleanup[i];
+                try
+                {
+                    if (item.Kind == PendingKind.ReleaseMods)
+                    {
+                        // An unrelated physical/macro hold may still need these modifiers.
+                        ReleaseModifiers(item.Ctrl, item.Alt, item.Shift, item.Win, true);
+                        if (item.ReleasesPin) PointerPin.Release(item.PinGeneration);
+                    }
+                    else
+                    {
+                        if (item.ReleaseButton) SendMouseState(item.Key, true);
+                        if (item.Win) InputPipeline.SendKeyState(Keys.LWin, true);
+                        if (item.Shift) InputPipeline.SendKeyState(Keys.LShiftKey, true);
+                        if (item.Alt) InputPipeline.SendKeyState(Keys.LMenu, true);
+                        if (item.Ctrl) InputPipeline.SendKeyState(Keys.LControlKey, true);
+                    }
+                }
+                catch { }
+            }
+        }
+
         public void Dispose()
         {
             if (_disposed) return;
+            DrainReleasesForShutdown();
             _disposed = true;
-            _shuttingDown = true;
-            // Release holds and flush whatever was queued before the loop goes away,
-            // so a mouse button is never left down.
-            EndKeyHold(null);
-            RunPending();
             ModifierGuard.ReleaseAll("执行器释放");
         }
     }

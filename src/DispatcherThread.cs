@@ -17,7 +17,7 @@ namespace CapsLockLite
         private readonly Thread _thread;
         private readonly ManualResetEvent _ready = new ManualResetEvent(false);
         private Control _anchor;
-        private bool _disposed;
+        private volatile bool _disposed;
 
         public DispatcherThread(string name)
         {
@@ -55,23 +55,36 @@ namespace CapsLockLite
                 IntPtr handle = _anchor.Handle;   // force handle creation on this thread
                 GC.KeepAlive(handle);
                 _ready.Set();
-                Application.Run(new ApplicationContext());
+                while (!_disposed)
+                {
+                    try
+                    {
+                        Application.Run(new ApplicationContext());
+                    }
+                    catch (Exception ex)
+                    {
+                        ConfigStore.Log("工作线程（" + _name + "）消息循环异常，重新进入消息循环：" + ex);
+                    }
+                }
             }
             catch (Exception ex)
             {
-                ConfigStore.Log("钩子线程启动失败：" + ex);
+                ConfigStore.Log("工作线程启动失败（" + _name + "）：" + ex);
+            }
+            finally
+            {
                 _ready.Set();
             }
         }
 
-        /// <summary>Queues work on the hook thread; returns immediately.</summary>
+        /// <summary>Queues work on this worker's thread; never runs it inline on failure.</summary>
         public bool Post(Action work)
         {
             if (work == null) return false;
             Control anchor = _anchor;
-            if (_disposed || anchor == null)
+            if (_disposed || anchor == null || anchor.IsDisposed || !anchor.IsHandleCreated)
             {
-                work();     // no thread: run here rather than losing the work
+                ConfigStore.Log("工作线程（" + _name + "）不可用，Post 任务丢弃（不跨线程内联执行）。");
                 return false;
             }
             try
@@ -81,29 +94,40 @@ namespace CapsLockLite
             }
             catch (Exception ex)
             {
-                ConfigStore.Log("提交钩子线程任务失败：" + ex.Message);
+                ConfigStore.Log("提交工作线程（" + _name + "）任务失败，已丢弃：" + ex.Message);
                 return false;
             }
         }
 
-        /// <summary>Runs work on the hook thread and waits for it to finish.</summary>
-        public bool Send(Action work)
+        /// <summary>Runs work on this worker's thread with a bounded wait; never falls back inline cross-thread.</summary>
+        public bool Send(Action work, int timeoutMs = 10000)
         {
             if (work == null) return false;
-            Control anchor = _anchor;
-            if (_disposed || anchor == null || IsOwnThread)
+            if (IsOwnThread)
             {
                 work();
                 return true;
             }
+            Control anchor = _anchor;
+            if (_disposed || anchor == null || anchor.IsDisposed || !anchor.IsHandleCreated)
+            {
+                ConfigStore.Log("工作线程（" + _name + "）不可用，Send 任务丢弃（不跨线程内联执行）。");
+                return false;
+            }
             try
             {
-                anchor.Invoke(work);
+                IAsyncResult ar = anchor.BeginInvoke(work);
+                if (!ar.AsyncWaitHandle.WaitOne(timeoutMs < 1 ? 10000 : timeoutMs))
+                {
+                    ConfigStore.Log("等待工作线程（" + _name + "）超时，已放弃等待（未内联执行）。");
+                    return false;
+                }
+                anchor.EndInvoke(ar);
                 return true;
             }
             catch (Exception ex)
             {
-                ConfigStore.Log("钩子线程调用失败：" + ex.Message);
+                ConfigStore.Log("工作线程调用失败（" + _name + "）：" + ex.Message);
                 return false;
             }
         }
@@ -118,11 +142,16 @@ namespace CapsLockLite
                 try { anchor.BeginInvoke(new Action(delegate { Application.ExitThread(); })); }
                 catch { }
             }
+            _ready.Set();
             if (_thread.IsAlive && !IsOwnThread)
             {
                 try { _thread.Join(2000); }
                 catch { }
             }
+            // _ready and the anchor are owned by the worker thread. It can still be
+            // unwinding after Join times out; disposing either here makes its finally
+            // block throw ObjectDisposedException / race a cross-thread Control.Dispose.
+            // This is a process-lifetime, background dispatcher: let its thread clean up.
         }
     }
 }

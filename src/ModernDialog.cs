@@ -247,11 +247,15 @@ namespace CapsLockLite
             {
                 Finish(false);
                 e.Handled = true;
+                e.SuppressKeyPress = true;
             }
             else if (e.KeyCode == Keys.Enter)
             {
-                Finish(true);
+                MButton button = ActiveControl as MButton;
+                if (button != null) button.PerformClick();
+                else Finish(true);
                 e.Handled = true;
+                e.SuppressKeyPress = true;
             }
         }
 

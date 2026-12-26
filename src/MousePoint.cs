@@ -161,67 +161,144 @@ namespace CapsLockLite
         private static List<Rectangle> _hiddenBounds;
         private static List<FormWindowState> _hiddenStates;
 
+        private static bool _resetting;
+
         public static bool IsActive { get { return _owner != null; } }
 
-        public static void Begin(Form owner, Action<Point> completed)
+        public static Form OwnerForm { get { return _owner; } }
+
+        public static bool Begin(Form owner, Action<Point> completed)
         {
-            if (_owner != null || owner == null || !owner.IsHandleCreated) return;
+            if (_owner != null) return false;
+            if (owner == null || owner.IsDisposed || !owner.IsHandleCreated) return false;
+            if (_window != null || _hook != IntPtr.Zero || _hidden != null) ResetSession();
 
-            _owner = owner;
-            _completed = completed;
-
-            // Try a real hotkey first: it keeps working while every window is hidden
-            // and the system swallows the key for us (CapsLock does not toggle).
-            _window = new CaptureWindow();
-            _capsHotkey = Native.RegisterHotKey(_window.Handle, CapsHotkeyId, 0, (uint)Keys.CapsLock);
-            _escHotkey = Native.RegisterHotKey(_window.Handle, EscHotkeyId, 0, (uint)Keys.Escape);
-            if (!_capsHotkey)
+            try
             {
-                // Someone else owns CapsLock; fall back to the low level hook.
-                _proc = HookCallback;
-                _hook = Native.SetWindowsHookEx(Native.WH_KEYBOARD_LL, _proc,
-                    Native.GetModuleHandle(null), 0);
-            }
+                _owner = owner;
+                _completed = completed;
+                owner.FormClosing += OwnerFormClosing;
+                owner.FormClosed += OwnerFormClosed;
+                owner.Disposed += OwnerDisposed;
+                owner.HandleDestroyed += OwnerHandleDestroyed;
 
-            // Move the windows off screen instead of hiding them. Hiding a form that
-            // is shown with ShowDialog leaves its modal loop in a state where a
-            // later Show() throws or the dialog never comes back.
-            _hidden = new List<Form>();
-            _hiddenBounds = new List<Rectangle>();
-            _hiddenStates = new List<FormWindowState>();
-            foreach (Form form in Application.OpenForms)
-            {
-                if (form == null || !form.Visible || form.IsDisposed || !form.IsHandleCreated) continue;
-                if (form.WindowState == FormWindowState.Minimized) continue;
-
-                _hidden.Add(form);
-                _hiddenBounds.Add(form.WindowState == FormWindowState.Maximized
-                    ? form.RestoreBounds : form.Bounds);
-                _hiddenStates.Add(form.WindowState);
-                if (form.WindowState == FormWindowState.Maximized)
+                // Try a real hotkey first: it keeps working while every window is hidden
+                // and the system swallows the key for us (CapsLock does not toggle).
+                _window = new CaptureWindow();
+                _capsHotkey = Native.RegisterHotKey(_window.Handle, CapsHotkeyId, 0, (uint)Keys.CapsLock);
+                _escHotkey = Native.RegisterHotKey(_window.Handle, EscHotkeyId, 0, (uint)Keys.Escape);
+                if (!_capsHotkey)
                 {
-                    // A maximized window ignores SetWindowPos, so hide it normally; the
-                    // main window is not modal and comes back with Show().
-                    form.Hide();
+                    // Someone else owns CapsLock; fall back to the low level hook.
+                    _proc = HookCallback;
+                    _hook = Native.SetWindowsHookEx(Native.WH_KEYBOARD_LL, _proc,
+                        Native.GetModuleHandle(null), 0);
                 }
-                else
-                {
-                    Native.SetWindowPos(form.Handle, IntPtr.Zero, -32000, -32000, 0, 0,
-                        Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
-                }
-            }
 
-            if (!_capsHotkey && _hook == IntPtr.Zero)
+                // Move the windows off screen instead of hiding them. Hiding a form that
+                // is shown with ShowDialog leaves its modal loop in a state where a
+                // later Show() throws or the dialog never comes back.
+                _hidden = new List<Form>();
+                _hiddenBounds = new List<Rectangle>();
+                _hiddenStates = new List<FormWindowState>();
+                foreach (Form form in Application.OpenForms)
+                {
+                    if (form == null || !form.Visible || form.IsDisposed || !form.IsHandleCreated) continue;
+                    if (form.WindowState == FormWindowState.Minimized) continue;
+
+                    _hidden.Add(form);
+                    _hiddenBounds.Add(form.WindowState == FormWindowState.Maximized
+                        ? form.RestoreBounds : form.Bounds);
+                    _hiddenStates.Add(form.WindowState);
+                    if (form.WindowState == FormWindowState.Maximized)
+                    {
+                        // A maximized window ignores SetWindowPos, so hide it normally; the
+                        // main window is not modal and comes back with Show().
+                        form.Hide();
+                    }
+                    else
+                    {
+                        Native.SetWindowPos(form.Handle, IntPtr.Zero, -32000, -32000, 0, 0,
+                            Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
+                    }
+                }
+
+                if (!_capsHotkey && _hook == IntPtr.Zero)
+                {
+                    ResetSession();
+                    return false;
+                }
+                return true;
+            }
+            catch
             {
-                RestoreWindows();
+                ResetSession();
+                return false;
+            }
+        }
+
+        /// <summary>Clears the session, unhooks input, and puts hidden windows back.</summary>
+        public static void ResetSession()
+        {
+            if (_resetting) return;
+            _resetting = true;
+            Form owner = _owner;
+            try
+            {
+                if (owner != null)
+                {
+                    try
+                    {
+                        owner.FormClosing -= OwnerFormClosing;
+                        owner.FormClosed -= OwnerFormClosed;
+                        owner.Disposed -= OwnerDisposed;
+                        owner.HandleDestroyed -= OwnerHandleDestroyed;
+                    }
+                    catch { }
+                }
+                _owner = null;
+                _completed = null;
                 Uninstall();
+                RestoreWindows();
             }
+            finally { _resetting = false; }
+        }
+
+        /// <summary>Cancels an active capture owned by the given form (or any capture when null).</summary>
+        public static void CancelForOwner(Form form)
+        {
+            if (_owner == null) return;
+            if (form != null && !ReferenceEquals(_owner, form)) return;
+            Complete(Point.Empty, false);
+        }
+
+        private static void OwnerFormClosing(object sender, FormClosingEventArgs e)
+        {
+            // Restore every hidden window before any close prompt or dialog can run.
+            CancelForOwner(sender as Form);
+        }
+
+        private static void OwnerFormClosed(object sender, FormClosedEventArgs e)
+        {
+            CancelForOwner(sender as Form);
+        }
+
+        private static void OwnerDisposed(object sender, EventArgs e)
+        {
+            CancelForOwner(sender as Form);
+        }
+
+        private static void OwnerHandleDestroyed(object sender, EventArgs e)
+        {
+            CancelForOwner(sender as Form);
         }
 
         /// <summary>Called by the keyboard hook (CapsLock) while the picker is open.</summary>
         public static void ConfirmAtCursor()
         {
-            Complete(Cursor.Position, true);
+            Point position = Point.Empty;
+            try { position = Cursor.Position; } catch { }
+            Complete(position, true);
         }
 
         /// <summary>Called by the keyboard hook (Esc) while the picker is open.</summary>
@@ -232,36 +309,55 @@ namespace CapsLockLite
 
         private static IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
         {
-            if (nCode >= 0)
+            try
             {
-                Native.KBDLLHOOKSTRUCT data =
-                    (Native.KBDLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(Native.KBDLLHOOKSTRUCT));
-                int message = wParam.ToInt32();
-                bool down = message == Native.WM_KEYDOWN || message == Native.WM_SYSKEYDOWN;
-                if (down)
+                if (nCode >= 0 && IsActive)
                 {
-                    if (data.vkCode == (uint)Keys.CapsLock)
+                    Native.KBDLLHOOKSTRUCT data =
+                        (Native.KBDLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(Native.KBDLLHOOKSTRUCT));
+                    int message = wParam.ToInt32();
+                    bool down = message == Native.WM_KEYDOWN || message == Native.WM_SYSKEYDOWN;
+                    if (down)
                     {
-                        Point position = Cursor.Position;
-                        Post(delegate { Complete(position, true); });
-                        return new IntPtr(1);
-                    }
-                    if (data.vkCode == (uint)Keys.Escape)
-                    {
-                        Post(delegate { Complete(Point.Empty, false); });
-                        return new IntPtr(1);
+                        if (data.vkCode == (uint)Keys.CapsLock)
+                        {
+                            Point position = Cursor.Position;
+                            Post(delegate { Complete(position, true); });
+                            return new IntPtr(1);
+                        }
+                        if (data.vkCode == (uint)Keys.Escape)
+                        {
+                            Post(delegate { Complete(Point.Empty, false); });
+                            return new IntPtr(1);
+                        }
                     }
                 }
             }
-            return Native.CallNextHookEx(_hook, nCode, wParam, lParam);
+            catch { }
+            try { return Native.CallNextHookEx(_hook, nCode, wParam, lParam); }
+            catch { return IntPtr.Zero; }
         }
 
         /// <summary>Schedules the UI part outside the hook callback.</summary>
         private static void Post(Action action)
         {
-            Form owner = _owner;
-            if (owner == null || owner.IsDisposed || !owner.IsHandleCreated) return;
-            owner.BeginInvoke(action);
+            try
+            {
+                Form owner = _owner;
+                if (owner == null || owner.IsDisposed || !owner.IsHandleCreated)
+                {
+                    try { action(); } catch { }
+                    return;
+                }
+                owner.BeginInvoke(new Action(delegate
+                {
+                    try { action(); } catch { }
+                }));
+            }
+            catch
+            {
+                try { action(); } catch { }
+            }
         }
 
         /// <summary>Runs the UI part outside the input callback.</summary>
@@ -269,59 +365,83 @@ namespace CapsLockLite
         {
             Form owner = _owner;
             Action<Point> completed = _completed;
-            if (owner == null) return;
-            _owner = null;
-            _completed = null;
-            Uninstall();
-            RestoreWindows();
+            ResetSession();
             if (owner != null && !owner.IsDisposed)
             {
-                owner.Activate();
-                if (owner.Visible) owner.Focus();
+                try
+                {
+                    if (owner.Visible)
+                    {
+                        owner.Activate();
+                        owner.Focus();
+                    }
+                }
+                catch { }
             }
-            if (accepted && completed != null) completed(position);
+            if (accepted && completed != null)
+            {
+                try { completed(position); } catch { }
+            }
         }
 
         private static void RestoreWindows()
         {
-            if (_hidden == null) return;
-            for (int i = 0; i < _hidden.Count; i++)
-            {
-                Form form = _hidden[i];
-                if (form == null || form.IsDisposed) continue;
-                Rectangle bounds = _hiddenBounds[i];
-                if (_hiddenStates[i] == FormWindowState.Maximized)
-                {
-                    form.Show();
-                    form.WindowState = FormWindowState.Maximized;
-                    continue;
-                }
-                if (!form.IsHandleCreated) continue;
-                Native.SetWindowPos(form.Handle, IntPtr.Zero, bounds.X, bounds.Y,
-                    bounds.Width, bounds.Height, Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
-            }
+            List<Form> forms = _hidden;
+            List<Rectangle> bounds = _hiddenBounds;
+            List<FormWindowState> states = _hiddenStates;
             _hidden = null;
             _hiddenBounds = null;
             _hiddenStates = null;
+            if (forms == null || bounds == null || states == null) return;
+            int count = Math.Min(forms.Count, Math.Min(bounds.Count, states.Count));
+            for (int i = 0; i < count; i++)
+            {
+                try
+                {
+                    Form form = forms[i];
+                    if (form == null || form.IsDisposed) continue;
+                    Rectangle b = bounds[i];
+                    if (states[i] == FormWindowState.Maximized)
+                    {
+                        form.Show();
+                        form.WindowState = FormWindowState.Maximized;
+                        continue;
+                    }
+                    if (!form.IsHandleCreated) form.SetBounds(b.X, b.Y, b.Width, b.Height);
+                    else
+                    {
+                        Native.SetWindowPos(form.Handle, IntPtr.Zero, b.X, b.Y,
+                            b.Width, b.Height, Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
+                    }
+                }
+                catch { }
+            }
         }
 
         private static void Uninstall()
         {
-            if (_window != null)
+            CaptureWindow window = _window;
+            bool caps = _capsHotkey, esc = _escHotkey;
+            _capsHotkey = false;
+            _escHotkey = false;
+            _window = null;
+            try
             {
-                if (_capsHotkey) Native.UnregisterHotKey(_window.Handle, CapsHotkeyId);
-                if (_escHotkey) Native.UnregisterHotKey(_window.Handle, EscHotkeyId);
-                _capsHotkey = false;
-                _escHotkey = false;
-                _window.DestroyHandle();
-                _window = null;
+                if (window != null && window.Handle != IntPtr.Zero)
+                {
+                    if (caps) { try { Native.UnregisterHotKey(window.Handle, CapsHotkeyId); } catch { } }
+                    if (esc) { try { Native.UnregisterHotKey(window.Handle, EscHotkeyId); } catch { } }
+                    window.DestroyHandle();
+                }
             }
-            if (_hook != IntPtr.Zero)
-            {
-                Native.UnhookWindowsHookEx(_hook);
-                _hook = IntPtr.Zero;
-            }
+            catch { }
+            IntPtr hook = _hook;
+            _hook = IntPtr.Zero;
             _proc = null;
+            if (hook != IntPtr.Zero)
+            {
+                try { Native.UnhookWindowsHookEx(hook); } catch { }
+            }
         }
 
         /// <summary>Hidden message window that receives WM_HOTKEY.</summary>
@@ -336,20 +456,24 @@ namespace CapsLockLite
 
             protected override void WndProc(ref Message m)
             {
-                if (m.Msg == Native.WM_HOTKEY)
+                try
                 {
-                    int id = m.WParam.ToInt32();
-                    if (id == CapsHotkeyId)
+                    if (m.Msg == Native.WM_HOTKEY)
                     {
-                        MousePointCapture.ConfirmAtCursor();
-                        return;
-                    }
-                    if (id == EscHotkeyId)
-                    {
-                        MousePointCapture.Cancel();
-                        return;
+                        int id = m.WParam.ToInt32();
+                        if (id == CapsHotkeyId)
+                        {
+                            MousePointCapture.ConfirmAtCursor();
+                            return;
+                        }
+                        if (id == EscHotkeyId)
+                        {
+                            MousePointCapture.Cancel();
+                            return;
+                        }
                     }
                 }
+                catch { }
                 base.WndProc(ref m);
             }
         }
@@ -494,14 +618,75 @@ namespace CapsLockLite
         }
 
         /// <summary>Captures a point once the user presses CapsLock.</summary>
+        private Form _captureOwner;
+        private bool _ownCapture;
+
         private void CapturePoint()
         {
+            CancelOwnCapture();
             Form owner = FindForm();
-            MousePointCapture.Begin(owner, delegate(Point position)
+            if (owner == null) return;
+            bool started = MousePointCapture.Begin(owner, delegate(Point position)
             {
+                _ownCapture = false;
+                DetachCaptureOwner();
+                if (IsDisposed || Disposing) return;
                 _x.Value = position.X;
                 _y.Value = position.Y;
             });
+            if (!started) return;
+            _captureOwner = owner;
+            _ownCapture = true;
+            owner.FormClosing += CaptureOwnerFormClosing;
+            owner.FormClosed += CaptureOwnerFormClosed;
+        }
+
+        private void DetachCaptureOwner()
+        {
+            Form owner = _captureOwner;
+            _captureOwner = null;
+            if (owner == null) return;
+            try
+            {
+                owner.FormClosing -= CaptureOwnerFormClosing;
+                owner.FormClosed -= CaptureOwnerFormClosed;
+            }
+            catch { }
+        }
+
+        private void CancelOwnCapture()
+        {
+            Form owner = _captureOwner;
+            bool own = _ownCapture;
+            _ownCapture = false;
+            DetachCaptureOwner();
+            if (own && MousePointCapture.IsActive
+                && (owner == null || ReferenceEquals(MousePointCapture.OwnerForm, owner)))
+            {
+                MousePointCapture.Cancel();
+            }
+        }
+
+        private void CaptureOwnerFormClosing(object sender, FormClosingEventArgs e)
+        {
+            CancelOwnCapture();
+        }
+
+        private void CaptureOwnerFormClosed(object sender, FormClosedEventArgs e)
+        {
+            CancelOwnCapture();
+        }
+
+        protected override void OnHandleDestroyed(EventArgs e)
+        {
+            CancelOwnCapture();
+            base.OnHandleDestroyed(e);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) CancelOwnCapture();
+            base.Dispose(disposing);
         }
 
         protected override void OnResize(EventArgs e)

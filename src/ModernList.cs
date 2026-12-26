@@ -434,25 +434,30 @@ namespace CapsLockLite
             // Rows are clipped to the viewport. Text inside them also passes
             // PreserveGraphicsClipping, because TextRenderer ignores the clip by
             // default and would otherwise paint a half-scrolled row over the header.
-            Region original = g.Clip;
-            g.SetClip(new Rectangle(0, RowTop, Width, ViewportHeight), CombineMode.Intersect);
-            Rectangle rowClip = Rectangle.Intersect(clip, new Rectangle(0, RowTop, Width, ViewportHeight));
-
-            for (int i = first; i <= last; i++)
+            GraphicsState state = g.Save();
+            try
             {
-                if (_dragging && i >= _dragFrom && i < _dragFrom + _dragCount) continue;
-                PaintRow(g, i, rowClip);
-            }
+                g.SetClip(new Rectangle(0, RowTop, Width, ViewportHeight), CombineMode.Intersect);
+                Rectangle rowClip = Rectangle.Intersect(clip, new Rectangle(0, RowTop, Width, ViewportHeight));
 
-            if (_dragging)
-            {
-                PaintDropMarker(g);
-                for (int i = Math.Max(first, _dragFrom); i <= Math.Min(last, _dragFrom + _dragCount - 1); i++)
+                for (int i = first; i <= last; i++)
+                {
+                    if (_dragging && i >= _dragFrom && i < _dragFrom + _dragCount) continue;
                     PaintRow(g, i, rowClip);
-                PaintDragOutline(g);
-            }
+                }
 
-            g.Clip = original;
+                if (_dragging)
+                {
+                    PaintDropMarker(g);
+                    for (int i = Math.Max(first, _dragFrom); i <= Math.Min(last, _dragFrom + _dragCount - 1); i++)
+                        PaintRow(g, i, rowClip);
+                    PaintDragOutline(g);
+                }
+            }
+            finally
+            {
+                g.Restore(state);
+            }
 
             // Header is painted last and is fully opaque, so a partially visible
             // row can never bleed over the column titles.
@@ -704,11 +709,13 @@ namespace CapsLockLite
             EnsureOffsetStorage();
             _dragTarget = _pointer.Y - RowTop + _scroll - _grabWithin;
 
-            int slot = (int)Math.Round(_dragTarget / (float)_rowHeight);
-            // A slot that lands inside the block snaps to the nearer edge, so the
-            // rows never shuffle under the pointer while it sits on the block.
-            if (slot > _dragFrom && slot < _dragFrom + _dragCount)
-                slot = (slot - _dragFrom) * 2 <= _dragCount ? _dragFrom : _dragFrom + _dragCount;
+            int p = (int)Math.Round(_dragTarget / (float)_rowHeight);
+            int maxP = Math.Max(0, _items.Count - _dragCount);
+            if (p < 0) p = 0;
+            if (p > maxP) p = maxP;
+            // Convert the visual start of the floating block into the insertion
+            // slot in the unshifted list; positions after the source skip the block.
+            int slot = p <= _dragFrom ? p : p + _dragCount;
             if (slot < 0) slot = 0;
             if (slot > _items.Count) slot = _items.Count;
 
@@ -1078,12 +1085,12 @@ namespace CapsLockLite
         /// <summary>Aborts a drag; the block glides back instead of jumping.</summary>
         private void CancelDrag()
         {
-            if (!_dragging) return;
-            _dragging = false;
             _pressed = false;
             _pressIndex = -1;
             _pressOnToggle = false;
             Capture = false;
+            if (!_dragging) return;
+            _dragging = false;
             Cursor = Cursors.Default;
             _dragFrom = -1;
             _dragCount = 0;
@@ -1095,6 +1102,10 @@ namespace CapsLockLite
 
         private void StopDrag(bool immediate)
         {
+            _pressed = false;
+            _pressIndex = -1;
+            _pressOnToggle = false;
+            Capture = false;
             if (!_dragging) return;
             _dragging = false;
             Cursor = Cursors.Default;
@@ -1182,11 +1193,21 @@ namespace CapsLockLite
             RaiseSelection();
         }
 
+        protected override bool IsInputKey(Keys keyData)
+        {
+            Keys key = keyData & Keys.KeyCode;
+            if (key == Keys.Up || key == Keys.Down || key == Keys.PageUp || key == Keys.PageDown
+                || key == Keys.Home || key == Keys.End || key == Keys.Enter
+                || key == Keys.Space || key == Keys.Delete) return true;
+            if (key == Keys.Escape && _dragging) return true;
+            return base.IsInputKey(keyData);
+        }
+
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
 
-            if (_items.Count == 0) return;
+            if (_items.Count == 0 && e.KeyCode != Keys.Enter && e.KeyCode != Keys.Space && e.KeyCode != Keys.Delete) return;
 
             if (e.Control && e.KeyCode == Keys.A && _multiSelect)
             {
@@ -1215,50 +1236,66 @@ namespace CapsLockLite
                 case Keys.Up:
                     MoveLead(lead <= 0 ? 0 : lead - 1, extend, keepOthers);
                     e.Handled = true;
+                    e.SuppressKeyPress = true;
                     break;
                 case Keys.Down:
                     MoveLead(lead < 0 ? 0 : Math.Min(_items.Count - 1, lead + 1), extend, keepOthers);
                     e.Handled = true;
+                    e.SuppressKeyPress = true;
                     break;
                 case Keys.PageUp:
                     MoveLead(Math.Max(0, (lead < 0 ? 0 : lead) - page), extend, keepOthers);
                     e.Handled = true;
+                    e.SuppressKeyPress = true;
                     break;
                 case Keys.PageDown:
                     MoveLead(lead < 0 ? 0 : Math.Min(_items.Count - 1, lead + page), extend, keepOthers);
                     e.Handled = true;
+                    e.SuppressKeyPress = true;
                     break;
                 case Keys.Home:
                     MoveLead(0, extend, keepOthers);
                     e.Handled = true;
+                    e.SuppressKeyPress = true;
                     break;
                 case Keys.End:
                     MoveLead(_items.Count - 1, extend, keepOthers);
                     e.Handled = true;
+                    e.SuppressKeyPress = true;
                     break;
                 case Keys.Enter:
                     {
-                        EventHandler h = ItemActivated;
-                        if (h != null) h(this, EventArgs.Empty);
+                        if (_selection.Lead >= 0)
+                        {
+                            EventHandler h = ItemActivated;
+                            if (h != null) h(this, EventArgs.Empty);
+                        }
                         e.Handled = true;
                         e.SuppressKeyPress = true;
                         break;
                     }
                 case Keys.Space:
                     {
-                        _toggleIndex = _selection.Lead;
-                        EventHandler h = ItemToggleRequested;
-                        if (h != null) h(this, EventArgs.Empty);
-                        _toggleIndex = -1;
+                        if (_selection.Lead >= 0)
+                        {
+                            _toggleIndex = _selection.Lead;
+                            EventHandler h = ItemToggleRequested;
+                            try { if (h != null) h(this, EventArgs.Empty); }
+                            finally { _toggleIndex = -1; }
+                        }
                         e.Handled = true;
                         e.SuppressKeyPress = true;
                         break;
                     }
                 case Keys.Delete:
                     {
-                        EventHandler h = ItemDeleteRequested;
-                        if (h != null) h(this, EventArgs.Empty);
+                        if (_selection.Lead >= 0)
+                        {
+                            EventHandler h = ItemDeleteRequested;
+                            if (h != null) h(this, EventArgs.Empty);
+                        }
                         e.Handled = true;
+                        e.SuppressKeyPress = true;
                         break;
                     }
             }

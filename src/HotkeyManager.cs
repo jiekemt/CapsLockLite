@@ -751,6 +751,7 @@ namespace CapsLockLite
             SyntheticLedger.Clear();
             CancelHighOrder();
             ReleaseAllChords();
+            RestoreSuppressedModifiers();
             _mouseHook.Uninstall();
             SyntheticLedger.MouseClaimsActive = false;
             _capsDown = false;
@@ -929,25 +930,23 @@ namespace CapsLockLite
                 // _downKeys so a swallowed repeat leaves no trace: the next real press
                 // must still count as a first press. A key the user is still holding
                 // skips this and keeps its normal auto-repeat handling below.
-                if (!_downKeys.Contains(key) && SyntheticLedger.IsHeldRepeat(key)) return true;
-
-                repeat = !_downKeys.Add(key);
-                if (_passedThroughKeys.Contains(key)) return false;
-
-                if (_swallowedKeys.Contains(key))
+                if (!_downKeys.Contains(key) && SyntheticLedger.IsHeldRepeat(key))
                 {
-                    if (IsOtherPrimaryPassThrough(key))
-                    {
-                        // This key was swallowed before Hold began. Its repeat and
-                        // following up must reach the target and leave no stale mark.
-                        _passedThroughKeys.Add(key);
-                        _swallowedKeys.Remove(key);
-                        return false;
-                    }
-                    // The key was already consumed by the Caps layer and is still held
-                    // after Caps was released. Keep suppressing its auto-repeat.
+                    // OS autorepeat of a key this app injected is not a physical press.
+                    // Remembering it in _swallowedKeys would swallow the user's NEXT real press.
                     return true;
                 }
+
+                repeat = !_downKeys.Add(key);
+                if (_swallowedKeys.Contains(key))
+                {
+                    // Already swallowed before Hold began: keep owning it until its
+                    // physical release so target never gets a half-owned key stream.
+                    // Swallowed wins over passThrough on repeats too.
+                    return true;
+                }
+
+                if (_passedThroughKeys.Contains(key)) return false;
 
                 if (_capsDown)
                 {
@@ -1015,9 +1014,8 @@ namespace CapsLockLite
                 bool swallowed = _swallowedKeys.Remove(key);
                 // A release belonging to a key swallowed before Hold is also handed
                 // back instead of leaving the target with an unmatched key-up.
+                if (swallowed) return true;
                 if (passThrough) return false;
-                if (swallowed)
-                    return true;
                 return false;
             }
 
@@ -1046,7 +1044,6 @@ namespace CapsLockLite
             }
 
             if (_settings == null) return false;
-            if (MousePointCapture.IsActive) return false;
             if (e.IsInjected && !ProcessInjected) return false;
 
             Keys key = e.Key & Keys.KeyCode;
@@ -1056,6 +1053,7 @@ namespace CapsLockLite
                 ReleaseHighOrderForKey(key);
                 if (_passedThroughMouseButtons.Remove(key)) passThrough = true;
             }
+            if (MousePointCapture.IsActive) return false;
             if (e.IsWheel)
             {
                 if (passThrough)
@@ -1068,6 +1066,11 @@ namespace CapsLockLite
                 }
                 if (!_capsDown) return false;
                 return HandleWheel(key, e.Delta);
+            }
+            if (e.IsDown && _swallowedMouseButtons.Contains(key))
+            {
+                // Swallowed down stays owned until its release, even during Hold.
+                return true;
             }
             if (e.IsDown && (_passedThroughMouseButtons.Contains(key) || passThrough))
             {
@@ -1085,7 +1088,7 @@ namespace CapsLockLite
                     // matching press would be a stray click.
                     _downKeys.Remove(key);
                     bool swallowed = _swallowedMouseButtons.Remove(key);
-                    return passThrough ? false : swallowed;
+                    return swallowed;
                 }
                 // A stale swallow mark cannot outlive a new physical press.
                 _swallowedMouseButtons.Remove(key);
@@ -1143,7 +1146,7 @@ namespace CapsLockLite
                     ConfigStore.Log("Caps 层吞下了自己发出的鼠标抬起：" + KeyText.FormatKey(key)
                         + "，目标窗口的该按钮会保持按下。");
                 }
-                return passThrough ? false : swallow;
+                return swallow;
             }
 
             return false;

@@ -44,6 +44,7 @@ namespace CapsLockLite
         private static string _probeError = "";
 
         private IntPtr _context = IntPtr.Zero;
+        private readonly object _sendGate = new object();
 
         public string Name
         {
@@ -141,35 +142,53 @@ namespace CapsLockLite
 
         private void DestroyContext()
         {
-            if (_context == IntPtr.Zero) return;
-            try { InterceptionNative.DestroyContext(_context); }
-            catch { }
-            _context = IntPtr.Zero;
+            lock (_sendGate)
+            {
+                IntPtr ctx = _context;
+                if (ctx == IntPtr.Zero) return;
+                _context = IntPtr.Zero;
+                try { InterceptionNative.DestroyContext(ctx); }
+                catch { }
+            }
         }
 
         public bool SendStrokes(IList<InputStroke> strokes)
         {
             if (strokes == null || strokes.Count == 0) return true;
-            if (_context == IntPtr.Zero) return false;
+            return SendStrokesCount(strokes) == strokes.Count;
+        }
 
-            InterceptionNative.KeyStroke[] buffer = new InterceptionNative.KeyStroke[strokes.Count];
-            for (int i = 0; i < strokes.Count; i++)
+        /// <summary>
+        /// Returns how many strokes the driver accepted (0 when none sent or any key
+        /// cannot be expressed). Lets InputPipeline retry only the unsent tail.
+        /// </summary>
+        internal int SendStrokesCount(IList<InputStroke> strokes)
+        {
+            if (strokes == null || strokes.Count == 0) return 0;
+            lock (_sendGate)
             {
-                ushort code;
-                ushort state;
-                if (!ToKeyStroke(strokes[i].Key, strokes[i].Down, out code, out state)) return false;
-                buffer[i].Code = code;
-                buffer[i].State = state;
-            }
-            try
-            {
-                return InterceptionNative.SendKeys(_context, KeyboardDevice, buffer, (uint)buffer.Length)
-                    == buffer.Length;
-            }
-            catch (Exception ex)
-            {
-                ConfigStore.Log("Interception 发送按键失败：" + ex.Message);
-                return false;
+                if (_context == IntPtr.Zero) return 0;
+
+                InterceptionNative.KeyStroke[] buffer = new InterceptionNative.KeyStroke[strokes.Count];
+                for (int i = 0; i < strokes.Count; i++)
+                {
+                    ushort code;
+                    ushort state;
+                    if (!ToKeyStroke(strokes[i].Key, strokes[i].Down, out code, out state)) return 0;
+                    buffer[i].Code = code;
+                    buffer[i].State = state;
+                }
+                try
+                {
+                    int sent = InterceptionNative.SendKeys(_context, KeyboardDevice, buffer, (uint)buffer.Length);
+                    if (sent < 0) return 0;
+                    return sent > buffer.Length ? buffer.Length : sent;
+                }
+                catch (Exception ex)
+                {
+                    ConfigStore.Log("Interception 发送按键失败：" + ex.Message);
+                    return 0;
+                }
             }
         }
 
@@ -208,7 +227,6 @@ namespace CapsLockLite
 
         public bool SendMouseButton(Keys key, bool up)
         {
-            if (_context == IntPtr.Zero) return false;
             ushort state;
             switch (key & Keys.KeyCode)
             {
@@ -230,25 +248,28 @@ namespace CapsLockLite
         public bool SendWheel(int delta)
         {
             if (delta == 0) return true;
-            if (_context == IntPtr.Zero) return false;
             return SendMouseStroke(MouseWheel, (short)delta);
         }
 
         private bool SendMouseStroke(ushort state, short rolling)
         {
-            InterceptionNative.MouseStroke stroke = new InterceptionNative.MouseStroke();
-            stroke.State = state;
-            stroke.Rolling = rolling;
-            InterceptionNative.MouseStroke[] one = new InterceptionNative.MouseStroke[1];
-            one[0] = stroke;
-            try
+            lock (_sendGate)
             {
-                return InterceptionNative.SendMouse(_context, MouseDevice, one, 1) == 1;
-            }
-            catch (Exception ex)
-            {
-                ConfigStore.Log("Interception 发送鼠标事件失败：" + ex.Message);
-                return false;
+                if (_context == IntPtr.Zero) return false;
+                InterceptionNative.MouseStroke stroke = new InterceptionNative.MouseStroke();
+                stroke.State = state;
+                stroke.Rolling = rolling;
+                InterceptionNative.MouseStroke[] one = new InterceptionNative.MouseStroke[1];
+                one[0] = stroke;
+                try
+                {
+                    return InterceptionNative.SendMouse(_context, MouseDevice, one, 1) == 1;
+                }
+                catch (Exception ex)
+                {
+                    ConfigStore.Log("Interception 发送鼠标事件失败：" + ex.Message);
+                    return false;
+                }
             }
         }
 

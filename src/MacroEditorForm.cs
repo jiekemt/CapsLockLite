@@ -687,6 +687,7 @@ namespace CapsLockLite
     /// <summary>Edits one macro step: action (changeable), parameter, delay, count.</summary>
     internal sealed class MacroStepForm : MotionForm
     {
+        private readonly MacroStep _original;
         private readonly MacroStep _step;
         private ActionDef _def;
 
@@ -704,7 +705,7 @@ namespace CapsLockLite
         private MNumberBox _hold;
         private Label _holdUnit;
         private Label _holdHint;
-        private const string HoldHintText = "按下后立即发送首次按下；按住期间每 33ms 再发一次按下，结束时抬起。鼠标左/中/右键相同，仅修饰键与滚轮不连发。";
+        private const string HoldHintText = "按下后立即发出。键盘主键按住期间约每 33ms 再按一次，结束时抬起；鼠标左/中/右键只在开始时按下一次，保持到时长结束后抬起，不重复发送。修饰键与滚轮不连发。";
         private Label _mainKeyLabel;
         private MToggle _mainKeyToggle;
         private bool _holdTouched;
@@ -727,8 +728,9 @@ namespace CapsLockLite
 
         public MacroStepForm(MacroStep step, ActionDef def, bool isNew)
         {
-            _step = step;
-            _def = def ?? ActionCatalog.Get(step.Action);
+            _original = step ?? new MacroStep();
+            _step = _original.Clone();
+            _def = def ?? ActionCatalog.Get(_step.Action);
 
             AutoScaleMode = AutoScaleMode.None;
             Font = Theme.Body;
@@ -875,6 +877,8 @@ namespace CapsLockLite
             _delay.Value = Math.Max(0, _step.DelayMs);
             _count.Value = Math.Max(1, _step.Count);
             StartPosition = FormStartPosition.CenterParent;
+            FormClosing += delegate { MousePointCapture.CancelForOwner(this); };
+            FormClosed += delegate { MousePointCapture.CancelForOwner(this); };
         }
 
         private int _headerTop;
@@ -1183,6 +1187,13 @@ namespace CapsLockLite
             string note = _noteBox.Text == null ? "" : _noteBox.Text.Trim();
             _step.Note = note.Length > 60 ? note.Substring(0, 60) : note;
             _step.Action = _def.Id;
+            _original.Action = _step.Action;
+            _original.Param = _step.Param;
+            _original.Note = _step.Note;
+            _original.DelayMs = _step.DelayMs;
+            _original.Count = _step.Count;
+            _original.HoldMs = _step.HoldMs;
+            _original.MainKeyEnabled = _step.MainKeyEnabled;
             DialogResult = DialogResult.OK;
             Close();
         }
@@ -1205,7 +1216,8 @@ namespace CapsLockLite
                 // focused button keeps Enter semantics, and the default action runs
                 // when nothing more specific is focused.
                 if (ActiveControl is MNumberBox || ActiveControl is MKeyComboField
-                    || ActiveControl is MKeyCapture) return false;
+                    || ActiveControl is MKeyCapture || ActiveControl is MComboBox
+                    || ActiveControl is MChipToggle) return false;
                 MButton button = ActiveControl as MButton;
                 if (button != null) { button.PerformClick(); return true; }
                 Accept();

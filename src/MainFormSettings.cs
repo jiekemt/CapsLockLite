@@ -369,8 +369,9 @@ namespace CapsLockLite
             if (!MDialog.Confirm(this, "卸载注入驱动", message, "下载并卸载", "取消"))
                 return;
 
-            // Stop the engine first: its context still points at the driver being removed.
-            PauseEngine();
+            // Keep hooks running during download; pause only right before the
+            // elevated installer runs on the verified, extracted package.
+            StopRunningMacros();
             BeginDriverChange("正在卸载…", "正在下载并卸载驱动，请保持窗口打开。",
                 "正在下载 Interception 安装包…");
 
@@ -380,6 +381,11 @@ namespace CapsLockLite
                 {
                     if (stage == null) return;
                     PostToUi(delegate { ShowStatus(stage, MInfoSeverity.Info); });
+                }, delegate
+                {
+                    if (InvokeRequired)
+                        Invoke(new Action(delegate { StopRunningMacros(); PauseEngine(); }));
+                    else { StopRunningMacros(); PauseEngine(); }
                 });
                 PostToUi(delegate { DriverUninstallFinished(error); });
             });
@@ -492,27 +498,38 @@ namespace CapsLockLite
             _startupToggle.Size = new Size(Theme.S(40), Theme.S(20));
             _startupToggle.CheckedChanged += delegate
             {
-                if (_syncing) return;
+                if (_syncing || _startupOpBusy) return;
                 bool enabled = _startupToggle.Checked;
                 bool previous = _settings.RunAtStartup;
-                bool applied;
-                PauseEngine();
-                try { applied = StartupManager.Apply(enabled, _settings.StartMinimized); }
-                finally { ResumeEngine(); }
-                if (!applied)
-                {
-                    // Failure changes nothing: turning off must not uncheck a task
-                    // that is still registered, and enabling must stay unchecked.
-                    _settings.RunAtStartup = previous;
-                    _syncing = true;
-                    _startupToggle.Checked = previous;
-                    _syncing = false;
-                    SaveQuiet();
-                    ShowStatus("无法" + (enabled ? "创建" : "关闭") + "计划任务开机启动：" + StartupManager.LastError, MInfoSeverity.Error);
-                    return;
-                }
+                AppSettings operationSettings = _settings;
                 _settings.RunAtStartup = enabled;
+                // Persist the user's intent before a slow/elevated operation. If the
+                // app exits while the worker is waiting, the next launch still knows
+                // what state was requested; a confirmed failure rolls it back below.
                 SaveQuiet();
+                RunStartupOnBackground(delegate
+                {
+                    bool applied = StartupManager.Apply(enabled, _settings.StartMinimized);
+                    if (!applied) throw new InvalidOperationException(StartupManager.LastError ?? "未知错误");
+                }, delegate(string error)
+                {
+                    if (!string.IsNullOrEmpty(error))
+                    {
+                        // A reload/import may have replaced settings while this worker
+                        // ran. Never roll its choices back to this older operation's state.
+                        if (ReferenceEquals(_settings, operationSettings))
+                        {
+                            _settings.RunAtStartup = previous;
+                            _syncing = true;
+                            try { _startupToggle.Checked = previous; }
+                            finally { _syncing = false; }
+                            SaveQuiet();
+                        }
+                        ShowStatus("无法" + (enabled ? "创建" : "关闭") + "计划任务开机启动：" + error, MInfoSeverity.Error);
+                        return;
+                    }
+                    SaveQuiet();
+                });
             };
             y = AddRow(card, "开机自动启动", "登录 Windows 后由计划任务自动运行，只影响当前用户，使用普通权限。", _startupToggle, y);
 
@@ -520,24 +537,36 @@ namespace CapsLockLite
             _minimizedToggle.Size = new Size(Theme.S(40), Theme.S(20));
             _minimizedToggle.CheckedChanged += delegate
             {
-                if (_syncing) return;
+                if (_syncing || _startupOpBusy) return;
                 bool next = _minimizedToggle.Checked;
                 bool previous = _settings.StartMinimized;
                 if (next == previous) return;
                 if (_settings.RunAtStartup)
                 {
-                    bool applied;
-                    PauseEngine();
-                    try { applied = StartupManager.Apply(true, next); }
-                    finally { ResumeEngine(); }
-                    if (!applied)
+                    AppSettings operationSettings = _settings;
+                    _settings.StartMinimized = next;
+                    SaveQuiet();
+                    RunStartupOnBackground(delegate
                     {
-                        _syncing = true;
-                        _minimizedToggle.Checked = previous;
-                        _syncing = false;
-                        ShowStatus("无法更新计划任务的启动参数：" + StartupManager.LastError, MInfoSeverity.Error);
-                        return;
-                    }
+                        if (!StartupManager.Apply(true, next))
+                            throw new InvalidOperationException(StartupManager.LastError ?? "未知错误");
+                    }, delegate(string error)
+                    {
+                        if (!string.IsNullOrEmpty(error))
+                        {
+                            if (ReferenceEquals(_settings, operationSettings))
+                            {
+                                _settings.StartMinimized = previous;
+                                _syncing = true;
+                                try { _minimizedToggle.Checked = previous; }
+                                finally { _syncing = false; }
+                                SaveQuiet();
+                            }
+                            ShowStatus("无法更新计划任务的启动参数：" + error, MInfoSeverity.Error);
+                        }
+                        else SaveQuiet();
+                    });
+                    return;
                 }
                 _settings.StartMinimized = next;
                 SaveQuiet();

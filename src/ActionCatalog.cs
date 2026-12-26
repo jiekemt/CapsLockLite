@@ -105,20 +105,34 @@ namespace CapsLockLite
 
         public static ActionDef ForPlugin(string pluginId, IPluginAction action, string fullId)
         {
+            string category = SafeRead(delegate { return action.Category; }, "插件");
+            string name = SafeRead(delegate { return action.Name; }, null);
+            string idFallback = SafeRead(delegate { return action.Id; }, null);
+            string description = SafeRead(delegate { return action.Description; }, "");
+            ActionParamKind kind = SafeRead(delegate { return action.ParamKind; }, ActionParamKind.None);
+            string defaultParam = SafeRead(delegate { return action.DefaultParam; }, "");
+            bool repeatable = SafeRead(delegate { return action.Repeatable; }, false);
+
             ActionDef def = new ActionDef(fullId,
-                string.IsNullOrEmpty(action.Category) ? "插件" : action.Category,
-                string.IsNullOrEmpty(action.Name) ? (action.Id ?? fullId) : action.Name,
-                action.Description == null ? "" : action.Description,
-                action.ParamKind,
-                action.DefaultParam == null ? "" : action.DefaultParam,
-                action.Repeatable);
+                string.IsNullOrEmpty(category) ? "插件" : category,
+                string.IsNullOrEmpty(name) ? (idFallback ?? fullId) : name,
+                description ?? "",
+                kind,
+                defaultParam ?? "",
+                repeatable);
             def.IsPlugin = true;
             def.PluginId = pluginId;
             def.PluginAction = action;
-            if (action.ParamKind == ActionParamKind.Select)
+            if (kind == ActionParamKind.Select)
                 def.UseChoices(action as IPluginParamChoices);
             def.UsePresentation(action as IPluginActionPresentation);
             return def;
+        }
+
+        private static T SafeRead<T>(Func<T> read, T fallback)
+        {
+            try { T value = read(); return value == null ? fallback : value; }
+            catch { return fallback; }
         }
 
         /// <summary>
@@ -291,6 +305,7 @@ namespace CapsLockLite
         /// <summary>Every macro action id starts with this prefix.</summary>
         public const string MacroIdPrefix = "macro.";
 
+        private static readonly object _gate = new object();
         private static readonly List<ActionDef> _actions = BuildActions();
         private static readonly Dictionary<string, ActionDef> _byId = BuildIndex();
 
@@ -311,7 +326,8 @@ namespace CapsLockLite
 
         public static bool Contains(string id)
         {
-            return !string.IsNullOrEmpty(id) && _byId.ContainsKey(id);
+            if (string.IsNullOrEmpty(id)) return false;
+            lock (_gate) return _byId.ContainsKey(id);
         }
 
         /// <summary>
@@ -324,31 +340,62 @@ namespace CapsLockLite
             List<ActionDef> registered = new List<ActionDef>();
             if (actions == null) return registered;
 
+            List<string> localErrors = new List<string>();
+            List<ActionDef> defs = new List<ActionDef>();
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < actions.Count; i++)
             {
-                IPluginAction action = actions[i];
-                if (action == null)
+                try
                 {
-                    if (errors != null) errors.Add("插件包含空动作。");
-                    continue;
+                    IPluginAction action = actions[i];
+                    string actionId = action == null ? null : action.Id;
+                    if (string.IsNullOrWhiteSpace(actionId))
+                        throw new InvalidOperationException("动作 Id 为空。");
+                    string fullId = PluginIdPrefix + pluginId + "." + actionId;
+                    if (!seen.Add(fullId))
+                        throw new InvalidOperationException("插件内部动作 ID 重复：" + actionId);
+                    ActionDef def = ActionDef.ForPlugin(pluginId, action, fullId);
+                    defs.Add(def);
                 }
-                string fullId = PluginIdPrefix + pluginId + "." + action.Id;
-                if (Contains(fullId))
+                catch (Exception ex)
                 {
-                    if (errors != null) errors.Add("动作 ID 已被占用：" + fullId);
-                    continue;
+                    localErrors.Add("插件动作定义无效：" + ex.Message);
                 }
-                ActionDef def = ActionDef.ForPlugin(pluginId, action, fullId);
-                _actions.Add(def);
-                _byId[fullId] = def;
-                _missing.Remove(fullId);
-                registered.Add(def);
+            }
+
+            lock (_gate)
+            {
+                for (int i = 0; i < defs.Count; i++)
+                {
+                    string fullId = defs[i].Id;
+                    if (_byId.ContainsKey(fullId))
+                        localErrors.Add("动作 ID 已被占用：" + fullId);
+                }
+                if (localErrors.Count > 0)
+                {
+                    if (errors != null) foreach (string err in localErrors) errors.Add(err);
+                    return registered;   // all-or-nothing: nothing committed for this call
+                }
+
+                foreach (ActionDef def in defs)
+                {
+                    string fullId = def.Id;
+                    _actions.Add(def);
+                    _byId[fullId] = def;
+                    _missing.Remove(fullId);
+                    registered.Add(def);
+                }
             }
             return registered;
         }
 
         /// <summary>Removes every plugin action; used before a reload.</summary>
         public static void UnregisterPluginActions()
+        {
+            lock (_gate) UnregisterPluginActionsLocked();
+        }
+
+        private static void UnregisterPluginActionsLocked()
         {
             for (int i = _actions.Count - 1; i >= 0; i--)
             {
@@ -369,22 +416,35 @@ namespace CapsLockLite
         /// </summary>
         public static void RegisterMacros(IList<Macro> macros)
         {
-            UnregisterMacroActions();
-            if (macros == null) return;
-            for (int i = 0; i < macros.Count; i++)
+            List<ActionDef> defs = new List<ActionDef>();
+            if (macros != null)
             {
-                Macro macro = macros[i];
-                if (macro == null || string.IsNullOrEmpty(macro.Id)) continue;
-                string fullId = MacroIdPrefix + macro.Id;
-                if (_byId.ContainsKey(fullId)) continue;
-                ActionDef def = ActionDef.ForMacro(fullId, macro.Name, macro.StepCount, macro.IsHighOrder);
-                _actions.Add(def);
-                _byId[fullId] = def;
-                _missing.Remove(fullId);
+                for (int i = 0; i < macros.Count; i++)
+                {
+                    Macro macro = macros[i];
+                    if (macro == null || string.IsNullOrEmpty(macro.Id)) continue;
+                    string fullId = MacroIdPrefix + macro.Id;
+                    defs.Add(ActionDef.ForMacro(fullId, macro.Name, macro.StepCount, macro.IsHighOrder));
+                }
+            }
+            // Atomic swap under one lock: hook threads never observe the gap between
+            // unregistering old macros and registering new ones.
+            lock (_gate)
+            {
+                UnregisterMacroActionsLocked();
+                for (int i = 0; i < defs.Count; i++)
+                {
+                    ActionDef def = defs[i];
+                    string fullId = def.Id;
+                    if (_byId.ContainsKey(fullId)) continue;
+                    _actions.Add(def);
+                    _byId[fullId] = def;
+                    _missing.Remove(fullId);
+                }
             }
         }
 
-        private static void UnregisterMacroActions()
+        private static void UnregisterMacroActionsLocked()
         {
             for (int i = _actions.Count - 1; i >= 0; i--)
             {
@@ -400,49 +460,55 @@ namespace CapsLockLite
 
         public static IList<ActionDef> All
         {
-            get { return _actions; }
+            get { lock (_gate) return new List<ActionDef>(_actions); }
         }
 
         public static IList<string> Categories
         {
             get
             {
-                List<string> list = new List<string>();
-                foreach (ActionDef d in _actions)
+                lock (_gate)
                 {
-                    if (!list.Contains(d.Category)) list.Add(d.Category);
+                    List<string> list = new List<string>();
+                    foreach (ActionDef d in _actions)
+                    {
+                        if (!list.Contains(d.Category)) list.Add(d.Category);
+                    }
+                    return list;
                 }
-                return list;
             }
         }
 
         public static ActionDef Get(string id)
         {
-            ActionDef def;
-            if (id != null && _byId.TryGetValue(id, out def)) return def;
+            lock (_gate)
+            {
+                ActionDef def;
+                if (id != null && _byId.TryGetValue(id, out def)) return def;
 
-            // A plugin action that is not installed right now still has to keep a
-            // stable definition, otherwise loading a config would rewrite it to
-            // "none" and silently destroy the user's shortcut.
-            if (IsPluginActionId(id))
-            {
-                if (!_missing.TryGetValue(id, out def))
+                // A plugin action that is not installed right now still has to keep a
+                // stable definition, otherwise loading a config would rewrite it to
+                // "none" and silently destroy the user's shortcut.
+                if (IsPluginActionId(id))
                 {
-                    def = ActionDef.ForMissing(id);
-                    _missing[id] = def;
+                    if (!_missing.TryGetValue(id, out def))
+                    {
+                        def = ActionDef.ForMissing(id);
+                        _missing[id] = def;
+                    }
+                    return def;
                 }
-                return def;
-            }
-            if (IsMacroActionId(id))
-            {
-                if (!_missing.TryGetValue(id, out def))
+                if (IsMacroActionId(id))
                 {
-                    def = ActionDef.ForMissingMacro(id);
-                    _missing[id] = def;
+                    if (!_missing.TryGetValue(id, out def))
+                    {
+                        def = ActionDef.ForMissingMacro(id);
+                        _missing[id] = def;
+                    }
+                    return def;
                 }
-                return def;
+                return _byId[None];
             }
-            return _byId[None];
         }
 
         public static bool IsRepeatable(string id)

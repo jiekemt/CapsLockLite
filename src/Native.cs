@@ -10,6 +10,12 @@ namespace CapsLockLite
 {
     internal static class Native
     {
+        [DllImport("kernel32.dll", EntryPoint = "GetTickCount64")]
+        private static extern ulong GetTickCount64Native();
+
+        /// <summary>64-bit monotonic uptime in milliseconds (.NET Framework 4 has no Environment.TickCount64).</summary>
+        public static long NowMs() { return (long)GetTickCount64Native(); }
+
         public const int WH_KEYBOARD_LL = 13;
         public const int WH_MOUSE_LL = 14;
 
@@ -567,10 +573,12 @@ namespace CapsLockLite
             return SendInput(2, inputs, Marshal.SizeOf(typeof(INPUT))) == 2;
         }
 
-        public static void SendUnicodeText(string text)
+        public static bool SendUnicodeText(string text)
+        // placeholder-keep
         {
-            if (string.IsNullOrEmpty(text)) return;
+            if (string.IsNullOrEmpty(text)) return true;
             List<INPUT> batch = new List<INPUT>();
+            bool allOk = true;
             foreach (char c in text)
             {
                 if (c == '\r') continue;
@@ -593,15 +601,18 @@ namespace CapsLockLite
                 if (batch.Count >= 64)
                 {
                     INPUT[] chunk = batch.ToArray();
-                    SendInput((uint)chunk.Length, chunk, Marshal.SizeOf(typeof(INPUT)));
+                    if (SendInput((uint)chunk.Length, chunk, Marshal.SizeOf(typeof(INPUT))) != (uint)chunk.Length)
+                        allOk = false;
                     batch.Clear();
                 }
             }
             if (batch.Count > 0)
             {
                 INPUT[] chunk = batch.ToArray();
-                SendInput((uint)chunk.Length, chunk, Marshal.SizeOf(typeof(INPUT)));
+                if (SendInput((uint)chunk.Length, chunk, Marshal.SizeOf(typeof(INPUT))) != (uint)chunk.Length)
+                    allOk = false;
             }
+            return allOk;
         }
 
         public static void ToggleCapsLock()
@@ -613,6 +624,20 @@ namespace CapsLockLite
     internal static class WindowTools
     {
         private static readonly HashSet<IntPtr> _transparent = new HashSet<IntPtr>();
+        private static readonly Dictionary<IntPtr, int> _addedLayered = new Dictionary<IntPtr, int>();
+
+        [DllImport("user32.dll")]
+        private static extern bool IsWindow(IntPtr hWnd);
+
+        private static void PruneDeadWindows()
+        {
+            List<IntPtr> dead = new List<IntPtr>();
+            foreach (IntPtr hwnd in _transparent) if (!IsWindow(hwnd)) dead.Add(hwnd);
+            for (int i = 0; i < dead.Count; i++) _transparent.Remove(dead[i]);
+            dead.Clear();
+            foreach (KeyValuePair<IntPtr, int> kv in _addedLayered) if (!IsWindow(kv.Key)) dead.Add(kv.Key);
+            for (int i = 0; i < dead.Count; i++) _addedLayered.Remove(dead[i]);
+        }
 
         public static IntPtr GetActiveWindow()
         {
@@ -630,21 +655,39 @@ namespace CapsLockLite
 
         public static bool ToggleTransparency(IntPtr hwnd)
         {
-            if (hwnd == IntPtr.Zero) return false;
+            PruneDeadWindows();
+            if (hwnd == IntPtr.Zero || !IsWindow(hwnd)) return false;
             int ex = Native.GetWindowLong(hwnd, Native.GWL_EXSTYLE);
             if ((ex & Native.WS_EX_LAYERED) == 0)
             {
                 Native.SetWindowLong(hwnd, Native.GWL_EXSTYLE, ex | Native.WS_EX_LAYERED);
                 ex = Native.GetWindowLong(hwnd, Native.GWL_EXSTYLE);
                 if ((ex & Native.WS_EX_LAYERED) == 0) return false;
+                _addedLayered[hwnd] = ex & ~Native.WS_EX_LAYERED;
             }
 
             bool currently = _transparent.Contains(hwnd);
-            byte alpha = currently ? (byte)255 : (byte)210;
-            if (!Native.SetLayeredWindowAttributes(hwnd, 0, alpha, Native.LWA_ALPHA))
+            if (currently)
+            {
+                // Restore full opacity first, then drop only WS_EX_LAYERED when we
+                // were the ones who added it (other style bits stay untouched).
+                if (!Native.SetLayeredWindowAttributes(hwnd, 0, 255, Native.LWA_ALPHA))
+                    return false;
+                if (_addedLayered.ContainsKey(hwnd))
+                {
+                    int cur = Native.GetWindowLong(hwnd, Native.GWL_EXSTYLE);
+                    Native.SetWindowLong(hwnd, Native.GWL_EXSTYLE, cur & ~Native.WS_EX_LAYERED);
+                    _addedLayered.Remove(hwnd);
+                }
+                _transparent.Remove(hwnd);
+                Native.SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0,
+                    Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | 0x0020);
+                return true;
+            }
+
+            if (!Native.SetLayeredWindowAttributes(hwnd, 0, 210, Native.LWA_ALPHA))
                 return false;
-            if (currently) _transparent.Remove(hwnd);
-            else _transparent.Add(hwnd);
+            _transparent.Add(hwnd);
             return true;
         }
 

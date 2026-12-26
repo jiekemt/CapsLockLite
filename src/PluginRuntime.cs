@@ -89,6 +89,9 @@ namespace CapsLockLite
         public bool Imported { get; set; }
 
         public bool Trusted { get; set; }
+
+        /// <summary>True only when TrustImports reloaded and this source is running.</summary>
+        public bool Loaded { get; set; }
         public string Error { get; set; }
 
         public PluginImportResult()
@@ -152,6 +155,8 @@ namespace CapsLockLite
         private static readonly object _sync = new object();
         private static bool _initialized;
         private static PluginDispatcher _dispatcher;
+        private static int _lifecycleGeneration;
+        private static bool _shuttingDown;
 
         public static IList<PluginStatus> Plugins { get { return _plugins; } }
 
@@ -200,8 +205,12 @@ namespace CapsLockLite
         /// <summary>Initializes the plugin subsystem and loads trusted plugins.</summary>
         public static void Initialize()
         {
-            if (_initialized) return;
-            _initialized = true;
+            lock (_sync)
+            {
+                if (_initialized) return;
+                _initialized = true;
+                _shuttingDown = false;
+            }
             AppDomain.CurrentDomain.AssemblyResolve += ResolveHostAssembly;
             Reload();
         }
@@ -209,6 +218,11 @@ namespace CapsLockLite
         /// <summary>Releases plugin instances and the dedicated plugin thread.</summary>
         public static void Shutdown()
         {
+            lock (_sync)
+            {
+                _lifecycleGeneration++;
+                _shuttingDown = true;
+            }
             DisposePlugins();
             ActionCatalog.UnregisterPluginActions();
             lock (_sync)
@@ -217,8 +231,12 @@ namespace CapsLockLite
                 _plugins.Clear();
             }
 
-            PluginDispatcher dispatcher = _dispatcher;
-            _dispatcher = null;
+            PluginDispatcher dispatcher;
+            lock (_sync)
+            {
+                dispatcher = _dispatcher;
+                _dispatcher = null;
+            }
             if (dispatcher != null)
             {
                 try { dispatcher.Dispose(); }
@@ -229,6 +247,11 @@ namespace CapsLockLite
         /// <summary>Recompiles every trusted plugin file and rebuilds the registry.</summary>
         public static void Reload()
         {
+            lock (_sync)
+            {
+                _lifecycleGeneration++;
+                _shuttingDown = false;
+            }
             DisposePlugins();
             ActionCatalog.UnregisterPluginActions();
             lock (_sync)
@@ -241,6 +264,8 @@ namespace CapsLockLite
             try
             {
                 Directory.CreateDirectory(PluginDirectory);
+                ConfigStore.EnsurePrivateDirectoryAcl(ConfigStore.ConfigDirectory);
+                ConfigStore.EnsurePrivateDirectoryAcl(PluginDirectory);
                 LoadTrustStore();
                 CleanBuildDirectory();
                 CleanImportDirectory();
@@ -264,6 +289,8 @@ namespace CapsLockLite
             }
 
             List<string> files = FindPluginFiles(PluginDirectory);
+            List<string> pendingFiles = FindTrustedPendingFiles();
+            if (pendingFiles.Count > 0) files.InsertRange(0, pendingFiles);
             HashSet<string> pluginIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             HashSet<string> actionIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -271,6 +298,19 @@ namespace CapsLockLite
             {
                 string file = files[i];
                 if (!File.Exists(file)) continue;
+                bool alreadyLoadedPath = false;
+                lock (_sync)
+                {
+                    for (int p = 0; p < _plugins.Count; p++)
+                    {
+                        if (string.Equals(_plugins[p].FilePath, file, StringComparison.OrdinalIgnoreCase))
+                        {
+                            alreadyLoadedPath = true;
+                            break;
+                        }
+                    }
+                }
+                if (alreadyLoadedPath) continue;
 
                 try
                 {
@@ -300,11 +340,16 @@ namespace CapsLockLite
 
                 if (!_trustedHashes.Contains(hash))
                 {
-                    PluginStatus untrusted = UntrustedStatus(file);
-                    untrusted.Hash = hash;
-                    untrusted.Error = "插件未信任：请先阅读源码，再在插件页右键该插件并选择“信任此插件…”。";
-                    _plugins.Add(untrusted);
-                    continue;
+                    bool trustedNow;
+                    lock (_sync) trustedNow = _trustedHashes.Contains(hash);
+                    if (!trustedNow)
+                    {
+                        PluginStatus untrusted = UntrustedStatus(file);
+                        untrusted.Hash = hash;
+                        untrusted.Error = "插件未信任：请先阅读源码，再在插件页右键该插件并选择“信任此插件…”。";
+                        lock (_sync) _plugins.Add(untrusted);
+                        continue;
+                    }
                 }
 
                 PluginStatus status;
@@ -319,7 +364,7 @@ namespace CapsLockLite
                     status.Hash = hash;
                     status.Error = "插件加载失败：" + Describe(ex);
                 }
-                _plugins.Add(status);
+                lock (_sync) _plugins.Add(status);
                 if (!status.IsLoaded)
                 {
                     ConfigStore.Log("插件加载失败：" + status.FilePath + " - " + status.Error);
@@ -333,16 +378,31 @@ namespace CapsLockLite
         /// Queues a plugin action on the dedicated STA thread. Returns false when
         /// the thread could not be created; the caller should report that.
         /// </summary>
-        public static bool Dispatch(KeyMapping mapping, IAppHost host)
+        public static bool Dispatch(KeyMapping mapping, IAppHost host, Action completed = null)
         {
             if (mapping == null) return false;
+            int generation;
+            lock (_sync)
+            {
+                if (_shuttingDown) return false;
+                generation = _lifecycleGeneration;
+            }
             PluginDispatcher dispatcher = EnsureDispatcher();
             if (dispatcher == null)
             {
                 ReportStatus(host, "插件执行线程不可用，动作未执行。", true);
                 return false;
             }
-            bool posted = dispatcher.Post(delegate { Execute(mapping, host); });
+            bool posted = dispatcher.Post(delegate
+            {
+                try
+                {
+                    bool current;
+                    lock (_sync) current = generation == _lifecycleGeneration && !_shuttingDown;
+                    if (current) Execute(mapping, host);
+                }
+                finally { if (completed != null) completed(); }
+            });
             if (!posted)
                 ReportStatus(host, "插件动作队列已满或执行线程已停止，动作未执行。", true);
             return posted;
@@ -386,7 +446,7 @@ namespace CapsLockLite
         internal static PluginStatus LoadForTest(string path)
         {
             string hash = ComputeHash(path);
-            _trustedHashes.Add(hash);
+            lock (_sync) _trustedHashes.Add(hash);
             return LoadFile(path, hash,
                 new HashSet<string>(StringComparer.OrdinalIgnoreCase),
                 new HashSet<string>(StringComparer.OrdinalIgnoreCase), true);
@@ -453,23 +513,67 @@ namespace CapsLockLite
             return results;
         }
 
-        /// <summary>Adds the staged hashes to the trust store and loads them.</summary>
+        /// <summary>
+        /// Adds the staged hashes to the trust store, promotes the staged files
+        /// out of .pending and reloads them. Returns false only when the trust
+        /// store itself could not be saved. Per-file outcomes are written to
+        /// result.Loaded / result.Error / result.FilePath after the reload.
+        /// </summary>
         public static bool TrustImports(IList<PluginImportResult> results)
         {
             if (!ConfigStore.IsConfigDirectoryPrivate) return false;
-            bool changed = false;
+            HashSet<string> next = SnapshotTrustedHashes();
+            List<PluginImportResult> accepted = new List<PluginImportResult>();
             if (results != null)
             {
                 for (int i = 0; i < results.Count; i++)
                 {
                     PluginImportResult result = results[i];
                     if (result == null || !result.Imported || string.IsNullOrEmpty(result.Hash)) continue;
-                    if (_trustedHashes.Add(result.Hash)) changed = true;
-                    result.Trusted = true;
+                    next.Add(result.Hash);
+                    accepted.Add(result);
                 }
             }
-            if (changed && !SaveTrustStore()) return false;
+            if (!SaveTrustStore(next)) return false;
+            ApplyTrustedHashes(next);
+            for (int i = 0; i < accepted.Count; i++)
+            {
+                accepted[i].Trusted = true;
+                accepted[i].Loaded = false;
+                accepted[i].Error = "";
+            }
             Reload();
+
+            for (int i = 0; i < accepted.Count; i++)
+            {
+                PluginImportResult result = accepted[i];
+                PluginStatus matched = null;
+                lock (_sync)
+                {
+                    for (int j = 0; j < _plugins.Count; j++)
+                    {
+                        PluginStatus candidate = _plugins[j];
+                        if (candidate != null && string.Equals(candidate.Hash, result.Hash, StringComparison.OrdinalIgnoreCase))
+                        {
+                            matched = candidate;
+                            if (candidate.IsLoaded) break;
+                        }
+                    }
+                }
+                if (matched != null && matched.IsLoaded)
+                {
+                    result.Loaded = true;
+                    result.Error = "";
+                    result.FilePath = matched.FilePath;
+                }
+                else
+                {
+                    result.Loaded = false;
+                    result.Error = matched != null && !string.IsNullOrEmpty(matched.Error)
+                        ? matched.Error
+                        : "插件文件已移出暂存区，但未能完成加载。";
+                }
+            }
             return true;
         }
 
@@ -496,36 +600,70 @@ namespace CapsLockLite
             if (!ConfigStore.IsConfigDirectoryPrivate) return false;
             string full;
             if (!TryResolvePluginFile(path, out full)) return false;
-            string hash;
-            try { hash = ComputeHash(full); }
-            catch (Exception ex)
-            {
-                ConfigStore.Log("计算插件哈希失败：" + full + " - " + ex.Message);
-                return false;
-            }
+            return TrustFiles(new string[] { full });
+        }
 
-            _trustedHashes.Add(hash);
-            if (!SaveTrustStore()) return false;
+        /// <summary>Trusts several plugin files in one batch and reloads only once.</summary>
+        public static bool TrustFiles(IEnumerable<string> paths)
+        {
+            if (!ConfigStore.IsConfigDirectoryPrivate || paths == null) return false;
+            HashSet<string> hashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string path in paths)
+            {
+                string full;
+                if (!TryResolvePluginFile(path, out full)) return false;
+                try { hashes.Add(ComputeHash(full)); }
+                catch (Exception ex)
+                {
+                    ConfigStore.Log("计算插件哈希失败：" + full + " - " + ex.Message);
+                    return false;
+                }
+            }
+            if (hashes.Count == 0) return false;
+
+            HashSet<string> next = SnapshotTrustedHashes();
+            foreach (string hash in hashes) next.Add(hash);
+            if (!SaveTrustStore(next)) return false;
+            ApplyTrustedHashes(next);
             Reload();
             return true;
         }
 
-        /// <summary>
-        /// Forgets trust for the given SHA-256 hashes. Callers that are about to
-        /// delete the files must compute the hashes first.
-        /// </summary>
+        private static HashSet<string> SnapshotTrustedHashes()
+        {
+            lock (_sync) return new HashSet<string>(_trustedHashes, StringComparer.OrdinalIgnoreCase);
+        }
+
+        /// <summary>True when this exact content hash currently has a trust record.</summary>
+        public static bool IsHashTrusted(string hash)
+        {
+            if (string.IsNullOrEmpty(hash)) return false;
+            lock (_sync) return _trustedHashes.Contains(hash.Trim());
+        }
+
+        private static void ApplyTrustedHashes(HashSet<string> hashes)
+        {
+            lock (_sync)
+            {
+                _trustedHashes.Clear();
+                if (hashes != null) _trustedHashes.UnionWith(hashes);
+            }
+        }
+
         public static bool UntrustHashes(IEnumerable<string> hashes)
         {
             if (hashes == null) return true;
+            HashSet<string> next = SnapshotTrustedHashes();
             bool changed = false;
             foreach (string raw in hashes)
             {
                 string hash = (raw ?? "").Trim();
                 if (hash.Length == 0) continue;
-                if (_trustedHashes.Remove(hash)) changed = true;
+                if (next.Remove(hash)) changed = true;
             }
             if (!changed) return true;
-            if (!SaveTrustStore()) return false;
+            if (!SaveTrustStore(next)) return false;
+            ApplyTrustedHashes(next);
             Reload();
             return true;
         }
@@ -533,16 +671,19 @@ namespace CapsLockLite
         /// <summary>Removes the trust record for one existing plugin source file.</summary>
         public static bool UntrustFile(string path)
         {
+            string hash = null;
             string full;
             if (!TryResolvePluginFile(path, out full)) return false;
-            if (!File.Exists(full)) return false;
-            string hash;
-            try { hash = ComputeHash(full); }
-            catch (Exception ex)
+            if (File.Exists(full))
             {
-                ConfigStore.Log("计算插件哈希失败：" + full + " - " + ex.Message);
-                return false;
+                try { hash = ComputeHash(full); }
+                catch (Exception ex)
+                {
+                    ConfigStore.Log("计算插件哈希失败：" + full + " - " + ex.Message);
+                    return false;
+                }
             }
+            if (hash != null) return UntrustHashes(new string[] { hash });
             return UntrustHashes(new string[] { hash });
         }
 
@@ -559,14 +700,30 @@ namespace CapsLockLite
             }
         }
 
-        private static PluginDispatcher EnsureDispatcher()
+        private static PluginDispatcher EnsureDispatcher(bool allowDuringShutdown = false)
         {
             lock (_sync)
             {
-                if (_dispatcher != null) return _dispatcher;
+                if (_shuttingDown && !allowDuringShutdown) return null;
+                // Existing work (including lifecycle disposal) keeps using the live STA.
+                if (_dispatcher != null && _dispatcher.IsAlive) return _dispatcher;
+                // During shutdown never replace a dead thread with a new one; fall back inline.
+                if (_shuttingDown) return null;
+                PluginDispatcher stale = _dispatcher;
+                _dispatcher = null;
+                if (stale != null)
+                {
+                    try { stale.Dispose(); } catch { }
+                }
                 try
                 {
-                    _dispatcher = new PluginDispatcher();
+                    PluginDispatcher created = new PluginDispatcher();
+                    if (!created.IsAlive)
+                    {
+                        try { created.Dispose(); } catch { }
+                        return null;
+                    }
+                    _dispatcher = created;
                 }
                 catch (Exception ex)
                 {
@@ -575,6 +732,40 @@ namespace CapsLockLite
                 }
                 return _dispatcher;
             }
+        }
+
+        /// <summary>Runs work on the plugin STA thread, waiting up to timeoutMs.</summary>
+        private static void RunOnPluginThread(Action work, int timeoutMs)
+        {
+            if (work == null) return;
+            PluginDispatcher dispatcher;
+            lock (_sync) dispatcher = EnsureDispatcher(true);
+            if (dispatcher == null || !dispatcher.IsAlive)
+            {
+                // Never block indefinitely when the plugin loop failed to start.
+                work();
+                return;
+            }
+
+            ManualResetEvent done = new ManualResetEvent(false);
+            Exception failure = null;
+            bool posted = dispatcher.Post(delegate
+            {
+                try { work(); }
+                catch (Exception ex) { failure = ex; }
+                finally { try { done.Set(); } catch { } }
+            });
+            if (!posted)
+            {
+                done.Dispose();
+                throw new InvalidOperationException("插件执行线程队列不可用。");
+            }
+            bool completed = done.WaitOne(timeoutMs);
+            try { done.Dispose(); } catch { }
+            if (!completed)
+                throw new TimeoutException("插件操作超时（" + (timeoutMs / 1000) + " 秒），已跳过等待。");
+            if (failure != null)
+                throw new TargetInvocationException(failure);
         }
 
         private static void ReportStatus(IAppHost host, string message, bool error)
@@ -594,29 +785,45 @@ namespace CapsLockLite
         {
             PluginStatus[] snapshot;
             lock (_sync) { snapshot = _plugins.ToArray(); }
+            List<IPlugin> instances = new List<IPlugin>();
             for (int i = 0; i < snapshot.Length; i++)
             {
-                PluginStatus status = snapshot[i];
-                if (status == null || status.Instance == null) continue;
-                try
+                if (snapshot[i] != null && snapshot[i].Instance != null)
                 {
-                    IPluginLifecycle lifecycle = status.Instance as IPluginLifecycle;
-                    if (lifecycle != null) lifecycle.Shutdown();
-                }
-                catch (Exception ex)
-                {
-                    ConfigStore.Log("插件关闭失败：" + status.Id + " - " + ex.Message);
-                }
-                try
-                {
-                    IDisposable disposable = status.Instance as IDisposable;
-                    if (disposable != null) disposable.Dispose();
-                }
-                catch (Exception ex)
-                {
-                    ConfigStore.Log("插件释放失败：" + status.Id + " - " + ex.Message);
+                    instances.Add(snapshot[i].Instance);
+                    snapshot[i].Instance = null;
                 }
             }
+            if (instances.Count == 0) return;
+
+            Action disposeAll = delegate
+            {
+                for (int i = 0; i < instances.Count; i++)
+                {
+                    IPlugin instance = instances[i];
+                    try
+                    {
+                        IPluginLifecycle lifecycle = instance as IPluginLifecycle;
+                        if (lifecycle != null) lifecycle.Shutdown();
+                    }
+                    catch (Exception ex)
+                    {
+                        ConfigStore.Log("插件关闭失败：" + ex.Message);
+                    }
+                    try
+                    {
+                        IDisposable disposable = instance as IDisposable;
+                        if (disposable != null) disposable.Dispose();
+                    }
+                    catch (Exception ex)
+                    {
+                        ConfigStore.Log("插件释放失败：" + ex.Message);
+                    }
+                }
+            };
+
+            try { RunOnPluginThread(disposeAll, 10000); }
+            catch (Exception ex) { ConfigStore.Log("插件关闭阶段异常：" + ex.Message); }
         }
 
         private static PluginStatus UntrustedStatus(string file)
@@ -632,7 +839,7 @@ namespace CapsLockLite
 
         private static void LoadTrustStore()
         {
-            _trustedHashes.Clear();
+            lock (_sync) _trustedHashes.Clear();
             try
             {
                 if (!File.Exists(TrustStorePath)) return;
@@ -641,7 +848,7 @@ namespace CapsLockLite
                 {
                     string line = (lines[i] ?? "").Trim();
                     if (line.Length == 0 || line.StartsWith("#", StringComparison.Ordinal)) continue;
-                    if (IsHexHash(line)) _trustedHashes.Add(line);
+                    if (IsHexHash(line)) { lock (_sync) _trustedHashes.Add(line); }
                     else ConfigStore.Log("忽略无效的插件信任条目：" + line);
                 }
             }
@@ -651,40 +858,20 @@ namespace CapsLockLite
             }
         }
 
-        private static bool SaveTrustStore()
+        private static bool SaveTrustStore(HashSet<string> hashesSource)
         {
             try
             {
                 Directory.CreateDirectory(PluginDirectory);
-                List<string> hashes = new List<string>(_trustedHashes);
+                List<string> hashes = new List<string>(hashesSource ?? SnapshotTrustedHashes());
                 hashes.Sort(StringComparer.OrdinalIgnoreCase);
                 StringBuilder text = new StringBuilder();
                 text.AppendLine("# CapsLockLite trusted plugin SHA-256 (one per line)");
                 for (int i = 0; i < hashes.Count; i++) text.AppendLine(hashes[i]);
 
-                string temp = TrustStorePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                try
-                {
-                    File.WriteAllText(temp, text.ToString(), new UTF8Encoding(false));
-                    if (File.Exists(TrustStorePath))
-                    {
-                        try { File.Replace(temp, TrustStorePath, null); }
-                        catch (Exception)
-                        {
-                            File.Copy(temp, TrustStorePath, true);
-                            TryDelete(temp);
-                        }
-                    }
-                    else
-                    {
-                        File.Move(temp, TrustStorePath);
-                    }
-                    return true;
-                }
-                finally
-                {
-                    TryDelete(temp);
-                }
+                ConfigStore.WriteAtomic(TrustStorePath, text.ToString(), false);
+                ConfigStore.EnsurePrivateFileAcl(TrustStorePath);
+                return true;
             }
             catch (Exception ex)
             {
@@ -743,6 +930,24 @@ namespace CapsLockLite
             return result;
         }
 
+        private static bool CopyWithByteLimit(string sourcePath, string destination, long limit, bool cumulative)
+        {
+            long written = 0;
+            using (Stream input = new FileStream(sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            using (FileStream output = new FileStream(destination, FileMode.Create, FileAccess.Write))
+            {
+                byte[] buffer = new byte[64 * 1024];
+                int read;
+                while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    written += read;
+                    if (written > limit) return false;
+                    output.Write(buffer, 0, read);
+                }
+            }
+            return true;
+        }
+
         private static void ImportFile(string sourcePath, string importDirectory,
             List<PluginImportResult> results)
         {
@@ -766,10 +971,16 @@ namespace CapsLockLite
                 Guid.NewGuid().ToString("N") + "-" + SanitizeFileName(display));
             try
             {
-                File.Copy(sourcePath, temp, true);
+                if (!CopyWithByteLimit(sourcePath, temp, MaxPluginSourceBytes, false))
+                {
+                    TryDelete(temp);
+                    results.Add(ImportFailed(display, "源文件超过 " + (MaxPluginSourceBytes / 1024) + " KB，已丢弃。"));
+                    return;
+                }
             }
             catch (Exception ex)
             {
+                TryDelete(temp);
                 results.Add(ImportFailed(display, "读取失败：" + Describe(ex)));
                 return;
             }
@@ -799,31 +1010,54 @@ namespace CapsLockLite
                         string display = entry.Name;
                         if (entry.Length > MaxPluginSourceBytes)
                         {
-                            results.Add(ImportFailed(display, "源文件超过 " + (MaxPluginSourceBytes / 1024) + " KB，已跳过。"));
+                            results.Add(ImportFailed(display, "源文件声明大小超过 " + (MaxPluginSourceBytes / 1024) + " KB，已跳过。"));
                             continue;
                         }
                         if (total + entry.Length > MaxArchiveTotalBytes)
                         {
-                            results.Add(ImportFailed(archiveName, "压缩包解压后超过 " + (MaxArchiveTotalBytes / 1024 / 1024) + " MB，已停止。"));
+                            results.Add(ImportFailed(archiveName, "压缩包声明总量超过 " + (MaxArchiveTotalBytes / 1024 / 1024) + " MB，已停止。"));
                             break;
                         }
-                        total += entry.Length;
 
                         string temp = Path.Combine(importDirectory,
                             index.ToString() + "-" + SanitizeFileName(display));
+                        long written = 0;
+                        bool totalExceeded = false;
                         try
                         {
                             using (Stream input = entry.Open())
                             using (FileStream output = File.Create(temp))
                             {
-                                input.CopyTo(output);
+                                byte[] buffer = new byte[64 * 1024];
+                                int read;
+                                while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+                                {
+                                    written += read;
+                                    if (written > MaxPluginSourceBytes) break;
+                                    if (total + written > MaxArchiveTotalBytes) { totalExceeded = true; break; }
+                                    output.Write(buffer, 0, read);
+                                }
                             }
                         }
                         catch (Exception ex)
                         {
+                            TryDelete(temp);
                             results.Add(ImportFailed(display, "无法从压缩包解出：" + Describe(ex)));
                             continue;
                         }
+                        if (written > MaxPluginSourceBytes || (new FileInfo(temp)).Length > MaxPluginSourceBytes)
+                        {
+                            TryDelete(temp);
+                            results.Add(ImportFailed(display, "源文件实际解压大小超过 " + (MaxPluginSourceBytes / 1024) + " KB，已丢弃。"));
+                            continue;
+                        }
+                        if (totalExceeded)
+                        {
+                            TryDelete(temp);
+                            results.Add(ImportFailed(archiveName, "压缩包实际解压总量超过 " + (MaxArchiveTotalBytes / 1024 / 1024) + " MB，已停止解压。"));
+                            break;
+                        }
+                        total += written;
 
                         InspectAndStage(temp, display, results);
                     }
@@ -848,26 +1082,31 @@ namespace CapsLockLite
             List<PluginImportResult> results)
         {
             string compileError;
-            Assembly assembly = CompileFile(tempPath, out compileError);
-            if (assembly == null)
+            string inspectDll;
+            if (!CompileToDll(tempPath, out inspectDll, out compileError))
             {
+                if (inspectDll != null) TryDelete(inspectDll);
                 results.Add(ImportFailed(displayName, compileError));
                 return;
             }
 
             try
             {
-                Type pluginType = FindPluginType(assembly);
-                if (pluginType == null)
+                string inspectError = InspectInIsolatedDomain(inspectDll);
+                if (inspectError != null)
                 {
-                    results.Add(ImportFailed(displayName, "未找到 public 的 CapsLockLite.IPlugin 实现。"));
+                    results.Add(ImportFailed(displayName, inspectError));
                     return;
                 }
             }
             catch (Exception ex)
             {
-                results.Add(ImportFailed(displayName, Describe(ex)));
+                results.Add(ImportFailed(displayName, "类型检查失败：" + Describe(ex)));
                 return;
+            }
+            finally
+            {
+                TryDelete(inspectDll);
             }
 
             string hash;
@@ -882,6 +1121,7 @@ namespace CapsLockLite
             {
                 string pending = Path.Combine(PendingDirectory, hash);
                 Directory.CreateDirectory(pending);
+                try { ConfigStore.EnsurePrivateDirectoryAcl(PendingDirectory); } catch { }
                 string staged = Path.Combine(pending, SanitizeFileName(displayName));
                 File.Copy(tempPath, staged, true);
 
@@ -949,28 +1189,142 @@ namespace CapsLockLite
             return FolderOfId(pluginId);
         }
 
-        private static void MigrateIntoFolder(PluginStatus status, string pluginFolder, bool move)
+        // A source move is not committed until Initialize/CreateActions and action
+        // registration have all succeeded. Until then both the old installed source
+        // and the newly trusted source must be recoverable.
+        private sealed class PluginSourceMigration
         {
-            if (!move) return;
+            public string Source;
+            public string Target;
+            public string Backup;
+            public string OriginalFileName;
+            public bool HadTarget;
+            public bool TargetReplaced;
+            public bool Committed;
+        }
 
+        private static PluginSourceMigration MigrateIntoFolder(PluginStatus status, string pluginFolder, bool move)
+        {
+            if (!move) return null;
             string source = status.FilePath;
+            string target = Path.Combine(pluginFolder, Path.GetFileName(source));
+            if (string.Equals(target, source, StringComparison.OrdinalIgnoreCase)) return null;
+            PluginSourceMigration m = new PluginSourceMigration();
+            m.Source = source;
+            m.Target = target;
+            m.OriginalFileName = status.FileName;
             try
             {
-                string target = Path.Combine(pluginFolder, Path.GetFileName(source));
-                if (string.Equals(target, source, StringComparison.OrdinalIgnoreCase)) return;
-
                 Directory.CreateDirectory(pluginFolder);
-                if (File.Exists(target)) File.Delete(target);
-                File.Move(source, target);
-
+                if (File.Exists(target))
+                {
+                    m.HadTarget = true;
+                    m.Backup = Path.Combine(pluginFolder, "." + Path.GetFileName(target) + ".capslock-rollback-" + Guid.NewGuid().ToString("N"));
+                    File.Copy(target, m.Backup, false);
+                }
+                // Copy to a distinct target, then remove the staged original. Copying
+                // (rather than overwriting in place) leaves the original available
+                // for rollback if the copy itself fails part way through.
+                File.Copy(source, target, true);
+                m.TargetReplaced = true;
+                File.Delete(source);
                 status.FilePath = target;
                 status.FileName = Path.GetFileName(target);
-                ConfigStore.Log("插件已移入独立目录：" + source + " → " + target);
+                ConfigStore.Log("插件已移入独立目录（等待加载校验）：" + source + " → " + target);
+                return m;
             }
             catch (Exception ex)
             {
                 ConfigStore.Log("插件移入独立目录失败：" + source + " - " + ex.Message);
+                RollbackSourceMigration(m, status);
+                throw;
             }
+        }
+
+        private static void CommitSourceMigration(PluginSourceMigration m, PluginStatus status)
+        {
+            if (m == null || m.Committed) return;
+            m.Committed = true;
+            string target = m.Target;
+            string source = m.Source;
+            try
+            {
+                if (m.HadTarget)
+                {
+                    ConfigStore.Log("插件源文件已覆盖更新：" + target);
+                    TryDelete(m.Backup);
+                }
+                else
+                {
+                    ConfigStore.Log("插件已移入独立目录：" + source + " → " + target);
+                }
+                // Only the canonical plugins\<id> folder holds this single plugin's
+                // sources. Remove stale copies AFTER commit; a failed update must
+                // leave the previous working source and its siblings untouched.
+                string ownFull = Path.GetFullPath(FolderOfId(status.Id)).TrimEnd('\\');
+                string folderFull = Path.GetFullPath(Path.GetDirectoryName(target)).TrimEnd('\\');
+                if (string.Equals(ownFull, folderFull, StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(ownFull, Path.GetFullPath(PluginDirectory).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+                {
+                    string targetFull = Path.GetFullPath(target);
+                    string[] siblings = Directory.GetFiles(Path.GetDirectoryName(target), "*.cs");
+                    for (int i = 0; i < siblings.Length; i++)
+                    {
+                        if (string.Equals(Path.GetFullPath(siblings[i]), targetFull, StringComparison.OrdinalIgnoreCase)) continue;
+                        try
+                        {
+                            FileAttributes attr = File.GetAttributes(siblings[i]);
+                            if ((attr & FileAttributes.ReparsePoint) != 0) continue;
+                        }
+                        catch { continue; }
+                        ConfigStore.Log("清理插件目录中的旧源文件副本：" + siblings[i]);
+                        TryDelete(siblings[i]);
+                    }
+                }
+            }
+            catch (Exception ex) { ConfigStore.Log("提交插件源文件迁移时清理旧副本失败：" + ex.Message); }
+        }
+
+        private static void RollbackSourceMigration(PluginSourceMigration m, PluginStatus status)
+        {
+            if (m == null || m.Committed) return;
+            bool restored = true;
+            try
+            {
+                // If the new bytes reached Target, move them back to the staging
+                // location. If Source still exists it was never lost and is intact.
+                if (m.TargetReplaced && !File.Exists(m.Source))
+                    File.Copy(m.Target, m.Source, false);
+            }
+            catch (Exception ex)
+            {
+                restored = false;
+                ConfigStore.Log("恢复插件原待加载源文件失败：" + m.Source + " - " + ex.Message);
+            }
+            try
+            {
+                if (m.HadTarget)
+                {
+                    if (m.Backup != null && File.Exists(m.Backup))
+                    {
+                        File.Copy(m.Backup, m.Target, true);
+                        if (restored) TryDelete(m.Backup);
+                    }
+                }
+                else if (File.Exists(m.Target)) TryDelete(m.Target);
+            }
+            catch (Exception ex)
+            {
+                restored = false;
+                ConfigStore.Log("恢复插件旧版本源文件失败：" + m.Target + " - " + ex.Message
+                    + (m.Backup != null ? "；备份保留于 " + m.Backup : ""));
+            }
+            if (status != null)
+            {
+                status.FilePath = m.Source;
+                status.FileName = m.OriginalFileName;
+            }
+            if (restored) ConfigStore.Log("插件加载未成功，已恢复迁移前的源文件：" + m.Source);
         }
 
         private static bool IsWorkingFile(string path)
@@ -978,6 +1332,7 @@ namespace CapsLockLite
             string normalized = path == null ? "" : path.Replace('/', '\\');
             return normalized.IndexOf("\\.build\\", StringComparison.OrdinalIgnoreCase) >= 0
                 || normalized.IndexOf("\\.import\\", StringComparison.OrdinalIgnoreCase) >= 0
+                || normalized.IndexOf("\\.pending\\", StringComparison.OrdinalIgnoreCase) >= 0
                 || normalized.IndexOf("\\settings\\", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
@@ -985,7 +1340,44 @@ namespace CapsLockLite
         {
             return string.Equals(name, ".build", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(name, ".import", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, ".pending", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(name, "settings", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// Staged files in .pending are excluded from normal directory scans so
+        /// untrusted candidates never appear in the plugin list or run. Only
+        /// staged files whose current SHA-256 is already in the trust store are
+        /// returned here (for example right after TrustImports or after a crash
+        /// between saving trust and moving the staged file); LoadFile moves them
+        /// out of .pending into their final plugin folder.
+        /// </summary>
+        private static List<string> FindTrustedPendingFiles()
+        {
+            List<string> files = new List<string>();
+            try
+            {
+                if (!Directory.Exists(PendingDirectory)) return files;
+                string[] found = Directory.GetFiles(PendingDirectory, "*.cs", SearchOption.AllDirectories);
+                HashSet<string> trusted = SnapshotTrustedHashes();
+                for (int i = 0; i < found.Length && files.Count < 500; i++)
+                {
+                    try
+                    {
+                        FileAttributes attr = File.GetAttributes(found[i]);
+                        if ((attr & FileAttributes.ReparsePoint) != 0) continue;
+                        string hash = ComputeHash(found[i]);
+                        if (trusted.Contains(hash)) files.Add(found[i]);
+                    }
+                    catch { }
+                }
+            }
+            catch (Exception ex)
+            {
+                ConfigStore.Log("读取暂存插件目录失败：" + ex.Message);
+            }
+            files.Sort(StringComparer.OrdinalIgnoreCase);
+            return files;
         }
 
         private static List<string> FindPluginFiles(string root)
@@ -1075,7 +1467,9 @@ namespace CapsLockLite
             status.Hash = hash;
             status.Trusted = false;
 
-            if (register && !_trustedHashes.Contains(hash))
+            bool alreadyTrusted;
+            lock (_sync) alreadyTrusted = _trustedHashes.Contains(hash);
+            if (register && !alreadyTrusted)
             {
                 status.Error = "插件未信任。";
                 return status;
@@ -1090,6 +1484,8 @@ namespace CapsLockLite
                 return status;
             }
 
+            bool initializeStarted = false;
+            PluginSourceMigration migration = null;
             try
             {
                 Type pluginType = FindPluginType(assembly);
@@ -1130,75 +1526,75 @@ namespace CapsLockLite
                     StringComparison.OrdinalIgnoreCase);
                 bool inPending = normalized.IndexOf("\\.pending\\", StringComparison.OrdinalIgnoreCase) >= 0;
 
-                // A file in the plugins root or in .pending is moved into its own
-                // folder after a successful load. A file already in a custom
-                // subfolder keeps its location.
                 bool useOwnFolder = !alreadyInOwnFolder && (inPluginsRoot || inPending);
                 if (string.IsNullOrEmpty(currentDirectory)) useOwnFolder = true;
                 string pluginFolder = useOwnFolder ? ownFolder : currentDirectory;
 
-                try { Directory.CreateDirectory(pluginFolder); }
-                catch { }
+                // Stage the move before Initialize so the plugin receives its final
+                // FilePath. It stays reversible until registration has fully succeeded.
+                if (register) migration = MigrateIntoFolder(status, pluginFolder, inPluginsRoot || inPending);
+                try { Directory.CreateDirectory(pluginFolder); } catch { }
+                try { ConfigStore.EnsurePrivateDirectoryAcl(pluginFolder); } catch { }
                 status.DataDirectory = pluginFolder;
-
-                IPluginHosted hosted = plugin as IPluginHosted;
-                if (hosted != null)
-                {
-                    // Called before CreateActions so a plugin can read its own
-                    // settings from DataDirectory at startup.
-                    hosted.Initialize(new PluginHostInfo(status.Id, file, pluginFolder,
-                        PluginDirectory, Theme.Dpi, Theme.IsDark, Theme.Accent));
-                }
-
-                IPluginAction[] actions = plugin.CreateActions();
-                if (actions == null) actions = new IPluginAction[0];
-                if (actions.Length == 0)
-                {
-                    status.Error = "插件没有提供任何动作。";
-                    return status;
-                }
 
                 List<IPluginAction> valid = new List<IPluginAction>();
                 List<string> newActionIds = new List<string>();
-                HashSet<string> localIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                string checkError = null;
 
-                for (int i = 0; i < actions.Length; i++)
+                int themeDpi = Theme.Dpi;
+                bool themeDark = Theme.IsDark;
+                System.Drawing.Color themeAccent = Theme.Accent;
+                RunOnPluginThread(delegate
                 {
-                    IPluginAction action = actions[i];
-                    if (action == null)
+                    IPluginHosted hosted = plugin as IPluginHosted;
+                    if (hosted != null)
                     {
-                        status.Error = "CreateActions 返回了 null 动作。";
-                        return status;
+                        initializeStarted = true;
+                        hosted.Initialize(new PluginHostInfo(status.Id, status.FilePath, pluginFolder,
+                            PluginDirectory, themeDpi, themeDark, themeAccent));
                     }
-                    string localId = action.Id == null ? "" : action.Id;
-                    if (!IsValidPluginActionId(localId))
+
+                    IPluginAction[] actions = plugin.CreateActions();
+                    if (actions == null) actions = new IPluginAction[0];
+                    if (actions.Length == 0)
                     {
-                        status.Error = "动作 Id 不合法：" + localId + "（要求小写，可含点、下划线、连字符）";
-                        return status;
+                        checkError = "插件没有提供任何动作。";
+                        return;
                     }
-                    if (!localIds.Add(localId))
+
+                    HashSet<string> localIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    for (int i = 0; i < actions.Length; i++)
                     {
-                        status.Error = "插件内动作 Id 重复：" + localId;
-                        return status;
+                        IPluginAction action = actions[i];
+                        if (action == null) { checkError = "CreateActions 返回了 null 动作。"; return; }
+                        string localId = action.Id == null ? "" : action.Id;
+                        if (!IsValidPluginActionId(localId))
+                        {
+                            checkError = "动作 Id 不合法：" + localId + "（要求小写，可含点、下划线、连字符）";
+                            return;
+                        }
+                        if (!localIds.Add(localId)) { checkError = "插件内动作 Id 重复：" + localId; return; }
+                        if (string.IsNullOrEmpty(action.Name))
+                        {
+                            checkError = "动作 " + localId + " 的 Name 不能为空。";
+                            return;
+                        }
+                        string fullId = ActionCatalog.PluginIdPrefix + status.Id + "." + localId;
+                        if (fullId.Length > 120) { checkError = "动作 Id 过长：" + fullId; return; }
+                        if (usedActionIds.Contains(fullId) || ActionCatalog.Contains(fullId))
+                        {
+                            checkError = "动作 Id 与其他动作冲突：" + fullId;
+                            return;
+                        }
+                        valid.Add(action);
+                        newActionIds.Add(fullId);
                     }
-                    if (string.IsNullOrEmpty(action.Name))
-                    {
-                        status.Error = "动作 " + localId + " 的 Name 不能为空。";
-                        return status;
-                    }
-                    string fullId = ActionCatalog.PluginIdPrefix + status.Id + "." + localId;
-                    if (fullId.Length > 120)
-                    {
-                        status.Error = "动作 Id 过长：" + fullId;
-                        return status;
-                    }
-                    if (usedActionIds.Contains(fullId) || ActionCatalog.Contains(fullId))
-                    {
-                        status.Error = "动作 Id 与其他动作冲突：" + fullId;
-                        return status;
-                    }
-                    valid.Add(action);
-                    newActionIds.Add(fullId);
+                }, 15000);
+
+                if (checkError != null)
+                {
+                    status.Error = checkError;
+                    return status;
                 }
 
                 List<ActionDef> defs = new List<ActionDef>();
@@ -1207,9 +1603,11 @@ namespace CapsLockLite
                     List<string> registrationErrors = new List<string>();
                     IList<ActionDef> registered = ActionCatalog.RegisterPluginActions(
                         status.Id, valid, registrationErrors);
-                    if (registrationErrors.Count > 0)
+                    if (registrationErrors.Count > 0 || registered.Count != valid.Count)
                     {
-                        status.Error = string.Join("；", registrationErrors.ToArray());
+                        status.Error = registrationErrors.Count > 0
+                            ? string.Join("；", registrationErrors.ToArray())
+                            : "插件动作注册未完整提交。";
                         return status;
                     }
                     for (int i = 0; i < registered.Count; i++) defs.Add(registered[i]);
@@ -1221,25 +1619,66 @@ namespace CapsLockLite
                 for (int i = 0; i < newActionIds.Count; i++) usedActionIds.Add(newActionIds[i]);
                 if (register)
                 {
-                    for (int i = 0; i < defs.Count; i++)
+                    lock (_sync)
                     {
-                        _byActionId[defs[i].Id] = new RegisteredAction(status.Id, defs[i].PluginAction);
+                        for (int i = 0; i < defs.Count; i++)
+                            _byActionId[defs[i].Id] = new RegisteredAction(status.Id, defs[i].PluginAction);
                     }
-
-                    // Keep the source next to its data: plugins\<id>\<file>.cs
-                    MigrateIntoFolder(status, pluginFolder, inPluginsRoot || inPending);
                 }
+                if (register) CommitSourceMigration(migration, status);
                 return status;
             }
             catch (TargetInvocationException ex)
             {
-                status.Error = "插件初始化失败：" + Describe(ex.InnerException ?? ex);
+                Exception inner = ex;
+                while (inner is TargetInvocationException && inner.InnerException != null)
+                    inner = inner.InnerException;
+                status.Error = "插件初始化失败：" + Describe(inner);
                 return status;
             }
             catch (Exception ex)
             {
                 status.Error = "插件加载失败：" + Describe(ex);
                 return status;
+            }
+            finally
+            {
+                if (migration != null && !migration.Committed)
+                {
+                    try { RollbackSourceMigration(migration, status); }
+                    catch (Exception rollbackEx) { ConfigStore.Log("回滚插件源文件迁移异常：" + rollbackEx.Message); }
+                }
+                if (!status.IsLoaded && status.Instance != null)
+                {
+                    IPlugin failedPlugin = status.Instance;
+                    bool shutdownNeeded = initializeStarted || failedPlugin is IPluginHosted;
+                    try
+                    {
+                        RunOnPluginThread(delegate
+                        {
+                            if (shutdownNeeded)
+                            {
+                                try
+                                {
+                                    IPluginLifecycle lifecycle = failedPlugin as IPluginLifecycle;
+                                    if (lifecycle != null) lifecycle.Shutdown();
+                                }
+                                catch { }
+                            }
+                            try
+                            {
+                                IDisposable disposable = failedPlugin as IDisposable;
+                                if (disposable != null) disposable.Dispose();
+                            }
+                            catch { }
+                        }, 5000);
+                    }
+                    catch (Exception cleanupEx)
+                    {
+                        ConfigStore.Log("清理加载失败的插件异常：" + cleanupEx.Message);
+                    }
+                    status.Instance = null;
+                }
             }
         }
 
@@ -1278,9 +1717,55 @@ namespace CapsLockLite
             return found;
         }
 
+        private static string InspectInIsolatedDomain(string dllPath)
+        {
+            string hostExe = typeof(PluginRuntime).Assembly.Location;
+            AppDomainSetup setup = new AppDomainSetup();
+            setup.ApplicationBase = Path.GetDirectoryName(hostExe);
+            setup.ShadowCopyFiles = "false";
+            AppDomain domain = AppDomain.CreateDomain("CapsLockLite.PluginInspect", null, setup);
+            try
+            {
+                object proxy = domain.CreateInstanceAndUnwrap(
+                    typeof(PluginInspectProxy).Assembly.FullName, typeof(PluginInspectProxy).FullName);
+                return ((PluginInspectProxy)proxy).Inspect(dllPath, hostExe);
+            }
+            finally
+            {
+                try { AppDomain.Unload(domain); }
+                catch (Exception ex) { ConfigStore.Log("卸载插件检查域失败：" + ex.Message); }
+            }
+        }
+
         private static Assembly CompileFile(string file, out string error)
         {
+            string dllPath;
+            if (!CompileToDll(file, out dllPath, out error))
+            {
+                if (dllPath != null) TryDelete(dllPath);
+                return null;
+            }
+            try
+            {
+                // Load from bytes so the temporary dll is not locked and can be
+                // deleted right away; the assembly stays usable for the lifetime.
+                return Assembly.Load(File.ReadAllBytes(dllPath));
+            }
+            catch (Exception ex)
+            {
+                error = "加载插件编译结果失败：" + Describe(ex);
+                return null;
+            }
+            finally
+            {
+                TryDelete(dllPath);
+            }
+        }
+
+        private static bool CompileToDll(string file, out string dllPath, out string error)
+        {
             error = null;
+            dllPath = null;
             string buildDirectory = Path.Combine(PluginDirectory, ".build");
             string token = Guid.NewGuid().ToString("N");
             string output = Path.Combine(buildDirectory, "plugin-" + token + ".dll");
@@ -1293,7 +1778,7 @@ namespace CapsLockLite
                 if (compiler == null)
                 {
                     error = "找不到 C# 编译器 csc.exe，需要 .NET Framework 4.x。";
-                    return null;
+                    return false;
                 }
 
                 string framework = RuntimeEnvironment.GetRuntimeDirectory();
@@ -1353,7 +1838,7 @@ namespace CapsLockLite
                         try { process.WaitForExit(2000); }
                         catch { }
                         error = "编译器超时（" + (CompileTimeoutMs / 1000) + " 秒），已终止。";
-                        return null;
+                        return false;
                     }
                     // Flush the asynchronous output handlers.
                     process.WaitForExit();
@@ -1367,24 +1852,26 @@ namespace CapsLockLite
                         error = string.IsNullOrEmpty(text)
                             ? "编译失败，退出码 " + exitCode + "。"
                             : text.Trim();
-                        return null;
+                        return false;
                     }
 
-                    // Load from bytes so the temporary dll can be deleted right
-                    // away; the assembly stays usable for the process lifetime.
-                    return Assembly.Load(File.ReadAllBytes(output));
+                    dllPath = output;
+                    return true;
                 }
             }
             catch (Exception ex)
             {
                 error = "编译插件失败：" + Describe(ex);
-                return null;
+                TryDelete(output);
+                return false;
             }
             finally
             {
-                TryDelete(output);
+                if (dllPath == null) TryDelete(output);
             }
         }
+
+
 
         private static string FindCompiler()
         {
@@ -1488,6 +1975,48 @@ namespace CapsLockLite
             if (string.Equals(requested.Name, host.GetName().Name, StringComparison.OrdinalIgnoreCase))
                 return host;
             return null;
+        }
+    }
+
+    /// <summary>Marshal-by-reference proxy used only inside a throwaway inspection AppDomain.</summary>
+    public sealed class PluginInspectProxy : MarshalByRefObject
+    {
+        public override object InitializeLifetimeService()
+        {
+            return null;
+        }
+
+        public string Inspect(string dllPath, string hostExePath)
+        {
+            string hostName = System.Reflection.AssemblyName.GetAssemblyName(hostExePath).Name;
+            AppDomain.CurrentDomain.AssemblyResolve += delegate(object sender, ResolveEventArgs args)
+            {
+                string requested = new AssemblyName(args.Name).Name;
+                if (string.Equals(requested, hostName, StringComparison.OrdinalIgnoreCase))
+                    return Assembly.LoadFrom(hostExePath);
+                return null;
+            };
+            Assembly asm = Assembly.Load(File.ReadAllBytes(dllPath));
+            Type pluginContract = Assembly.LoadFrom(hostExePath).GetType("CapsLockLite.IPlugin", true);
+            Type[] types;
+            try { types = asm.GetTypes(); }
+            catch (ReflectionTypeLoadException ex) { types = ex.Types; }
+
+            Type found = null;
+            if (types != null)
+            {
+                for (int i = 0; i < types.Length; i++)
+                {
+                    Type t = types[i];
+                    if (t == null || !t.IsPublic || t.IsAbstract || t.IsInterface) continue;
+                    if (!pluginContract.IsAssignableFrom(t)) continue;
+                    if (t.GetConstructor(Type.EmptyTypes) == null) continue;
+                    if (found != null)
+                        return "一个插件文件只能包含一个 public 的无参 IPlugin 实现。";
+                    found = t;
+                }
+            }
+            return found == null ? "未找到 public 的 CapsLockLite.IPlugin 实现（需有无参构造函数）。" : null;
         }
     }
 }

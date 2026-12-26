@@ -28,7 +28,14 @@ namespace CapsLockLite
         public const string Extension = ".clmacro";
         public const string Filter = "宏文件 (*.clmacro)|*.clmacro|所有文件 (*.*)|*.*";
 
-        private static readonly JavaScriptSerializer _serializer = new JavaScriptSerializer();
+        private static readonly JavaScriptSerializer _serializer = CreateSerializer();
+
+        private static JavaScriptSerializer CreateSerializer()
+        {
+            JavaScriptSerializer s = new JavaScriptSerializer();
+            s.MaxJsonLength = ConfigStore.MaxJsonLength;
+            return s;
+        }
 
         public static void Save(string path, IList<Macro> macros)
         {
@@ -47,17 +54,22 @@ namespace CapsLockLite
             }
             file.Version = hasHighOrder ? 2 : 1;
             string json = JsonPretty.Format(_serializer.Serialize(file));
-            File.WriteAllText(path, json, new UTF8Encoding(false));
+            ConfigStore.WriteAtomic(path, json, true);
         }
 
         public static List<Macro> Load(string path)
         {
+            FileInfo info = new FileInfo(path);
+            if (info.Length > ConfigStore.MaxJsonLength)
+                throw new InvalidDataException("宏文件超过大小上限（64 MB），已拒绝读取。");
             string json = File.ReadAllText(path, Encoding.UTF8);
             MacroFile file = _serializer.Deserialize<MacroFile>(json);
             if (file == null) throw new InvalidDataException("宏文件内容为空。");
             if (file.Version < 1 || file.Version > 2)
                 throw new InvalidDataException("这个宏文件来自更新版本的 CapsLock Lite，当前版本无法读取。");
             List<Macro> list = file.Macros == null ? new List<Macro>() : file.Macros;
+            string capError = MacroLibrary.ValidateImportLimits(null, list);
+            if (capError != null) throw new InvalidDataException(capError);
             return ConfigStore.NormalizeMacroList(list);
         }
     }
@@ -66,6 +78,45 @@ namespace CapsLockLite
     internal static class MacroLibrary
     {
         public const int MaxNesting = 8;
+        public const int MaxMacros = 200;
+        public const int MaxMacroSteps = 500;
+
+        private static int CountSteps(List<MacroStep> list)
+        {
+            if (list == null) return 0;
+            int count = 0;
+            for (int i = 0; i < list.Count; i++) if (list[i] != null) count++;
+            return count;
+        }
+
+        public static int TotalStepCount(Macro macro)
+        {
+            if (macro == null) return 0;
+            if (macro.IsHighOrder)
+                return CountSteps(macro.PressSteps) + CountSteps(macro.HoldSteps) + CountSteps(macro.ReleaseSteps);
+            return CountSteps(macro.Steps);
+        }
+
+        /// <summary>Explicit errors before NormalizeMacroList would silently truncate anything.</summary>
+        public static string ValidateImportLimits(IList<Macro> existing, IList<Macro> incoming)
+        {
+            int existingCount = existing == null ? 0 : existing.Count;
+            int incomingCount = incoming == null ? 0 : incoming.Count;
+            if (existingCount + incomingCount > MaxMacros)
+                return "导入合并后宏总数为 " + (existingCount + incomingCount) + " 个，超过最多 " + MaxMacros + " 个宏的上限；未导入任何内容。";
+            if (incoming != null)
+            {
+                for (int i = 0; i < incoming.Count; i++)
+                {
+                    Macro macro = incoming[i];
+                    if (macro == null) continue;
+                    int total = TotalStepCount(macro);
+                    if (total > MaxMacroSteps)
+                        return "宏“" + (macro.Name ?? "") + "”三段/全部步骤合计 " + total + " 步，超过单个宏最多 " + MaxMacroSteps + " 步的上限；未导入任何内容。";
+                }
+            }
+            return null;
+        }
 
         public static Macro FindById(IList<Macro> macros, string id)
         {
@@ -180,21 +231,39 @@ namespace CapsLockLite
         {
             string error = ValidateDefinition(root);
             if (error != null) return error;
+            // Three-color DFS memoized by macro reference. Each macro body is expanded
+            // once (O(macros + edges)); memo hits must still be checked against the
+            // current depth, and they must not consume work budget.
+            Dictionary<Macro, int> colors = new Dictionary<Macro, int>();
+            Dictionary<Macro, int> heights = new Dictionary<Macro, int>();
             List<string> stack = new List<string>();
-            return Walk(macros, root, stack);
+            int budget = 50000;
+            return Walk(macros, root, stack, colors, heights, ref budget);
         }
 
-        private static string Walk(IList<Macro> macros, Macro macro, List<string> stack)
+        private static string Walk(IList<Macro> macros, Macro macro, List<string> stack,
+            Dictionary<Macro, int> colors, Dictionary<Macro, int> heights, ref int budget)
         {
             if (macro == null) return null;
+            int color;
+            if (colors.TryGetValue(macro, out color))
+            {
+                if (color == 1) return "检测到循环引用：" + macro.Name + " 间接引用了自己。";
+                // heights is the longest downward path in nodes. A node already checked
+                // on a shallow branch can still overflow when shared below a deep one.
+                int cachedHeight;
+                if (heights.TryGetValue(macro, out cachedHeight)
+                    && stack.Count + cachedHeight > MaxNesting)
+                    return "嵌套层数超过 " + MaxNesting + " 层，请精简宏结构。";
+                return null;
+            }
+            if (--budget < 0) return "宏引用关系过于复杂，请精简嵌套结构。";
             if (stack.Count >= MaxNesting)
                 return "嵌套层数超过 " + MaxNesting + " 层，请精简宏结构。";
-            for (int i = 0; i < stack.Count; i++)
-            {
-                if (string.Equals(stack[i], macro.Id, StringComparison.OrdinalIgnoreCase))
-                    return "检测到循环引用：" + macro.Name + " 间接引用了自己。";
-            }
-            stack.Add(macro.Id);
+            colors[macro] = 1;
+            stack.Add(macro.Id ?? "");
+            string error = null;
+            int height = 1;
             foreach (MacroStep step in macro.AllSteps)
             {
                 if (step == null || !ActionCatalog.IsMacroActionId(step.Action)) continue;
@@ -203,18 +272,35 @@ namespace CapsLockLite
                 if (child == null) continue;
                 if (child.IsHighOrder)
                 {
-                    stack.RemoveAt(stack.Count - 1);
-                    return "高阶宏“" + child.Name + "”不能嵌套在宏中，请直接为它设置快捷键。";
+                    error = "高阶宏“" + child.Name + "”不能嵌套在宏中，请直接为它设置快捷键。";
+                    break;
                 }
                 if (child.Kind != MacroKinds.Standard)
                 {
-                    stack.RemoveAt(stack.Count - 1);
-                    return "宏“" + child.Name + "”的类型不受支持。";
+                    error = "宏“" + child.Name + "”的类型不受支持。";
+                    break;
                 }
-                string error = Walk(macros, child, stack);
-                if (error != null) return error;
+                int childColor;
+                if (colors.TryGetValue(child, out childColor) && childColor == 1)
+                {
+                    error = "检测到循环引用：" + child.Name + " 间接引用了自己。";
+                    break;
+                }
+                if (child.StepCount == 0)
+                {
+                    error = "宏“" + child.Name + "”没有任何步骤，不能嵌套引用。";
+                    break;
+                }
+                error = Walk(macros, child, stack, colors, heights, ref budget);
+                if (error != null) break;
+                int childHeight;
+                if (heights.TryGetValue(child, out childHeight) && childHeight + 1 > height)
+                    height = childHeight + 1;
             }
             stack.RemoveAt(stack.Count - 1);
+            if (error != null) return error;
+            heights[macro] = height;
+            colors[macro] = 2;
             return null;
         }
 
@@ -259,24 +345,35 @@ namespace CapsLockLite
         {
             prepared = new List<Macro>();
             if (incoming == null) return null;
+            string limitError = ValidateImportLimits(existing, incoming);
+            if (limitError != null) return limitError;
             Dictionary<string, string> ids = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            List<Macro> sources = new List<Macro>();
+            List<string> freshIds = new List<string>();
             for (int i = 0; i < incoming.Count; i++)
             {
                 Macro macro = incoming[i];
                 if (macro == null) continue;
-                ids[macro.Id] = Guid.NewGuid().ToString("N");
+                string fresh = Guid.NewGuid().ToString("N");
+                if (!string.IsNullOrEmpty(macro.Id) && !ids.ContainsKey(macro.Id))
+                    ids[macro.Id] = fresh;
+                sources.Add(macro);
+                freshIds.Add(fresh);
             }
-            for (int i = 0; i < incoming.Count; i++)
+            for (int i = 0; i < sources.Count; i++)
             {
-                Macro macro = incoming[i];
-                if (macro == null) continue;
-                macro.Id = ids[macro.Id];
+                string selfOldId = sources[i].Id;
+                // Clone so a failed import never mutates the caller's objects.
+                Macro macro = sources[i].Clone();
+                macro.Id = freshIds[i];
                 foreach (MacroStep step in macro.AllSteps)
                 {
                     if (step == null || !ActionCatalog.IsMacroActionId(step.Action)) continue;
                     string oldId = step.Action.Substring(ActionCatalog.MacroIdPrefix.Length);
                     string newId;
-                    if (ids.TryGetValue(oldId, out newId))
+                    if (!string.IsNullOrEmpty(selfOldId) && string.Equals(oldId, selfOldId, StringComparison.OrdinalIgnoreCase))
+                        step.Action = ActionCatalog.MacroIdPrefix + macro.Id;
+                    else if (ids.TryGetValue(oldId, out newId))
                         step.Action = ActionCatalog.MacroIdPrefix + newId;
                 }
                 prepared.Add(macro);

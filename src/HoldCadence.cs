@@ -3,8 +3,9 @@ using System;
 namespace CapsLockLite
 {
     /// <summary>
-    /// Macro-step press timing: after the first key/button down, send another down
-    /// every 33 ms while the configured hold lasts. This is deliberately separate
+    /// Macro-step keyboard press timing: after the first key down, send another down
+    /// every 33 ms while the configured hold lasts. Mouse buttons do not use this
+    /// repeat (they wait once then send a single up). This is deliberately separate
     /// from shortcut auto-repeat, whose 450 ms first delay and high-order phases
     /// keep their existing cadences.
     /// </summary>

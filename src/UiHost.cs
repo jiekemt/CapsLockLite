@@ -25,33 +25,48 @@ namespace CapsLockLite
         private void Post(Action work)
         {
             if (work == null) return;
-            if (_target != null && !_target.IsDisposed && _target.IsHandleCreated
-                && _target.InvokeRequired)
+            Control target = _target;
+            if (target == null || target.IsDisposed || !target.IsHandleCreated)
             {
-                try
-                {
-                    _target.BeginInvoke(work);
-                    return;
-                }
-                catch (InvalidOperationException) { }
+                ConfigStore.Log("UiHost.Post 丢弃任务：窗口句柄不可用（绝不跨线程内联执行）。");
+                return;
             }
-            work();
+            if (!target.InvokeRequired)
+            {
+                work();
+                return;
+            }
+            try { target.BeginInvoke(work); }
+            catch (Exception ex) { ConfigStore.Log("UiHost.Post 投递失败，已丢弃：" + ex.Message); }
         }
 
         private void Send(Action work)
         {
             if (work == null) return;
-            if (_target != null && !_target.IsDisposed && _target.IsHandleCreated
-                && _target.InvokeRequired)
+            Control target = _target;
+            if (target == null || target.IsDisposed || !target.IsHandleCreated)
             {
-                try
+                ConfigStore.Log("UiHost.Send 丢弃任务：窗口句柄不可用（绝不跨线程内联执行）。");
+                return;
+            }
+            if (!target.InvokeRequired)
+            {
+                work();
+                return;
+            }
+            try
+            {
+                IAsyncResult ar = target.BeginInvoke(work);
+                if (!ar.AsyncWaitHandle.WaitOne(10000))
                 {
-                    _target.Invoke(work);
+                    ConfigStore.Log("UiHost.Send 等待界面响应超时（10s），已返回。");
                     return;
                 }
-                catch (InvalidOperationException) { }
+                // Observe completion so an exception from the UI work is recorded instead of
+                // being silently discarded (BeginInvoke alone does not rethrow on the caller).
+                target.EndInvoke(ar);
             }
-            work();
+            catch (Exception ex) { ConfigStore.Log("UiHost.Send 调用失败：" + ex.Message); }
         }
 
         public void ShowStatus(string message, MInfoSeverity severity)

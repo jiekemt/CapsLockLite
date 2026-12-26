@@ -25,13 +25,13 @@ namespace CapsLockLite
         public string Unit { get; set; }
         public int Value { get { return _value; } set { SetValue(value, true); } }
         private void ApplyBounds() { if (_maximum < _minimum) _maximum = _minimum; SetValue(_value, true); }
-        private int Snap(int v)
+        private int Snap(long v)
         {
             if (v < _minimum) v = _minimum; if (v > _maximum) v = _maximum;
-            int steps = (int)Math.Round((v - _minimum) / (double)_increment);
-            v = _minimum + steps * _increment; if (v > _maximum) v = _maximum; return v;
+            long steps = (long)Math.Round((v - _minimum) / (double)_increment);
+            v = _minimum + steps * (long)_increment; if (v > _maximum) v = _maximum; if (v < _minimum) v = _minimum; return (int)v;
         }
-        private void SetValue(int v, bool raise)
+        private void SetValue(long v, bool raise)
         {
             int next = Snap(v); if (next == _value) { Invalidate(); return; }
             _value = next; Invalidate();
@@ -45,7 +45,7 @@ namespace CapsLockLite
             float left = Theme.SF(8f), right = Width - textW - Theme.SF(10f), y = Height / 2f - Theme.SF(3f);
             return new RectangleF(left, y, Math.Max(Theme.SF(12f), right - left), Theme.SF(6f));
         }
-        private float KnobX() { RectangleF t = TrackRect(); double p = _maximum <= _minimum ? 0 : (_value - _minimum) / (double)(_maximum - _minimum); return t.X + (float)(t.Width * p); }
+        private float KnobX() { RectangleF t = TrackRect(); double span = (double)((long)_maximum - _minimum); double p = span <= 0 ? 0 : ((long)_value - _minimum) / span; return t.X + (float)(t.Width * p); }
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics; Theme.Prepare(g); RectangleF t = TrackRect(); float r = t.Height / 2f;
@@ -62,15 +62,15 @@ namespace CapsLockLite
             TextRenderer.DrawText(g, ValueText(), Theme.CaptionStrong, tr, Enabled ? Theme.TextPrimary : Theme.TextDisabled, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
             if (Focused && _focusVisible) Theme.StrokeRound(g, new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), Theme.SF(Theme.RadiusControl), Theme.Alpha(Theme.Accent, 150), 1.3f);
         }
-        private void FromMouse(int x) { RectangleF t = TrackRect(); double p = Math.Max(0, Math.Min(1, (x - t.X) / t.Width)); SetValue((int)Math.Round(_minimum + p * (_maximum - _minimum)), true); }
+        private void FromMouse(int x) { RectangleF t = TrackRect(); double p = Math.Max(0, Math.Min(1, (x - t.X) / Math.Max(1f, t.Width))); SetValue((long)Math.Round(_minimum + p * ((long)_maximum - _minimum)), true); }
         protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if (!Enabled || e.Button != MouseButtons.Left) return; Focus(); _drag = true; _focusVisible = true; Capture = true; FromMouse(e.X); }
         protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); if (_drag && Enabled) FromMouse(e.X); }
         protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); if (_drag) { _drag = false; Capture = false; Invalidate(); } }
         protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
         protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
-        protected override void OnMouseWheel(MouseEventArgs e) { base.OnMouseWheel(e); if (!Enabled) return; SetValue(_value + (_increment * (e.Delta > 0 ? 1 : -1)), true); }
+        protected override void OnMouseWheel(MouseEventArgs e) { base.OnMouseWheel(e); if (!Enabled) return; SetValue((long)_value + (_increment * (long)(e.Delta > 0 ? 1 : -1)), true); }
         protected override bool IsInputKey(Keys keyData) { Keys k = keyData & Keys.KeyCode; return k == Keys.Left || k == Keys.Right || k == Keys.Up || k == Keys.Down || k == Keys.PageUp || k == Keys.PageDown; }
-        protected override void OnKeyDown(KeyEventArgs e) { if (!Enabled) return; int step = _increment; if (e.KeyCode == Keys.Left || e.KeyCode == Keys.Down) SetValue(_value - step, true); else if (e.KeyCode == Keys.Right || e.KeyCode == Keys.Up) SetValue(_value + step, true); else if (e.KeyCode == Keys.PageDown) SetValue(_value - step * 5, true); else if (e.KeyCode == Keys.PageUp) SetValue(_value + step * 5, true); else if (e.KeyCode == Keys.Home) SetValue(_minimum, true); else if (e.KeyCode == Keys.End) SetValue(_maximum, true); else { base.OnKeyDown(e); return; } e.Handled = true; e.SuppressKeyPress = true; }
+        protected override void OnKeyDown(KeyEventArgs e) { if (!Enabled) return; long step = _increment; if (e.KeyCode == Keys.Left || e.KeyCode == Keys.Down) SetValue((long)_value - step, true); else if (e.KeyCode == Keys.Right || e.KeyCode == Keys.Up) SetValue((long)_value + step, true); else if (e.KeyCode == Keys.PageDown) SetValue((long)_value - step * 5, true); else if (e.KeyCode == Keys.PageUp) SetValue((long)_value + step * 5, true); else if (e.KeyCode == Keys.Home) SetValue(_minimum, true); else if (e.KeyCode == Keys.End) SetValue(_maximum, true); else { base.OnKeyDown(e); return; } e.Handled = true; e.SuppressKeyPress = true; }
         protected override void OnGotFocus(EventArgs e) { _focusVisible = true; Invalidate(); base.OnGotFocus(e); }
         protected override void OnLostFocus(EventArgs e) { _focusVisible = false; Invalidate(); base.OnLostFocus(e); }
     }
@@ -144,15 +144,21 @@ namespace CapsLockLite
         {
             SelectedColor = initial; AutoScaleMode = AutoScaleMode.None; FormBorderStyle = FormBorderStyle.None; StartPosition = FormStartPosition.CenterParent;
             BackColor = Theme.Surface; ClientSize = new Size(Theme.S(326), Theme.S(218)); DoubleBuffered = true; ShowInTaskbar = false; KeyPreview = true;
-            _base.AddRange(presets); string[] extra = { "#FF3B30","#FF9500","#FFCC00","#34C759","#32ADE6","#5856D6","#AF52DE","#FF2D55","#8E8E93","#FFFFFF","#000000","#26E6B8" };
-            foreach (string h in extra) { Color c; if (PluginColor.TryParse(h, out c)) _base.Add(c); }
+            HashSet<int> seen = new HashSet<int>();
+            Action<Color> addColor = delegate(Color col) { int argb = Color.FromArgb(255, col.R, col.G, col.B).ToArgb(); if (seen.Add(argb)) _base.Add(Color.FromArgb(argb)); };
+            addColor(initial);
+            if (presets != null) foreach (Color pc in presets) addColor(pc);
+            string[] extra = { "#FF3B30","#FF9500","#FFCC00","#34C759","#32ADE6","#5856D6","#AF52DE","#FF2D55","#8E8E93","#FFFFFF","#000000","#26E6B8" };
+            foreach (string h in extra) { Color c; if (PluginColor.TryParse(h, out c)) addColor(c); }
             Label title = Theme.MakeLine("自定义颜色", Theme.TextPrimary == Color.Empty ? Theme.BodyStrong : Theme.BodyStrong, Theme.TextPrimary, Theme.S(20), Theme.S(14), Theme.S(180)); Controls.Add(title);
             MPopupClose close = new MPopupClose(); close.SetBounds(ClientSize.Width - Theme.S(40), Theme.S(10), Theme.S(28), Theme.S(28)); close.Click += delegate { DialogResult = DialogResult.Cancel; Close(); }; Controls.Add(close);
             _preview = new MColorFieldPreview(initial); _preview.SetBounds(Theme.S(20), Theme.S(48), Theme.S(42), Theme.S(42)); Controls.Add(_preview);
             _hex = new MTextBox(); _hex.SetBounds(Theme.S(74), Theme.S(50), Theme.S(112), Theme.S(Theme.CtrlHeight)); _hex.Text = PluginColor.Hex(initial); Controls.Add(_hex);
             MButton ok = new MButton(); ok.Kind = MButtonKind.Primary; ok.Text = "应用"; ok.SetBounds(Theme.S(200), Theme.S(50), Theme.S(96), Theme.S(Theme.CtrlHeight)); Controls.Add(ok);
             int cols = 10, cell = Theme.S(26), gap = Theme.S(6), x0 = Theme.S(20), y0 = Theme.S(118);
-            for (int i = 0; i < _base.Count && i < cols * 2; i++)
+            int rows = Math.Max(1, (_base.Count + cols - 1) / cols);
+            ClientSize = new Size(Theme.S(326), y0 + rows * (cell + gap) - gap + Theme.S(18));
+            for (int i = 0; i < _base.Count; i++)
             {
                 MColorCell cellCtl = new MColorCell(_base[i]); cellCtl.SetBounds(x0 + (i % cols) * (cell + gap), y0 + (i / cols) * (cell + gap), cell, cell);
                 cellCtl.Click += delegate { _hex.Text = PluginColor.Hex(cellCtl.Color); _preview.Color = cellCtl.Color; }; Controls.Add(cellCtl);
@@ -189,10 +195,18 @@ namespace CapsLockLite
     /// <summary>Bounded host viewport for IPluginSettingsPreview. Only OnPaint delegates.</summary>
     internal sealed class PluginPreviewViewport : Control, IThemeAware
     {
-        private readonly IPluginSettingsPreview _renderer; private readonly PluginThemePalette _palette;
-        public PluginPreviewViewport(IPluginSettingsPreview renderer, PluginThemePalette palette) { _renderer = renderer; _palette = palette; SetStyle(ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.ResizeRedraw, true); BackColor = Theme.Surface; TabStop = false; }
-        public void ApplyPalette() { BackColor = Theme.Surface; Invalidate(); }
-        public void RefreshPreview() { if (_renderer is IPluginThemeAware) { } Invalidate(); }
-        protected override void OnPaint(PaintEventArgs e) { Theme.Prepare(e.Graphics); e.Graphics.Clear(Theme.Surface); if (_renderer == null) return; GraphicsState s = e.Graphics.Save(); try { e.Graphics.SetClip(ClientRectangle); Rectangle b = new Rectangle(Theme.S(8), Theme.S(8), Math.Max(1, Width - Theme.S(16)), Math.Max(1, Height - Theme.S(16))); Region oldClip = e.Graphics.Clip; e.Graphics.SetClip(b, CombineMode.Intersect); _renderer.PaintPreview(e.Graphics, b, _palette); } catch (Exception ex) { ConfigStore.Log("插件预览绘制失败：" + ex.Message); } finally { e.Graphics.Restore(s); } }
+        private readonly IPluginSettingsPreview _renderer; private readonly object _themeOwner; private PluginThemePalette _palette;
+        public PluginPreviewViewport(IPluginSettingsPreview renderer, PluginThemePalette palette) : this(renderer, palette, null) { }
+        public PluginPreviewViewport(IPluginSettingsPreview renderer, PluginThemePalette palette, object themeOwner) { _renderer = renderer; _themeOwner = themeOwner; _palette = palette; SetStyle(ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.ResizeRedraw, true); BackColor = Theme.Surface; TabStop = false; }
+        public void ApplyPalette()
+        {
+            BackColor = Theme.Surface;
+            _palette = PluginThemePalette.Capture();
+            IPluginThemeAware aware = (_themeOwner != null ? _themeOwner : _renderer) as IPluginThemeAware;
+            if (aware != null) { try { aware.OnThemeChanged(_palette); } catch (Exception ex) { ConfigStore.Log("插件主题通知失败：" + ex.Message); } }
+            Invalidate();
+        }
+        public void RefreshPreview() { Invalidate(); }
+        protected override void OnPaint(PaintEventArgs e) { Theme.Prepare(e.Graphics); e.Graphics.Clear(Theme.Surface); if (_renderer == null) return; GraphicsState s = e.Graphics.Save(); try { e.Graphics.SetClip(ClientRectangle); Rectangle b = new Rectangle(Theme.S(8), Theme.S(8), Math.Max(1, Width - Theme.S(16)), Math.Max(1, Height - Theme.S(16))); e.Graphics.SetClip(b, CombineMode.Intersect); _renderer.PaintPreview(e.Graphics, b, _palette); } catch (Exception ex) { ConfigStore.Log("插件预览绘制失败：" + ex.Message); } finally { e.Graphics.Restore(s); } }
     }
 }

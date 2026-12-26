@@ -161,7 +161,6 @@ namespace CapsLockLite
         private void RefreshMacros()
         {
             if (_macroList == null) return;
-            MacroLibrary.RefreshCatalog(_settings.Macros);
 
             string query = _macroSearch == null ? "" : (_macroSearch.Text ?? "").Trim();
             List<string> keep = new List<string>();
@@ -294,9 +293,16 @@ namespace CapsLockLite
             if (editor.ShowDialog(this) != DialogResult.OK || editor.Result == null) return;
             Macro created = editor.Result;
             created.Id = Guid.NewGuid().ToString("N");
-            _settings.Macros.Add(created);
+            List<Macro> previous = _settings.Macros;
+            List<Macro> next = new List<Macro>(previous);
+            next.Add(created);
+            _settings.Macros = next;
             MacroLibrary.RefreshCatalog(_settings.Macros);
-            SaveAndApply();
+            if (!SaveAndApply())
+            {
+                RestoreMacrosAfterFailedSave(previous);
+                return;
+            }
             RefreshMacros();
             ShowStatus((created.IsHighOrder ? "已创建高阶宏“" : "已创建宏“") + created.Name
                 + (created.IsHighOrder ? "”，可为它绑定触发键。" : "”，可在动作里选择它。"), MInfoSeverity.Success);
@@ -315,21 +321,30 @@ namespace CapsLockLite
             MacroEditorForm editor = new MacroEditorForm(macro, _settings.Macros);
             if (editor.ShowDialog(this) != DialogResult.OK || editor.Result == null) return;
             Macro edited = editor.Result;
-            macro.Name = edited.Name;
-            macro.Note = edited.Note;
-            macro.Kind = edited.Kind;
-            macro.Steps = edited.Steps;
-            macro.PressSteps = edited.PressSteps;
-            macro.HoldSteps = edited.HoldSteps;
-            macro.ReleaseSteps = edited.ReleaseSteps;
-            // The editor owns the whole macro; copying only the visible fields used to
-            // drop the restore-cursor option when an existing macro was edited.
-            macro.RestoreCursor = edited.RestoreCursor;
+            Macro updated = macro.Clone();
+            updated.Name = edited.Name;
+            updated.Note = edited.Note;
+            updated.Kind = edited.Kind;
+            updated.Steps = edited.Steps;
+            updated.PressSteps = edited.PressSteps;
+            updated.HoldSteps = edited.HoldSteps;
+            updated.ReleaseSteps = edited.ReleaseSteps;
+            updated.RestoreCursor = edited.RestoreCursor;
+            List<Macro> previous = _settings.Macros;
+            List<Macro> next = new List<Macro>(previous);
+            int replaceIndex = next.IndexOf(macro);
+            if (replaceIndex >= 0) next[replaceIndex] = updated;
+            else next.Add(updated);
+            _settings.Macros = next;
             MacroLibrary.RefreshCatalog(_settings.Macros);
-            SaveAndApply();
+            if (!SaveAndApply())
+            {
+                RestoreMacrosAfterFailedSave(previous);
+                return;
+            }
             RefreshMacros();
             RefreshList();
-            ShowStatus("已保存宏“" + macro.Name + "”", MInfoSeverity.Success);
+            ShowStatus("已保存宏“" + updated.Name + "”", MInfoSeverity.Success);
             SelectMacro(macro.Id);
         }
 
@@ -399,8 +414,7 @@ namespace CapsLockLite
             MacroRunner runner = _macroRunner;
             if (runner == null || !runner.IsRunning) return;
             string name = runner.RunningName;
-            RunOnInput(delegate { runner.Stop(); });
-            ShowStatus("已结束宏“" + (name ?? "当前宏") + "”", MInfoSeverity.Info);
+            runner.RequestStop("已结束宏“" + (name ?? "当前宏") + "”", true);
             RefreshMacros();
         }
 
@@ -416,9 +430,16 @@ namespace CapsLockLite
             if (bound > 0)
                 message += "\r\n\r\n有 " + bound + " 个快捷键绑定了这些宏，删除后它们会显示为“宏动作不存在”。";
             if (!MDialog.Confirm(this, "删除宏", message, "删除", "取消", MDialogKind.Warning)) return;
-            for (int i = 0; i < picked.Count; i++) _settings.Macros.Remove(picked[i]);
+            List<Macro> previous = _settings.Macros;
+            List<Macro> next = new List<Macro>(previous);
+            for (int i = 0; i < picked.Count; i++) next.Remove(picked[i]);
+            _settings.Macros = next;
             MacroLibrary.RefreshCatalog(_settings.Macros);
-            SaveAndApply();
+            if (!SaveAndApply())
+            {
+                RestoreMacrosAfterFailedSave(previous);
+                return;
+            }
             RefreshMacros();
             RefreshList();
             ShowStatus(picked.Count == 1 ? "已删除宏" : "已删除 " + picked.Count + " 个宏", MInfoSeverity.Info);
@@ -429,16 +450,23 @@ namespace CapsLockLite
             List<Macro> picked = SelectedMacros;
             if (picked.Count == 0) return;
             string lastId = null;
+            List<Macro> previous = _settings.Macros;
+            List<Macro> next = new List<Macro>(previous);
             for (int i = 0; i < picked.Count; i++)
             {
                 Macro copy = picked[i].Clone();
                 copy.Id = Guid.NewGuid().ToString("N");
-                copy.Name = MacroLibrary.UniqueName(_settings.Macros, picked[i].Name + " 副本");
-                _settings.Macros.Add(copy);
+                copy.Name = MacroLibrary.UniqueName(next, picked[i].Name + " 副本");
+                next.Add(copy);
                 lastId = copy.Id;
             }
+            _settings.Macros = next;
             MacroLibrary.RefreshCatalog(_settings.Macros);
-            SaveAndApply();
+            if (!SaveAndApply())
+            {
+                RestoreMacrosAfterFailedSave(previous);
+                return;
+            }
             RefreshMacros();
             if (lastId != null) SelectMacro(lastId);
             ShowStatus("已创建 " + picked.Count + " 个副本", MInfoSeverity.Success);
@@ -527,16 +555,23 @@ namespace CapsLockLite
                 return;
 
             string lastId = null;
+            List<Macro> previous = _settings.Macros;
+            List<Macro> next = new List<Macro>(previous);
             for (int i = 0; i < loaded.Count; i++)
             {
                 Macro macro = loaded[i];
-                macro.Name = MacroLibrary.UniqueName(_settings.Macros, macro.Name);
+                macro.Name = MacroLibrary.UniqueName(next, macro.Name);
                 macro.ImportedFrom = System.IO.Path.GetFileName(dialog.FileName);
-                _settings.Macros.Add(macro);
+                next.Add(macro);
                 lastId = macro.Id;
             }
+            _settings.Macros = next;
             MacroLibrary.RefreshCatalog(_settings.Macros);
-            SaveAndApply();
+            if (!SaveAndApply())
+            {
+                RestoreMacrosAfterFailedSave(previous);
+                return;
+            }
             RefreshMacros();
             if (lastId != null) SelectMacro(lastId);
             ShowStatus("已导入 " + loaded.Count + " 个宏", MInfoSeverity.Success);
@@ -561,10 +596,24 @@ namespace CapsLockLite
                 if (visible.Contains(macro)) next.Add(visible[cursor++]);
                 else next.Add(macro);
             }
+            List<Macro> previous = _settings.Macros;
             _settings.Macros = next;
-            SaveQuiet();
+            if (!SaveQuiet())
+            {
+                RestoreMacrosAfterFailedSave(previous);
+                return;
+            }
             RefreshMacros();
             ShowStatus("已调整 " + e.Count + " 个宏的顺序", MInfoSeverity.Success);
+        }
+
+        /// <summary>Rolls back an in-memory macro-list edit when persisting it failed.</summary>
+        private void RestoreMacrosAfterFailedSave(List<Macro> previous)
+        {
+            _settings.Macros = previous;
+            MacroLibrary.RefreshCatalog(_settings.Macros);
+            RefreshMacros();
+            if (_macroList != null) RefreshList();
         }
 
         private void ShowMacroMenu()

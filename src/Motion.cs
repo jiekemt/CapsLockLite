@@ -192,16 +192,47 @@ namespace CapsLockLite
             lock (Sync) { Active.Remove(handle); }
         }
 
+        private static bool _cancelAllInProgress;
+
         public static void CancelAll()
         {
             MotionHandle[] list;
             lock (Sync)
             {
+                if (_cancelAllInProgress) return;
+                _cancelAllInProgress = true;
                 list = Active.ToArray();
                 Active.Clear();
+                if (_timer != null && _timer.Enabled) _timer.Stop();
             }
-            for (int i = 0; i < list.Length; i++) list[i].Cancelled = true;
-            if (_timer != null && _timer.Enabled) _timer.Stop();
+            try
+            {
+                // Finish each cancelled handle at its end state and run Complete so
+                // callbacks never get stranded with controls or animated values left between states.
+                for (int i = 0; i < list.Length; i++)
+                {
+                    MotionHandle h = list[i];
+                    h.Cancelled = true;
+                    try
+                    {
+                        if (h.Spring != null)
+                        {
+                            h.Spring.Value = h.To;
+                            h.Spring.Velocity = 0f;
+                            SafeInvokeSpring(h.ApplySpring, h.To, 0f);
+                        }
+                        else SafeInvoke(h.Apply, h.To);
+                        SafeComplete(h.Complete);
+                    }
+                    catch (ObjectDisposedException) { }
+                    catch (InvalidOperationException) { }
+                    catch { }
+                }
+            }
+            finally
+            {
+                lock (Sync) { _cancelAllInProgress = false; }
+            }
         }
 
         private static void EnsureTimer()
@@ -327,41 +358,44 @@ namespace CapsLockLite
         }
     }
 
-    /// <summary>Dialog base that fades in over 150 ms when animations are enabled.</summary>
+    /// <summary>
+    /// Shared themed dialog base. The dialog is a normal opaque window composited
+    /// as a whole, never a layered window faded in with Form.Opacity. A dialog is
+    /// made of many separately painted native child windows; individual control
+    /// double-buffering cannot hide the default light control surface while those
+    /// children are still being painted for the first time. WS_EX_COMPOSITED asks
+    /// Windows to paint the complete parent/child hierarchy bottom-up offscreen
+    /// and present it together, so pale transient rectangles never reach the screen.
+    /// </summary>
     internal class MotionForm : Form
     {
-        private MotionHandle _fadeAnim;
+        private const int WS_EX_COMPOSITED = 0x02000000;
 
-        protected override void OnLoad(EventArgs e)
+        public MotionForm()
         {
-            base.OnLoad(e);
-            if (Motion.AnimationsEnabled) Opacity = 0;
+            DoubleBuffered = true;
         }
 
-        protected override void OnShown(EventArgs e)
+        protected override CreateParams CreateParams
         {
-            base.OnShown(e);
-            if (!Motion.AnimationsEnabled)
+            get
             {
-                Opacity = 1;
-                return;
+                CreateParams cp = base.CreateParams;
+                // Opacity/TransparencyKey must stay untouched: Windows ignores
+                // WS_EX_COMPOSITED for layered windows, which is exactly why the
+                // former opacity fade exposed half-painted controls underneath.
+                cp.ExStyle |= WS_EX_COMPOSITED;
+                return cp;
             }
-            if (_fadeAnim != null) { _fadeAnim.Cancel(); _fadeAnim = null; }
-            Opacity = 0;
-            MotionHandle handle = Motion.Animate(0f, 1f, 150, MotionEase.Decelerate,
-                delegate(float t) { if (!IsDisposed) Opacity = t; },
-                delegate { _fadeAnim = null; if (!IsDisposed) Opacity = 1; });
-            if (!handle.Cancelled) _fadeAnim = handle;
         }
 
-        protected override void Dispose(bool disposing)
+        protected override void OnHandleCreated(EventArgs e)
         {
-            if (disposing && _fadeAnim != null)
-            {
-                _fadeAnim.Cancel();
-                _fadeAnim = null;
-            }
-            base.Dispose(disposing);
+            base.OnHandleCreated(e);
+            // Every themed dialog (including macro editors and their children)
+            // gets its native title bar from the same place, so a new dialog
+            // cannot accidentally keep the light frame in a dark theme.
+            Native.SetDarkTitleBar(Handle, Theme.IsDark);
         }
     }
 }

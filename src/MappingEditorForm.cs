@@ -120,6 +120,8 @@ namespace CapsLockLite
 
             LayoutDialog();
             Native.SetDarkTitleBar(Handle, Theme.IsDark);
+            FormClosing += delegate { MousePointCapture.CancelForOwner(this); };
+            FormClosed += delegate { MousePointCapture.CancelForOwner(this); };
         }
 
         // ---- construction ---------------------------------------------------
@@ -176,6 +178,7 @@ namespace CapsLockLite
             _actionCard.Controls.Add(_actionTitle);
 
             _actionSlot = new MComboBox();
+            _actionSlot.UseClickOnKeyboardOpen = true;
             _actionSlot.Click += delegate { PickAction(); };
             _actionCard.Controls.Add(_actionSlot);
 

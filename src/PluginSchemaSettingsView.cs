@@ -106,6 +106,10 @@ namespace CapsLockLite
         private readonly Label _intro, _empty;
         private readonly MCard _previewCard; private readonly Label _previewTitle; private readonly PluginPreviewViewport _previewView;
         private bool _layingOut, _updating;
+        private bool _disposedView;
+        private readonly Timer _textSaveTimer;
+        private readonly List<FieldNode> _pendingText = new List<FieldNode>();
+        private const int TextMaxLength = 65536;
         public event EventHandler RefreshRequested;
         public int FieldCount { get { int n = 0; foreach (SectionNode s in _sections) n += s.Fields.Count; return n; } }
 
@@ -114,6 +118,8 @@ namespace CapsLockLite
         {
             _schema = schema; _context = context; _owner = owner;
             _controller = owner as IPluginSettingsSchemaController; _preview = owner as IPluginSettingsPreview;
+            _textSaveTimer = new Timer { Interval = 400 };
+            _textSaveTimer.Tick += delegate { FlushPendingText(); };
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             BackColor = Theme.Background;
             if (!string.IsNullOrWhiteSpace(schema.Description))
@@ -124,7 +130,7 @@ namespace CapsLockLite
             {
                 _previewCard = new MCard(); Controls.Add(_previewCard);
                 if (!string.IsNullOrWhiteSpace(schema.PreviewTitle)) { _previewTitle = Theme.MakeLine(schema.PreviewTitle, Theme.Subtitle, Theme.TextPrimary, 0, 0, Theme.S(200)); _previewCard.Controls.Add(_previewTitle); }
-                _previewView = new PluginPreviewViewport(_preview, context.Palette); _previewCard.Controls.Add(_previewView);
+                _previewView = new PluginPreviewViewport(_preview, context.Palette, owner); _previewCard.Controls.Add(_previewView);
             }
             for (int s = 0; s < schema.Sections.Count; s++) _sections.Add(BuildSection(schema.Sections[s], s));
             if (_sections.Count == 0)
@@ -201,12 +207,12 @@ namespace CapsLockLite
                 }
                 case PluginSettingKind.Text:
                 {
-                    MTextBox c = new MTextBox(); if (!string.IsNullOrEmpty(field.Placeholder)) c.Cue = field.Placeholder; c.Text = node.Value; c.TextChanged += delegate { Submit(node, c.Text); };
+                    MTextBox c = new MTextBox(); if (!string.IsNullOrEmpty(field.Placeholder)) c.Cue = field.Placeholder; c.Inner.MaxLength = TextMaxLength; c.Text = node.Value; c.TextChanged += delegate { QueueTextSubmit(node); };
                     node.EditorHeight = Theme.S(Theme.CtrlHeight); return c;
                 }
                 case PluginSettingKind.MultilineText:
                 {
-                    MTextArea c = new MTextArea(); c.Text = node.Value; c.TextChanged += delegate { Submit(node, c.Text); }; node.EditorHeight = Theme.S(92); return c;
+                    MTextArea c = new MTextArea(); c.Inner.MaxLength = TextMaxLength; c.Text = node.Value; c.TextChanged += delegate { QueueTextSubmit(node); }; node.EditorHeight = Theme.S(92); return c;
                 }
                 case PluginSettingKind.Choice:
                 {
@@ -262,7 +268,7 @@ namespace CapsLockLite
 
         private void Submit(FieldNode node, string proposed)
         {
-            if (_updating) return;
+            if (_updating || _disposedView) return;
             string old = node.Value, canonical = proposed;
             try
             {
@@ -276,7 +282,12 @@ namespace CapsLockLite
                 else
                 {
                     canonical = Normalize(node.Field, proposed);
-                    _context.Set(node.Field.Key, canonical); _context.Save();
+                    _context.Set(node.Field.Key, canonical);
+                    if (!_context.Save())
+                    {
+                        _context.Rollback();
+                        throw new InvalidOperationException("插件设置写入失败，已恢复原值。");
+                    }
                 }
             }
             catch (Exception ex)
@@ -290,6 +301,38 @@ namespace CapsLockLite
             if (_previewView != null) _previewView.RefreshPreview();
         }
 
+        private void QueueTextSubmit(FieldNode node)
+        {
+            if (_updating || _disposedView) return;
+            if (!_pendingText.Contains(node)) _pendingText.Add(node);
+            _textSaveTimer.Stop(); _textSaveTimer.Start();
+        }
+
+        internal void FlushPendingText()
+        {
+            _textSaveTimer.Stop();
+            if (_pendingText.Count == 0) return;
+            List<FieldNode> batch = new List<FieldNode>(_pendingText);
+            _pendingText.Clear();
+            foreach (FieldNode node in batch)
+            {
+                if (node == null || node.Editor == null || node.Editor.IsDisposed) continue;
+                string text = node.Editor is MTextBox ? ((MTextBox)node.Editor).Text : (node.Editor is MTextArea ? ((MTextArea)node.Editor).Text : null);
+                if (text != null && !string.Equals(text, node.Value, StringComparison.Ordinal)) Submit(node, text);
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && !_disposedView)
+            {
+                FlushPendingText();
+                _disposedView = true;
+                if (_textSaveTimer != null) _textSaveTimer.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+
         private void RunAction(PluginSettingAction action)
         {
             if (_controller == null) { _context.Error("插件未实现设置控制器。"); return; }
@@ -298,6 +341,8 @@ namespace CapsLockLite
                 string msg = string.IsNullOrWhiteSpace(action.ConfirmationText) ? ("确定要执行「" + action.Label + "」吗？") : action.ConfirmationText;
                 if (!MDialog.Confirm(FindForm(), action.Label, msg, action.Label, "取消", action.Style == PluginSettingActionStyle.Danger ? MDialogKind.Warning : MDialogKind.Question)) return;
             }
+            // Apply the user's latest typed value before the action reads settings.
+            FlushPendingText();
             try { _controller.RunSettingAction(action.Id); }
             catch (Exception ex) { _context.Error((string.IsNullOrEmpty(ex.Message) ? "插件动作执行失败。" : ex.Message)); return; }
             EventHandler h = RefreshRequested; if (h != null) h(this, EventArgs.Empty);
