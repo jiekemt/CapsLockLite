@@ -9,7 +9,7 @@
 
 一个受 [Capslock+](https://capslox.com/capslock-plus/) 启发的 Windows 简化版工具：连续轻按两次 **Caps Lock** 仍然切换大小写，按住它再按其他键则可以移动光标、选择文字、删除、复制粘贴，并且提供图形化界面来重新录制快捷键、修改动作和新增组合键。
 
-当前版本 **1.30.4**。本程序是独立实现，**不是 Capslock+ 的官方版本**，也没有包含 Qbar、WinBind、TabScript 等高级功能。
+当前版本 **1.30.5**。本程序是独立实现，**不是 Capslock+ 的官方版本**，也没有包含 Qbar、WinBind、TabScript 等高级功能。
 
 ![CapsLock Lite 快捷键页](docs/images/shortcut-page.jpg)
 
@@ -37,7 +37,7 @@
 
 ## 快速开始
 
-从 [Releases](https://github.com/jiekemt/CapsLockLite/releases/latest) 下载 `CapsLockLite-v1.30.4-win64.zip`，解压后运行 `CapsLockLite.exe`（单文件，无需安装）。下载后可对照包内的 `CapsLockLite-SHA256.txt` 校验文件。
+从 [Releases](https://github.com/jiekemt/CapsLockLite/releases/latest) 下载 `CapsLockLite-v1.30.5-win64.zip`，解压后运行 `CapsLockLite.exe`（单文件，无需安装）。下载后可对照包内的 `CapsLockLite-SHA256.txt` 校验文件。
 
 1. 运行 `CapsLockLite.exe`。
 2. 如果同时安装了原版 Capslock+，请先退出原版，避免两个程序同时拦截 Caps Lock。

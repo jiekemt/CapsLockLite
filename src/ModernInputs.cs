@@ -90,6 +90,7 @@ namespace CapsLockLite
     {
         private readonly TextBox _inner;
         private bool _focused;
+        private bool _autoSelectOnFocus = true;
 
         public MTextBox()
         {
@@ -108,7 +109,19 @@ namespace CapsLockLite
             _inner.BackColor = Theme.Field;
             _inner.ForeColor = Theme.TextPrimary;
             _inner.TextChanged += delegate { Invalidate(); OnTextChanged(EventArgs.Empty); };
-            _inner.GotFocus += delegate { _focused = true; Invalidate(); };
+            _inner.GotFocus += delegate
+            {
+                _focused = true;
+                Invalidate();
+                if (!_autoSelectOnFocus)
+                {
+                    // Tab/activation focuses a native edit with its whole value
+                    // selected. Fields that opt out keep the caret ready at the
+                    // end instead, without changing explicit select-all calls.
+                    _inner.SelectionStart = _inner.TextLength;
+                    _inner.SelectionLength = 0;
+                }
+            };
             _inner.LostFocus += delegate { _focused = false; Invalidate(); };
             _inner.KeyDown += delegate(object sender, KeyEventArgs e)
             {
@@ -168,6 +181,14 @@ namespace CapsLockLite
             Height = Theme.S(Theme.CtrlHeight);
             LayoutInner();
             Invalidate();
+        }
+
+        /// <summary>When false, ordinary focus activation leaves existing text
+        /// unselected. FocusInner still selects all for explicit rename flows.</summary>
+        public bool AutoSelectOnFocus
+        {
+            get { return _autoSelectOnFocus; }
+            set { _autoSelectOnFocus = value; }
         }
 
         public void FocusInner()

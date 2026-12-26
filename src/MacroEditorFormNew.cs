@@ -190,6 +190,7 @@ namespace CapsLockLite
             _nameLabel = Theme.MakeLabel("名称", Theme.Body, Theme.TextSecondary, 0, 0, Theme.S(64), Theme.S(28));
             _infoCard.Controls.Add(_nameLabel);
             _nameBox = new MTextBox();
+            _nameBox.AutoSelectOnFocus = false;
             _nameBox.Cue = _isHighOrder ? "例如：音量快调" : "例如：一键整理窗口";
             _nameBox.Text = _draft.Name;
             _infoCard.Controls.Add(_nameBox);
