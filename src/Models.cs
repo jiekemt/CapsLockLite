@@ -421,9 +421,27 @@ namespace CapsLockLite
                     if (Mappings[i] != null) copy.Mappings.Add(Mappings[i].Clone());
                 }
             }
-            // Every mapping is cloned including its own Favorite flag, so a new preset
-            // inherits the global stars as independent records.
+            // Every mapping is cloned including its own Favorite flag.
             return copy;
+        }
+
+        /// <summary>
+        /// Seed for a new program preset: copy only starred global records. Each copy
+        /// is an independent record that keeps Favorite=true, so the inherited
+        /// shortcuts stay pinned in the new preset. Unstarred global shortcuts are
+        /// deliberately not copied.
+        /// </summary>
+        public static ShortcutPreset CreateFromFavorites(IList<KeyMapping> globalMappings)
+        {
+            ShortcutPreset preset = new ShortcutPreset();
+            if (globalMappings == null) return preset;
+            for (int i = 0; i < globalMappings.Count; i++)
+            {
+                KeyMapping mapping = globalMappings[i];
+                if (mapping == null || !mapping.Favorite) continue;
+                preset.Mappings.Add(mapping.Clone());
+            }
+            return preset;
         }
     }
 

@@ -723,7 +723,7 @@ namespace CapsLockLite
                     bool down = InputPipeline.SendKeyState(key, false);
                     try
                     {
-                        WaitHolding(hold, down, delegate { InputPipeline.SendKeyState(key, false); });
+                        WaitHolding(hold, down, delegate { InputPipeline.SendRepeatKeyDown(key); });
                     }
                     finally
                     {
@@ -1058,7 +1058,7 @@ namespace CapsLockLite
             // A held mouse button does not auto-repeat: re-sending the down event
             // would only spam the target with presses it already has.
             if (hold.Mouse) return false;
-            return InputPipeline.SendKeyState(hold.Key, false);
+            return InputPipeline.SendRepeatKeyDown(hold.Key);
         }
 
         /// <summary>

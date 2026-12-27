@@ -151,6 +151,37 @@ namespace CapsLockLite
         }
 
         /// <summary>
+        /// Books another key-down for an already open hold. Unlike a fresh press,
+        /// an injected auto-repeat is part of the same hold and will share its one
+        /// release, so it must not add a second hold reference that can never retire.
+        /// The return stroke is still an ordinary down entry for the hook to consume.
+        /// </summary>
+        public static void RecordRepeatDown(Keys key)
+        {
+            int code = KeyCode(key);
+            lock (_gate)
+            {
+                Prune();
+                HeldKey held;
+                if (_held.TryGetValue(code, out held) && held.UnreleasedSeqs.Count > 0)
+                {
+                    _lastRecordAt = (int)Now;
+                    Entry entry = new Entry();
+                    entry.Key = code;
+                    entry.Down = true;
+                    entry.At = Now;
+                    // Zero marks a repeat, not a hold: expiry and failed-send cleanup
+                    // must never retire the original press.
+                    _entries.Add(entry);
+                    return;
+                }
+                // No open hold to continue: the repeat is the only down that was sent,
+                // so it owns an ordinary hold and its release.
+                Record(key, true);
+            }
+        }
+
+        /// <summary>
         /// True when this stroke was produced by the app; the caller must pass it
         /// through instead of feeding it to the Caps layer.
         /// </summary>
@@ -217,7 +248,7 @@ namespace CapsLockLite
                         if (entry.Key != code || entry.Down != down) continue;
                         _entries.RemoveAt(j);
                         HeldKey held;
-                        if (_held.TryGetValue(code, out held))
+                        if (entry.Sequence != 0 && _held.TryGetValue(code, out held))
                             RetireHold(code, held, entry.Sequence);
                         break;
                     }
@@ -344,7 +375,7 @@ namespace CapsLockLite
                 _entries.RemoveAt(i);
                 // A key-down that never arrived must stop being claimed, or the
                 // physical key would be eaten forever after one failed send.
-                if (!entry.Down) continue;
+                if (!entry.Down || entry.Sequence == 0) continue;
                 HeldKey held;
                 if (!_held.TryGetValue(entry.Key, out held)) continue;
                 RetireHold(entry.Key, held, entry.Sequence);

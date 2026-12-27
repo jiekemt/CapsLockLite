@@ -54,11 +54,13 @@ namespace CapsLockLite
                 TestRoundTrip();
                 TestKeyText();
                 TestInputs();
+                TestSyntheticRepeat();
                 TestMatching();
                 TestPointerPin();
                 TestModifierGuard();
                 TestConflicts();
                 TestPresets();
+                TestPluginSettingsBackspace();
                 TestMappingClipboard();
                 TestFavorites();
                 TestFavoriteVisuals();
@@ -68,6 +70,7 @@ namespace CapsLockLite
                 TestHighOrderMacros();
                 TestHoldCadence();
                 TestHoldCancellation();
+                TestMacroRunnerState();
                 TestDriverInstaller();
             }
             catch (Exception ex)
@@ -214,6 +217,40 @@ namespace CapsLockLite
                 box.Value = 15;
                 Check("number box clamps to its range", high && low && box.Value == 15,
                     "high=" + high + " low=" + low + " value=" + box.Value);
+            }
+            using (MNumberBox box = new MNumberBox())
+            {
+                box.Minimum = 0;
+                box.Maximum = 100000;
+                box.Value = 0;
+                MethodInfo focusBox = typeof(MNumberBox).GetMethod("OnGotFocus", BindingFlags.Instance | BindingFlags.NonPublic);
+                MethodInfo keyPress = typeof(MNumberBox).GetMethod("OnKeyPress", BindingFlags.Instance | BindingFlags.NonPublic);
+                MethodInfo keyDown = typeof(MNumberBox).GetMethod("OnKeyDown", BindingFlags.Instance | BindingFlags.NonPublic);
+                MethodInfo commitBox = typeof(MNumberBox).GetMethod("CommitEdit", BindingFlags.Instance | BindingFlags.NonPublic);
+                focusBox.Invoke(box, new object[] { EventArgs.Empty });
+                foreach (char ch in "5000")
+                {
+                    KeyPressEventArgs press = new KeyPressEventArgs(ch);
+                    keyPress.Invoke(box, new object[] { press });
+                }
+                string characterEdit = (string)typeof(MNumberBox).GetField("_edit", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(box);
+                commitBox.Invoke(box, null);
+                Check("number box accepts Unicode digit characters to replace a focused value",
+                    characterEdit == "5000" && box.Value == 5000,
+                    "edit=" + (characterEdit ?? "<null>") + " value=" + box.Value);
+
+                focusBox.Invoke(box, new object[] { EventArgs.Empty });
+                KeyEventArgs rowDigit = new KeyEventArgs(Keys.D7);
+                keyDown.Invoke(box, new object[] { rowDigit });
+                KeyEventArgs padDigit = new KeyEventArgs(Keys.NumPad3);
+                keyDown.Invoke(box, new object[] { padDigit });
+                string keyEdit = (string)typeof(MNumberBox).GetField("_edit", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(box);
+                KeyPressEventArgs decimalPoint = new KeyPressEventArgs('.');
+                keyPress.Invoke(box, new object[] { decimalPoint });
+                string afterPoint = (string)typeof(MNumberBox).GetField("_edit", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(box);
+                Check("number box handles physical digits once on KeyDown and still rejects decimal punctuation",
+                    rowDigit.SuppressKeyPress && padDigit.SuppressKeyPress && keyEdit == "73" && afterPoint == "73",
+                    "edit=" + (keyEdit ?? "<null>") + " afterPoint=" + (afterPoint ?? "<null>") + " suppressed=" + rowDigit.SuppressKeyPress + "/" + padDigit.SuppressKeyPress);
             }
         }
 
@@ -403,6 +440,64 @@ namespace CapsLockLite
                     && ShortcutSets.FindByProcess(restored, "winword") == restored.Presets[1], "");
             }
             finally { try { File.Delete(path); } catch { } }
+        }
+
+        private static void TestPluginSettingsBackspace()
+        {
+            using (TextBox edit = new TextBox())
+            using (TextBox readOnly = new TextBox())
+            using (RichTextBox rich = new RichTextBox())
+            using (NumericUpDown spinner = new NumericUpDown())
+            using (ComboBox editable = new ComboBox())
+            using (ComboBox listOnly = new ComboBox())
+            using (MTextBox box = new MTextBox())
+            using (MTextArea area = new MTextArea())
+            using (MNumberBox number = new MNumberBox())
+            using (MComboBox picker = new MComboBox())
+            using (MButton button = new MButton())
+            using (MToggle toggle = new MToggle())
+            using (MKeyCapture capture = new MKeyCapture())
+            using (MKeyComboField combo = new MKeyComboField())
+            {
+                readOnly.ReadOnly = true;
+                editable.DropDownStyle = ComboBoxStyle.DropDown;
+                listOnly.DropDownStyle = ComboBoxStyle.DropDownList;
+                Check("Backspace returns from an open plugin settings page on non-editing controls",
+                    PluginSettingsKeyboard.ShouldReturnFromPluginSettings(Keys.Back, "plugins", true, null)
+                    && PluginSettingsKeyboard.ShouldReturnFromPluginSettings(Keys.Back, "plugins", true, button)
+                    && PluginSettingsKeyboard.ShouldReturnFromPluginSettings(Keys.Back, "plugins", true, toggle)
+                    && PluginSettingsKeyboard.ShouldReturnFromPluginSettings(Keys.Back, "plugins", true, picker)
+                    && PluginSettingsKeyboard.ShouldReturnFromPluginSettings(Keys.Back, "plugins", true, listOnly), "");
+                Check("Backspace is not a back key outside the open plugin settings page",
+                    !PluginSettingsKeyboard.ShouldReturnFromPluginSettings(Keys.Back, "plugins", false, button)
+                    && !PluginSettingsKeyboard.ShouldReturnFromPluginSettings(Keys.Back, "plugins", false, null)
+                    && !PluginSettingsKeyboard.ShouldReturnFromPluginSettings(Keys.Back, "keys", true, button)
+                    && !PluginSettingsKeyboard.ShouldReturnFromPluginSettings(Keys.Back, "settings", true, button)
+                    && !PluginSettingsKeyboard.ShouldReturnFromPluginSettings(Keys.Back, "macros", true, button), "");
+                Check("only an unmodified Backspace triggers the plugin settings back action",
+                    PluginSettingsKeyboard.ShouldReturnFromPluginSettings(Keys.Back, "plugins", true, null)
+                    && !PluginSettingsKeyboard.ShouldReturnFromPluginSettings(Keys.Back | Keys.Control, "plugins", true, null)
+                    && !PluginSettingsKeyboard.ShouldReturnFromPluginSettings(Keys.Back | Keys.Shift, "plugins", true, null)
+                    && !PluginSettingsKeyboard.ShouldReturnFromPluginSettings(Keys.Back | Keys.Alt, "plugins", true, null)
+                    && !PluginSettingsKeyboard.ShouldReturnFromPluginSettings(Keys.Delete, "plugins", true, null)
+                    && !PluginSettingsKeyboard.ShouldReturnFromPluginSettings(Keys.Escape, "plugins", true, null), "");
+                Check("Backspace keeps editing characters in plugin text fields",
+                    !PluginSettingsKeyboard.ShouldReturnFromPluginSettings(Keys.Back, "plugins", true, edit)
+                    && !PluginSettingsKeyboard.ShouldReturnFromPluginSettings(Keys.Back, "plugins", true, rich)
+                    && !PluginSettingsKeyboard.ShouldReturnFromPluginSettings(Keys.Back, "plugins", true, box)
+                    && !PluginSettingsKeyboard.ShouldReturnFromPluginSettings(Keys.Back, "plugins", true, box.Inner)
+                    && !PluginSettingsKeyboard.ShouldReturnFromPluginSettings(Keys.Back, "plugins", true, area)
+                    && !PluginSettingsKeyboard.ShouldReturnFromPluginSettings(Keys.Back, "plugins", true, area.Inner)
+                    && !PluginSettingsKeyboard.ShouldReturnFromPluginSettings(Keys.Back, "plugins", true, editable), "");
+                Check("Backspace stays with numeric and key-capture editors",
+                    !PluginSettingsKeyboard.ShouldReturnFromPluginSettings(Keys.Back, "plugins", true, number)
+                    && !PluginSettingsKeyboard.ShouldReturnFromPluginSettings(Keys.Back, "plugins", true, spinner)
+                    && !PluginSettingsKeyboard.ShouldReturnFromPluginSettings(Keys.Back, "plugins", true, capture)
+                    && !PluginSettingsKeyboard.ShouldReturnFromPluginSettings(Keys.Back, "plugins", true, combo), "");
+                Check("read-only text fields let Backspace return",
+                    PluginSettingsKeyboard.ShouldReturnFromPluginSettings(Keys.Back, "plugins", true, readOnly)
+                    && !PluginSettingsKeyboard.AcceptsTextInput(readOnly), "");
+            }
         }
 
         private static void TestMappingClipboard()
@@ -737,10 +832,28 @@ namespace CapsLockLite
             ShortcutPreset copy = original.Clone();
             copy.Mappings[0].Favorite = false;
             copy.Mappings[1].Favorite = true;
-            Check("new preset copies global favorite records into independent mappings",
+            Check("cloning a preset copies its favorite records into independent mappings",
                 original.Mappings[0].Favorite && !original.Mappings[1].Favorite
                 && !copy.Mappings[0].Favorite && copy.Mappings[1].Favorite
                 && !ReferenceEquals(original.Mappings[0], copy.Mappings[0]), "");
+
+            KeyMapping seedFavorite = new KeyMapping { Key = (int)Keys.F, Action = "input.keys", Param = "seed-favorite", Note = "收藏", Favorite = true };
+            KeyMapping seedOrdinary = new KeyMapping { Key = (int)Keys.G, Action = "input.keys", Param = "seed-ordinary" };
+            KeyMapping seedDisabledFavorite = new KeyMapping { Key = (int)Keys.H, Action = "input.keys", Param = "seed-disabled", Enabled = false, Favorite = true };
+            List<KeyMapping> seedSource = new List<KeyMapping> { seedFavorite, seedOrdinary, seedDisabledFavorite };
+            ShortcutPreset seeded = ShortcutPreset.CreateFromFavorites(seedSource);
+            seeded.Mappings[0].Param = "changed-copy";
+            Check("a new preset copies only starred global shortcuts, still starred and independent",
+                seeded.Mappings.Count == 2
+                && seeded.Mappings[0].Favorite && seeded.Mappings[0].Param == "changed-copy"
+                && seeded.Mappings[1].Favorite && !seeded.Mappings[1].Enabled && seeded.Mappings[1].Key == (int)Keys.H
+                && seedFavorite.Favorite && seedFavorite.Param == "seed-favorite"
+                && !ReferenceEquals(seeded.Mappings[0], seedFavorite) && !ReferenceEquals(seeded.Mappings[1], seedDisabledFavorite),
+                "count=" + seeded.Mappings.Count);
+            Check("a new preset starts empty when the global list has no favorites",
+                seeded.Mappings.Count == 2
+                && ShortcutPreset.CreateFromFavorites(new List<KeyMapping> { seedOrdinary }).Mappings.Count == 0
+                && ShortcutPreset.CreateFromFavorites(null).Mappings.Count == 0, "");
 
             List<KeyMapping> rowSource = new List<KeyMapping>();
             rowSource.Add(new KeyMapping { Key = (int)Keys.A, Action = "input.keys", Param = "a", Note = "收藏动作", Favorite = true });

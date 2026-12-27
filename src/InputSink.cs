@@ -203,13 +203,34 @@ namespace CapsLockLite
 
         public static bool SendStrokes(IList<InputStroke> strokes)
         {
+            return SendStrokesCore(strokes, false);
+        }
+
+        /// <summary>
+        /// Another key-down on a key already held by the injected input. Same wire
+        /// stroke as a press, but booked as a repeat so it shares the original release.
+        /// </summary>
+        public static bool SendRepeatKeyDown(Keys key)
+        {
+            InputStroke[] one = new InputStroke[1];
+            one[0] = new InputStroke(key, true);
+            return SendStrokesCore(one, true);
+        }
+
+        private static bool SendStrokesCore(IList<InputStroke> strokes, bool repeatDown)
+        {
             if (strokes == null || strokes.Count == 0) return true;
             IInputSink sink = _backend;
             bool booked = !sink.MarksOwnEvents;
             if (booked)
             {
                 for (int i = 0; i < strokes.Count; i++)
-                    SyntheticLedger.Record(strokes[i].Key, strokes[i].Down);
+                {
+                    if (repeatDown && strokes[i].Down)
+                        SyntheticLedger.RecordRepeatDown(strokes[i].Key);
+                    else
+                        SyntheticLedger.Record(strokes[i].Key, strokes[i].Down);
+                }
             }
 
             InterceptionSink ic = sink as InterceptionSink;

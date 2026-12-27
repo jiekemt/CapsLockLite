@@ -8,7 +8,7 @@
 
 A lightweight Caps Lock enhancement tool for Windows, inspired by [Capslock+](https://capslox.com/capslock-plus/). Double-tap **Caps Lock** to toggle caps as usual; hold it and press other keys to move the cursor, select text, delete, copy and paste. Everything is configurable from a graphical UI.
 
-Version **1.30.5**. This is an independent implementation, **not an official Capslock+ release**. It does not include Qbar, WinBind or TabScript.
+Version **1.30.9**. This is an independent implementation, **not an official Capslock+ release**. It does not include Qbar, WinBind or TabScript.
 
 ![CapsLock Lite shortcuts page](docs/images/shortcut-page.jpg)
 
@@ -36,7 +36,7 @@ Editor and picker dialogs keep the native Windows title bar, whose dark or light
 
 ## Install
 
-1. Download `CapsLockLite-v1.30.5-win64.zip` from [Releases](https://github.com/jiekemt/CapsLockLite/releases/latest).
+1. Download `CapsLockLite-v1.30.9-win64.zip` from [Releases](https://github.com/jiekemt/CapsLockLite/releases/latest).
 2. Extract and run `CapsLockLite.exe`. It is a single portable executable; no installer is required.
 3. Verify the download against `CapsLockLite-SHA256.txt` in the package if you like.
 4. If the original Capslock+ is also running, quit it first so only one program captures Caps Lock.
@@ -114,7 +114,7 @@ Four studio themes were added after the original pair and ship with their own co
 - **Reference proportions.** Display type is 23pt, body 10pt, captions 9pt and the wordmark 13.5pt; controls are 36px tall and pages use 40px side padding. The rail scales with the window like the boards (`244 / 1680 ≈ 14.5%`, clamped to 220–320 logical px) and its mark, wordmark, navigation pills and bottom switch reflow together.
 - **Named themes, not a dark-mode switch.** Six self-painted preview cards in Settings → Appearance replace the old toggle; `Ctrl+D` cycles them. `ThemeId` is authoritative (`obsidian`, `porcelain`, `graphite`, `oat`, `terracotta`, `mulberry`); fresh installs and legacy light files without `ThemeId` default to warm-paper `oat`, a legacy dark flag still migrates to `obsidian`, and the bool remains a derived compatibility mirror. Config version and app version do not change. Favourites keep the exact approved V1 colours: dark-luminance themes use brass, light-luminance themes use honey.
 
-Favorites are saved with each mapping in JSON, independently for global and every program preset. A new preset clones the global mappings together with their favorite flags; subsequent ordinary edits stay local while favorite payload/enabled/delete transactions synchronize by the recomputed group rule. A preset containing any favorite still cannot be deleted wholesale until those pins are removed. Export/import preserves each record’s flag and the import confirmation totals them; invalid flags on actionless rows, unknown keys or modifier keys are cleared when normalising old or hand-edited configs.
+Favorites are saved with each mapping in JSON, independently for global and every program preset. A new preset copies only the starred (favorite) mappings from the global list, and each copied mapping keeps its favorite flag; unstarred global mappings are not copied. Subsequent ordinary edits stay local while favorite payload/enabled/delete transactions synchronize by the recomputed group rule. A preset containing any favorite still cannot be deleted wholesale until those pins are removed. Export/import preserves each record’s flag and the import confirmation totals them; invalid flags on actionless rows, unknown keys or modifier keys are cleared when normalising old or hand-edited configs.
 
 ## Optional driver backend
 
@@ -149,7 +149,7 @@ See [SOURCE.md](SOURCE.md) for the architecture and [CONTRIBUTING.md](CONTRIBUTI
 
 ## Plugins
 
-A plugin is a single C# file that adds one or more actions. Open the **Plugins** page and drop a `.cs` or `.zip` file into it, or right-click the list/empty area and choose **导入插件…**. CapsLock Lite compiles it and shows its SHA-256; nothing runs until you confirm trust. Modified files lose trust automatically. Right-click a listed plugin for trust, settings and unload; double-click opens its settings page. Plugins that provide a settings page carry a small **设置** capability chip after their name, styled like the extension chips in the shortcut list. The toolbar keeps only Reload and Open folder.
+A plugin is a single C# file that adds one or more actions. Open the **Plugins** page and drop a `.cs` or `.zip` file into it, or right-click the list/empty area and choose **导入插件…**. CapsLock Lite compiles it and shows its SHA-256; nothing runs until you confirm trust. Modified files lose trust automatically. Right-click a listed plugin for trust, settings and unload; double-click opens its settings page. Inside that page, Backspace acts like **← 返回**; text fields, number boxes, editable combo boxes and key-capture fields keep it for editing or capturing. Plugins that provide a settings page carry a small **设置** capability chip after their name, styled like the extension chips in the shortcut list. The toolbar keeps only Reload and Open folder.
 
 The plugin contract and samples are documented in [PLUGIN.md](PLUGIN.md) (Chinese). Example plugins live in [`samples/plugins/`](samples/plugins/).
 

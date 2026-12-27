@@ -391,7 +391,6 @@ namespace CapsLockLite
             // The runner lives on the input thread: start it there and report back.
             MacroRunner runner = _macroRunner;
             string actionId = macro.ActionId;
-            string name = macro.Name;
             RunOnInput(delegate
             {
                 string error;
@@ -401,11 +400,10 @@ namespace CapsLockLite
                     RunOnUi(delegate { ShowStatus(failure, MInfoSeverity.Error); });
                     return;
                 }
-                RunOnUi(delegate
-                {
-                    ShowStatus("正在运行宏“" + name + "”", MInfoSeverity.Info);
-                    RefreshMacros();
-                });
+                // The runner publishes both the running notice and StateChanged before
+                // running the first step. This callback only reconciles the list when
+                // Start returns; it must not publish a second, possibly late notice.
+                RunOnUi(delegate { RefreshMacros(); });
             });
         }
 
@@ -695,11 +693,10 @@ namespace CapsLockLite
             string error;
             if (runner.Start(actionId, out error))
             {
-                string started = runner.RunningName;
+                // Start has already published the running notice for every page.
                 RunOnUi(delegate
                 {
                     if (_currentPage == "macros") RefreshMacros();
-                    else ShowStatus("正在运行宏“" + started + "”", MInfoSeverity.Info);
                 });
                 return true;
             }

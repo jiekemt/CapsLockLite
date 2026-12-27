@@ -90,6 +90,8 @@ plugins\
 
 插件在以下时机加载：**启动时**、**导入并确认信任后**、**点击右上角「重新加载」时**。每次加载都会重新编译所有**已信任**插件：
 
+> 宿主每次启动或「重新加载」都会重新加载全部已信任插件并调用 `Initialize`（若实现）；信任是持久闸门，除取消信任、卸载或文件被修改导致哈希不匹配外一直有效。因此需要长期运行的插件可以在 `Initialize` 中恢复自己保存的常驻状态——这是可选约定，只适合需要开机启动或长期运行的插件，见 4.9。
+
 1. 用 .NET Framework 自带的 `csc.exe` 直接编译（不经过 `cmd.exe`），等价于：
 
    ```
@@ -310,6 +312,8 @@ internal sealed class FormatAction : IPluginAction, IPluginActionPresentation
 
 > 设置页属于 CapsLockLite 本体界面，不是插件的独立窗口。**新插件只描述配置元素，颜色、字体、圆角、间距、控件和绘制全部由宿主管理。**
 
+> **主题适用范围（重要）**：本节（4.5.2 / 4.5.3 的配色约束、`PluginThemePalette` 与受控预览）只覆盖**插件设置页**，因为设置页是宿主界面的一部分。它**不适用于插件本体的界面**——悬浮指示器、镜片、小键盘、独立窗口、弹窗等应使用插件自己的配色，默认不要跟随宿主主题；详见 4.8。只有确有必要（例如该窗口本身是宿主界面的延伸，或用户明确选择跟随主题）时才绑定，并应做成可关闭的选项。
+
 #### 4.5.1 新契约：`IPluginWithSettingsSchema`
 
 需要设置界面的新插件在实现 `IPlugin` 之外，**额外实现** `IPluginWithSettingsSchema`：
@@ -404,7 +408,7 @@ public sealed class CrosshairPlugin : IPlugin, IPluginWithSettingsSchema
         PluginSettingsSchema schema = new PluginSettingsSchema
         {
             Title = "屏幕准心",
-            Description = "选择准心的显示方式；外观随 CapsLockLite 当前主题。"
+            Description = "选择准心的显示方式与配色。"
         };
         schema.Sections.Add(display);
         return schema;
@@ -486,13 +490,13 @@ if (themed != null)
 }
 ```
 
-`PluginHostInfo.Theme` 是插件加载时的同型快照，供 `IPluginHosted.Initialize` 初始化常驻预览时使用；设置页打开时应读取 `themed.Palette` 得到当时主题。`context.DarkMode` 与 `context.AccentColor` 仍保留给旧插件，分别等于 `Palette.IsDark` / `Palette.Accent`；新代码不要用布尔值自己拼第二套色板。
+`PluginHostInfo.Theme` 是插件加载时的同型快照，供 `IPluginHosted.Initialize` 读取（主要用于设置页 / 设置预览等宿主界面，或用户明确选择跟随主题时）；设置页打开时应读取 `themed.Palette` 得到当时主题。**插件本体默认不要用它上色（见 4.8）。** `context.DarkMode` 与 `context.AccentColor` 仍保留给旧插件，分别等于 `Palette.IsDark` / `Palette.Accent`；新代码不要用布尔值自己拼第二套色板。
 
 #### 4.5.3 设置页界面约束（规范）
 
 1. **默认且优先使用 4.5.1 声明式接口。** 能用 Toggle / Text / MultilineText / Number / Choice 表达的设置，不得自绘、不得引入 WinForms 原生 `CheckBox` / `ComboBox` / `TextBox` 混搭。新插件提交若仍用旧接口自建整套页面，应改为 schema。
 2. **自绘只用于声明式覆盖不了的真实可视化**（例如实时预览、拾色盘、波形或拖拽排序）。常规标题、说明、分组卡、保存/重置按钮仍服从宿主框架；不复制窗口标题栏、返回按钮、左侧导航或插件列表。
-3. **颜色只能来自 `PluginThemePalette` 的语义角色。** 禁止写死十六进制、`Color.White/Black`、`SystemColors`、Windows 系统强调色、按 `DarkMode` 硬分支的两套手调色；不要假设某个主题的 Surface 一定是白或黑。需要透明叠色时从语义色 `Color.FromArgb(alpha, role)` 派生。语义色采用六套宿主主题：两套冷调元老（深海曜石／晨雾瓷）、低调研磨（石墨／燕麦）、大地暖色（赤陶）、烟莓暮色（莓紫）。
+3. **设置页的颜色只能来自 `PluginThemePalette` 的语义角色。** 禁止写死十六进制、`Color.White/Black`、`SystemColors`、Windows 系统强调色、按 `DarkMode` 硬分支的两套手调色；不要假设某个主题的 Surface 一定是白或黑。需要透明叠色时从语义色 `Color.FromArgb(alpha, role)` 派生。语义色采用六套宿主主题：两套冷调元老（深海曜石／晨雾瓷）、低调研磨（石墨／燕麦）、大地暖色（赤陶）、烟莓暮色（莓紫）。**本条只约束设置页，不是插件本体的配色要求（见 4.8）。**
 4. **控件几何服从宿主。** 卡片圆角用 `RadiusCard`、常规控件用 `RadiusControl`、胶囊/小标签用 `RadiusChip`；行高、控件高度、边距、图标和字体大小乘 `Dpi/96`，随 `ControlHeight` 对齐。不要在页面内固定像素导致 125%/150% 截断。
 5. **材质克制。** 大面积使用 Canvas / Surface / SurfaceAlt 的静息面，Accent 只标焦点、主操作与开启状态，Success / Warning / Danger 只表达语义；不用霓虹发光、彩虹渐变、强投影、纯黑纯白硬边、每行独立色块或自带亮/暗模式切换。
 6. **同一页面必须通过六套主题检查。** 文字在所属底色上保持足够对比（正文建议不低于 4.5:1，辅助说明不低于 3:1），焦点可通过键盘到达且有清晰焦点环；禁用、悬停、按下态不得只靠色相区分。页面宽度变化时应能换行或重排，不得横向裁掉控件。
@@ -558,23 +562,26 @@ public interface IPluginThemeAware {                 // 可选；换主题或 DP
 - 只有 `PreviewHeight>0` 且实例实现 `IPluginSettingsPreview` 时，宿主才在页面顶部创建带标题的 `MCard` 与双缓冲、按 DPI 的只读 `PluginPreviewViewport`；插件只画传给它的 `bounds` 内的内容（例如准心形状/颜色），用传入的只读 `palette` 取背景。不要创建控件、不清整页背景、不画卡片标题/按钮或页面边框；不要依赖具体窗口尺寸、读取宿主私有成员或把 Graphics 保存到回调之后。
 - 宿主清理背景、建立裁剪并以异常隔离调用；插件绘制异常只记日志，不拖垮主程序。预览在每次成功提交后失效重绘；主题切换时宿主用新主题重建整页与新调色板快照。
 
-**换肤通知与 DPI**
+**换肤通知与 DPI（可选，默认不要用于插件本体）**
 
 ```csharp
-public sealed class ExampleOverlay : IPlugin, IPluginThemeAware, IPluginHosted {
+public sealed class ExampleSettingsAware : IPlugin, IPluginThemeAware {
     PluginThemePalette _palette;
-    public void Initialize(PluginHostInfo host) { _palette = host.Theme; } // 加载时快照
-    public void OnThemeChanged(PluginThemePalette palette) { _palette = palette; if (_window != null) _window.Invalidate(); }
+    public void OnThemeChanged(PluginThemePalette palette) { _palette = palette; /* 重绘依赖宿主主题的设置页/预览，不要默认去改插件本体配色 */ }
 }
 ```
 
-`PluginThemePalette` 与 `IPluginThemedSettingsContext.Palette` 同型，含六套命名主题的语义色、IsDark、Dpi 与已按 DPI 缩放的圆角/控件高度。`PluginRuntime` 在宿主换肤/DPI 重建后逐个通知已加载且实现 `IPluginThemeAware` 的实例；每个回调独立 try/catch 并写日志，一个叠加层抛错不影响其他插件或主窗口。通知在 UI 线程调用，可用 `Invalidate` / `ReloadOptions` 立即重绘；耗时工作仍自行排队。没有实现该接口的插件不受影响。
+`PluginThemePalette` 与 `IPluginThemedSettingsContext.Palette` 同型，含六套命名主题的语义色、IsDark、Dpi 与已按 DPI 缩放的圆角/控件高度。`PluginRuntime` 在宿主换肤/DPI 重建后逐个通知已加载且实现 `IPluginThemeAware` 的实例；每个回调独立 try/catch 并写日志，一个插件抛错不影响其他插件或主窗口。通知在 UI 线程调用；耗时工作仍自行排队。没有实现该接口的插件不受影响。
+
+插件本体（悬浮层、镜片、小键盘、独立窗口）**默认不应**因为收到 `OnThemeChanged` 就把自己的配色换成宿主主题；该接口用于确实需要跟随宿主的界面（主要是设置页相关绘制，或用户主动选择「跟随宿主主题」的本体外观）。插件自绘本体应按自己的配色绘制，在自己的窗体里处理 DPI 变化即可——**DPI 适配是要求，跟随宿主配色不是**。
 
 **随安装迁入的三个真实页面**
 
 - **屏幕准心（schema v2 + controller + preview）**：顶部宿主实时预览卡；「形状」卡用分段选择样式、色样字段（10 个准心预设色 + 自定义）、5 个主题滑杆（线宽、长度、空隙、描边、中心点大小）；「位置」卡为动态显示器下拉与水平/垂直偏移 Number；底部主按钮按实时可见状态显示「显示准心/隐藏准心」，以及需确认的「恢复默认样式」。控制器先写原 `crosshair.ini` 成功再替换运行态并刷新叠加层；纯洋红 `#FF00FF` 是覆盖层键控透明色，由准心控制器拒绝并回滚，宿主配色控件不硬编码此规则。
 - **屏幕放大镜（schema v2 + controller + theme-aware）**：四张宿主卡「画面」（倍数下拉、尺寸/形状分段）、「画质」（平滑放大、十字准心）、「跟随」（缓冲强度 0–100%、镜片距离 0–1000 px 滑杆）、「显示行为」（捕获排除、遮挡光标；后者优先于距离的说明保留）。每项先保存原 `magnifier.ini` 再替换 `LensOptions`，失败不改运行态；旧自绘页不参与加载。镜片窗口的镜框、强调边线与空画面取当前主题调色板并随通知即时重绘；屏幕放大内容和用于在任意截图上保持对比的十字颜色不属于主题装饰，不改。
 - **屏幕数字小键盘（schema v2 + controller + theme-aware）**：仅保留一张「按键外观」宿主卡和底部需确认的「恢复默认大小」；大小是 80/90/100/110/120/130% 六档分段选择，仍写原 `numpad.ini`。旧版“跟随/深色/浅色”三选一和叠加层月亮/太阳切换退役：读取旧 INI 时强制色模式忽略为 0（跟随宿主），旧大小保留；下次写入将 `theme=auto` 并保留 `scale`。渐变/键面/悬停/按下/边框/文字与语义强调色全部从当前主题 Palette 派生，收到换肤通知立刻重排当前叠加层；小键盘布局、发送的按键和关闭/回车键不变。
+
+> 说明：上面放大镜与数字小键盘把**本体外观**也绑定了宿主主题（theme-aware），这是它们现有版本的实现，用来说明接口行为；**不是契约要求，也不推荐新插件照搬**。新插件应让插件本体保持自己的配色与用户选择，只让设置页与宿主主题统一（见 4.8）。
 
 实现顺序建议：先只读描述与校验，再实现 `CreateSettingsSchema`；需要自管 INI 或动作时先做控制器与事务回滚，最后才实现受控预览/换肤。不要用旧 `IPluginWithSettings` 包一层新页面来绕过契约。
 
@@ -604,6 +611,8 @@ public sealed class PluginHostInfo
 ```
 
 调用时机：实例创建之后、`CreateActions()` 之前，每次加载调用一次。
+
+需要长期运行的开关型功能可以在 `Initialize` 中读取自己的配置并恢复开关状态；这是可选的约定，只适合需要开机启动 / 长期运行的插件，见 4.9。`PluginHostInfo` 里的 `Theme` / `DarkMode` / `AccentColor` 只用于确有必要跟随宿主主题的界面，插件本体默认不要用它们上色（见 4.8）。
 
 > 导入阶段只编译检查元数据，**不会**创建插件实例或调用 `Initialize`；只有你确认信任、宿主真正加载插件时才会调用。
 > 此时 `DataDirectory` 指向最终的 `plugins\<插件 Id>\`，可以在 `Initialize` 里读写自己的配置。
@@ -637,6 +646,28 @@ public interface IPluginLifecycle
 宿主在重载、禁用、卸载插件前调用 `Shutdown()`；如果插件同时实现 `IDisposable`，宿主也会调用 `Dispose()`。
 这是**尽力而为**的约定：插件在 `Shutdown` 之外启动的代码仍可能运行到进程退出，所以卸载一个已加载的插件时，
 宿主会退出程序，重新启动后才算彻底停止。请不要在 `Shutdown` 里做长时间阻塞操作。
+
+### 4.8 插件本体界面与宿主主题（规范）
+
+4.5.2 / 4.5.3 的配色规则只约束**插件设置页**（设置页是宿主界面的一部分，必须随宿主六套主题融合）。插件**本体**的界面——悬浮指示器、放大镜镜片、数字小键盘、独立窗口、弹窗、托盘图标等——属于插件自己的视觉，规范如下：
+
+1. **默认不要绑定宿主主题。** 插件本体应使用自己的配色与视觉语言；需要用户选择时，由插件自己提供预设 / 自定义配色（例如常驻的输入法指示器应自带几套配色，与宿主主题无关）。
+2. **不要把宿主主题当作唯一或默认色源。** 宿主主题是软件界面的选择，不代表用户希望所有常驻在屏幕上的插件外观都跟着变。把插件本体强绑定到宿主主题，会把宿主的几套主题强加给插件，牺牲插件的设计自由和用户的选择权。
+3. **只有确有必要时才跟随宿主主题。** 例如该窗口本身就是宿主界面的延伸，或用户在插件设置里明确选择「跟随 CapsLock Lite 主题」。即使如此，也应把它做成可关闭 / 可覆盖的选项，并在所有宿主主题下保持可读性与对比度。
+4. **DPI 与配色分开。** 宿主换肤或 DPI 变化时，`IPluginThemeAware.OnThemeChanged` 默认只用于确实依赖宿主主题的设置页相关界面（或用户选择跟随主题的本体）；插件自己的窗口自行处理 DPI 缩放与重绘即可。
+5. **旧字段仅兼容。** `PluginHostInfo.DarkMode` / `AccentColor` 与 `PluginContext.DarkMode` / `AccentColor` 为兼容保留；新插件不要用它们给插件本体上色。
+
+### 4.9 可选约定：需要长期运行的插件可从重启中恢复开关状态
+
+宿主每次启动、导入并信任、或点「重新加载」时，都会重新加载所有已信任插件并调用 `Initialize`（见 3.2）；信任是持久的，除非取消信任、卸载或文件被改动导致哈希不匹配。利用这一点，**需要开机启动或长期运行的开关型插件**可以采用下面的约定：
+
+1. 用快捷键或设置页切换常驻功能的开 / 关时，把状态写进插件自己的配置文件（例如 `xxx.ini` 的 `enabled=1/0`），并保证运行态与磁盘一致（写入失败要回滚运行态或明确报错）。
+2. 在 `Initialize` 中读取该状态：若为开启，就恢复该常驻功能；读取 / 恢复失败只记日志，不影响插件其余动作。
+3. 用户关掉它时写入关闭状态，下次启动保持关闭，不要无条件重新打开。
+
+**这是可选的推荐做法，不是强制要求。** 只有**需要开机启动、长期运行**的插件（如常驻的输入法指示器、状态悬浮层）才适合这样做：它的开关语义是“持续开着 / 关掉”，用户期望重启后延续。
+
+**不适合的插件不要照搬**：一次性动作（截图、文本排版、切换音频设备等）和按快捷键临时弹出的窗口（放大镜、数字小键盘等）不要在 `Initialize` 中自动打开界面或启动常驻服务；它们只应恢复自己的**设置**（样式、大小、倍率等），开关状态保持关闭，由用户按键触发。否则每次开机或重启都会突然弹出窗口，反而打扰用户。宿主不会替插件保存或恢复这个开关状态，是否实现由插件自己决定。
 
 ---
 
@@ -707,7 +738,7 @@ plugin.<插件 Id>.<动作 Id>
 2. **用模态 `ShowDialog()` 等用户操作**，返回后立即销毁窗口；不要留下长期打开的窗体。
 3. **自己防重入。** 选择期间宿主的热键仍然有效，用静态标志拒绝重复进入（示例里 `Shot.Busy` 让其它截图动作直接返回）。
 4. **自己处理 DPI。** 宿主进程是 PerMonitorV2，`Screen`、`CopyFromScreen` 与窗体 `Bounds` 都是物理像素；按虚拟桌面矩形建窗即可与截图一一对应。
-5. **界面自己画。** 宿主的主题与控件是内部实现，插件拿不到；需要统一观感就自己写颜色与字体。
+5. **界面自己画，但不要默认绑定宿主主题。** 宿主的设置页主题（`PluginThemePalette`）只用于插件设置页；插件自己的交互窗口应使用自己的配色与字体，自行处理 DPI 缩放（见 4.8）。
 6. **`Repeatable = false`。** 交互型动作不应支持按住连发。
 7. **不要把无窗口的长耗时计算塞进 `Execute`。** 模态交互阻塞动作队列是预期行为，纯计算请自行开线程。
 
@@ -896,3 +927,5 @@ public sealed class HelloAction : IPluginAction
 - [ ] `Execute` 不弹模态对话框，耗时操作已放到后台线程
 - [ ] 出错用 `context.Error` 或抛异常，不吞掉错误
 - [ ] 导入后「插件」页显示「已加载」，并能绑定、能触发
+- [ ] 插件本体的配色没有默认绑定宿主主题；只有设置页（或用户明确选择跟随主题时）使用宿主语义色（见 4.8）
+- [ ] （按需）需要长期运行、重启后恢复的开关型插件已保存并恢复开关状态；一次性 / 临时弹出式插件不会在启动时自动打开（见 4.9）

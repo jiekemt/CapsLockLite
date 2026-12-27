@@ -762,13 +762,17 @@ namespace CapsLockLite
             if (!e.Control && !e.Alt && e.KeyCode >= Keys.D0 && e.KeyCode <= Keys.D9)
             {
                 Append((char)('0' + (e.KeyCode - Keys.D0)));
+                // The physical digit also produces WM_CHAR. It has been handled here;
+                // suppress the duplicate character before OnKeyPress adds it again.
                 e.Handled = true;
+                e.SuppressKeyPress = true;
                 return;
             }
             if (!e.Control && !e.Alt && e.KeyCode >= Keys.NumPad0 && e.KeyCode <= Keys.NumPad9)
             {
                 Append((char)('0' + (e.KeyCode - Keys.NumPad0)));
                 e.Handled = true;
+                e.SuppressKeyPress = true;
                 return;
             }
             if (e.KeyCode == Keys.Back)
@@ -783,6 +787,17 @@ namespace CapsLockLite
                 e.Handled = true;
                 return;
             }
+        }
+
+        protected override void OnKeyPress(KeyPressEventArgs e)
+        {
+            base.OnKeyPress(e);
+            if (e.KeyChar < '0' || e.KeyChar > '9') return;
+            // Character input need not come from a physical digit key. The screen
+            // numpad sends KEYEVENTF_UNICODE characters (WM_CHAR with no matching
+            // D0-D9 key code), so accepting text here is required, not optional.
+            Append(e.KeyChar);
+            e.Handled = true;
         }
 
         private void Append(char c)

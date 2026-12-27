@@ -222,7 +222,7 @@ namespace CapsLockLite
             }
 
             menu.AddSeparator();
-            //menu.AddItem("新建预设（复制全局快捷键）", "", delegate { CreatePreset(); });
+            //menu.AddItem("新建预设（仅复制全局收藏）", "", delegate { CreatePreset(); });
             if (_activePreset != null)
             {
                 menu.AddItem("重命名预设…", "", delegate { RenamePreset(_activePreset); });
@@ -304,18 +304,12 @@ namespace CapsLockLite
                 return;
             }
 
-            ShortcutPreset preset = new ShortcutPreset();
+            // Rule: a new preset starts with independent copies of only the starred
+            // global shortcuts (still Favorite=true) and with no program bound, so
+            // the user chooses which apps share it. Unstarred global rows are not
+            // copied. Pin changes made on a copy never affect the global list.
+            ShortcutPreset preset = ShortcutPreset.CreateFromFavorites(_settings.Mappings);
             preset.Name = "新预设";
-            // Rule: a new preset starts as a copy of the global shortcuts and with
-            // no program bound, so the user chooses which apps share it.
-            for (int i = 0; i < _settings.Mappings.Count; i++)
-            {
-                KeyMapping mapping = _settings.Mappings[i];
-                if (mapping != null) preset.Mappings.Add(mapping.Clone());
-            }
-            // Clone above copied each global shortcut together with its own Favorite
-            // flag. Those records now belong to the preset, so pin changes there never
-            // affect the global list or any other preset.
             _settings.Presets.Add(preset);
             _activePreset = preset;
             ClearMappingHistory();
@@ -335,11 +329,12 @@ namespace CapsLockLite
             RefreshList();
             RefreshKeyboard();
             UpdatePresetBar();
+            string copied = "，已从全局复制 " + preset.Mappings.Count + " 条收藏快捷键";
             if (preset.Bound)
-                ShowStatus("已新建预设「" + preset.Name + "」，快捷键复制自全局；打开绑定程序时自动切换",
+                ShowStatus("已新建预设「" + preset.Name + "」" + copied + "；打开绑定程序时自动切换",
                     MInfoSeverity.Success);
             else
-                ShowStatus("已新建预设，快捷键复制自全局；还没有绑定程序，可随时在预设菜单里绑定",
+                ShowStatus("已新建预设" + copied + "；还没有绑定程序，可随时在预设菜单里绑定",
                     MInfoSeverity.Info);
         }
 

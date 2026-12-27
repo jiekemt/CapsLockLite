@@ -143,24 +143,33 @@ namespace CapsLockLite
         public ColorPickerPopup(Color initial, List<Color> presets, List<string> names)
         {
             SelectedColor = initial; AutoScaleMode = AutoScaleMode.None; FormBorderStyle = FormBorderStyle.None; StartPosition = FormStartPosition.CenterParent;
-            BackColor = Theme.Surface; ClientSize = new Size(Theme.S(326), Theme.S(218)); DoubleBuffered = true; ShowInTaskbar = false; KeyPreview = true;
+            BackColor = Theme.Surface; ClientSize = new Size(Theme.S(354), Theme.S(218)); DoubleBuffered = true; ShowInTaskbar = false; KeyPreview = true;
             HashSet<int> seen = new HashSet<int>();
             Action<Color> addColor = delegate(Color col) { int argb = Color.FromArgb(255, col.R, col.G, col.B).ToArgb(); if (seen.Add(argb)) _base.Add(Color.FromArgb(argb)); };
             addColor(initial);
             if (presets != null) foreach (Color pc in presets) addColor(pc);
             string[] extra = { "#FF3B30","#FF9500","#FFCC00","#34C759","#32ADE6","#5856D6","#AF52DE","#FF2D55","#8E8E93","#FFFFFF","#000000","#26E6B8" };
             foreach (string h in extra) { Color c; if (PluginColor.TryParse(h, out c)) addColor(c); }
-            Label title = Theme.MakeLine("自定义颜色", Theme.TextPrimary == Color.Empty ? Theme.BodyStrong : Theme.BodyStrong, Theme.TextPrimary, Theme.S(20), Theme.S(14), Theme.S(180)); Controls.Add(title);
-            MPopupClose close = new MPopupClose(); close.SetBounds(ClientSize.Width - Theme.S(40), Theme.S(10), Theme.S(28), Theme.S(28)); close.Click += delegate { DialogResult = DialogResult.Cancel; Close(); }; Controls.Add(close);
+
+            // Grid geometry is computed entirely in scaled units so the last column
+            // always fits inside the client rectangle with symmetric margins.
+            int cols = 10, cell = Theme.S(26), gap = Theme.S(6), padX = Theme.S(20);
+            int gridWidth = cols * cell + (cols - 1) * gap;
+            int popupWidth = padX + gridWidth + padX;
+
+            Label title = Theme.MakeLine("自定义颜色", Theme.TextPrimary == Color.Empty ? Theme.BodyStrong : Theme.BodyStrong, Theme.TextPrimary, Theme.S(20), Theme.S(14), popupWidth - Theme.S(64)); Controls.Add(title);
+            MPopupClose close = new MPopupClose(); close.SetBounds(popupWidth - Theme.S(40), Theme.S(10), Theme.S(28), Theme.S(28)); close.Click += delegate { DialogResult = DialogResult.Cancel; Close(); }; Controls.Add(close);
             _preview = new MColorFieldPreview(initial); _preview.SetBounds(Theme.S(20), Theme.S(48), Theme.S(42), Theme.S(42)); Controls.Add(_preview);
-            _hex = new MTextBox(); _hex.SetBounds(Theme.S(74), Theme.S(50), Theme.S(112), Theme.S(Theme.CtrlHeight)); _hex.Text = PluginColor.Hex(initial); Controls.Add(_hex);
-            MButton ok = new MButton(); ok.Kind = MButtonKind.Primary; ok.Text = "应用"; ok.SetBounds(Theme.S(200), Theme.S(50), Theme.S(96), Theme.S(Theme.CtrlHeight)); Controls.Add(ok);
-            int cols = 10, cell = Theme.S(26), gap = Theme.S(6), x0 = Theme.S(20), y0 = Theme.S(118);
+            int okW = Theme.S(96), okX = popupWidth - padX - Theme.S(96);
+            int hexX = Theme.S(74), hexW = Math.Max(Theme.S(80), okX - hexX - Theme.S(12));
+            _hex = new MTextBox(); _hex.SetBounds(hexX, Theme.S(50), hexW, Theme.S(Theme.CtrlHeight)); _hex.Text = PluginColor.Hex(initial); Controls.Add(_hex);
+            MButton ok = new MButton(); ok.Kind = MButtonKind.Primary; ok.Text = "应用"; ok.SetBounds(okX, Theme.S(50), okW, Theme.S(Theme.CtrlHeight)); Controls.Add(ok);
             int rows = Math.Max(1, (_base.Count + cols - 1) / cols);
-            ClientSize = new Size(Theme.S(326), y0 + rows * (cell + gap) - gap + Theme.S(18));
+            int y0 = Theme.S(118);
+            ClientSize = new Size(popupWidth, y0 + rows * (cell + gap) - gap + Theme.S(20));
             for (int i = 0; i < _base.Count; i++)
             {
-                MColorCell cellCtl = new MColorCell(_base[i]); cellCtl.SetBounds(x0 + (i % cols) * (cell + gap), y0 + (i / cols) * (cell + gap), cell, cell);
+                MColorCell cellCtl = new MColorCell(_base[i]); cellCtl.SetBounds(padX + (i % cols) * (cell + gap), y0 + (i / cols) * (cell + gap), cell, cell);
                 cellCtl.Click += delegate { _hex.Text = PluginColor.Hex(cellCtl.Color); _preview.Color = cellCtl.Color; }; Controls.Add(cellCtl);
             }
             ok.Click += delegate
@@ -168,7 +177,26 @@ namespace CapsLockLite
                 Color c; if (!PluginColor.TryParse(_hex.Text, out c)) { _hex.Focus(); return; }
                 SelectedColor = Color.FromArgb(255, c.R, c.G, c.B); DialogResult = DialogResult.OK; Close();
             };
-            Shown += delegate { _hex.Focus(); _hex.Inner.SelectAll(); };
+            Shown += delegate
+            {
+                _hex.Focus(); _hex.Inner.SelectAll();
+                // Keep the centered dialog inside the current monitor's work area.
+                try
+                {
+                    Rectangle work = Screen.FromHandle(Handle).WorkingArea;
+                    Rectangle b = Bounds;
+                    int w = Math.Min(b.Width, work.Width), h = Math.Min(b.Height, work.Height);
+                    int x = b.Left, y = b.Top;
+                    if (x < work.Left) x = work.Left;
+                    if (y < work.Top) y = work.Top;
+                    if (x + w > work.Right) x = work.Right - w;
+                    if (y + h > work.Bottom) y = work.Bottom - h;
+                    if (x < work.Left) x = work.Left;
+                    if (y < work.Top) y = work.Top;
+                    if (x != b.Left || y != b.Top || w != b.Width || h != b.Height) Bounds = new Rectangle(x, y, w, h);
+                }
+                catch { }
+            };
         }
         protected override void OnPaint(PaintEventArgs e) { base.OnPaint(e); Theme.Prepare(e.Graphics); Theme.StrokeRound(e.Graphics, new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), Theme.SF(Theme.RadiusCard), Theme.StrokeStrong, 1f); }
         protected override void OnKeyDown(KeyEventArgs e) { if (e.KeyCode == Keys.Escape) { DialogResult = DialogResult.Cancel; Close(); } base.OnKeyDown(e); }

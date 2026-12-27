@@ -1964,6 +1964,16 @@ namespace CapsLockLite
         // ---- shortcuts ------------------------------------------------------
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
+            // Backspace mirrors the "← 返回" button while a plugin settings page is
+            // open. Text editors, number boxes and key-capture fields keep the key
+            // for editing; everywhere else it returns to the plugin list.
+            if (keyData == Keys.Back && _currentPage == "plugins" && _pluginSettingsOpen
+                && PluginSettingsKeyboard.ShouldReturnFromPluginSettings(
+                    keyData, _currentPage, _pluginSettingsOpen, PluginSettingsKeyboard.FocusedControl()))
+            {
+                ClosePluginSettings();
+                return true;
+            }
             if ((keyData & Keys.Control) == Keys.Control)
             {
                 Keys key = keyData & Keys.KeyCode;

@@ -104,6 +104,17 @@ namespace CapsLockLite
         }
 
         public string RunningName { get; private set; }
+
+        /// <summary>
+        /// Checks the live run rather than an earlier event snapshot. UI callbacks
+        /// may arrive after a short run has already completed (or another run started).
+        /// </summary>
+        public bool IsRunningNamed(string name)
+        {
+            return !string.IsNullOrEmpty(name) && IsRunning
+                && string.Equals(RunningName, name, StringComparison.CurrentCulture);
+        }
+
         public string RunningPhase
         {
             get
@@ -169,6 +180,13 @@ namespace CapsLockLite
                 frame.ReadyAt = NowMs();
                 _frames.Add(frame);
                 BeginRun(macro);
+                // Publish the running notice and state before executing the first
+                // step. OnTick runs actions synchronously on this thread, so a slow
+                // first action can keep Start from returning for a long time. The
+                // controls, row badge and bottom notice must not wait for that return.
+                if (_host != null)
+                    _host.ShowStatus("正在运行宏“" + macro.Name + "”", MInfoSeverity.Info);
+                RaiseState();
                 OnTick(null, EventArgs.Empty);
                 return true;
             }
@@ -619,6 +637,19 @@ namespace CapsLockLite
                     }
                 }
 
+                // DelayMs is the wait AFTER the step that just ran. It also applies
+                // when that was the last execution of this frame: a one-step macro
+                // with a five-second delay must stay active for five seconds, and a
+                // child macro's trailing wait must finish before its parent resumes.
+                // Checking ReadyAt only after completion used to discard precisely
+                // that trailing wait (and the parent's DelayAfterChild on removal).
+                if (now < frame.ReadyAt)
+                {
+                    int remaining = (int)(frame.ReadyAt - now);
+                    SetTick(remaining > 15 ? 15 : (remaining < 1 ? 1 : remaining));
+                    return;
+                }
+
                 if (frame.Index >= frame.Steps.Count)
                 {
                     _frames.RemoveAt(_frames.Count - 1);
@@ -646,13 +677,6 @@ namespace CapsLockLite
                     Stop("宏执行的步数过多，已自动停止。", true);
                     return;
                 }
-                if (now < frame.ReadyAt)
-                {
-                    int remaining = (int)(frame.ReadyAt - now);
-                    SetTick(remaining > 15 ? 15 : (remaining < 1 ? 1 : remaining));
-                    return;
-                }
-
                 MacroStep step = frame.Steps[frame.Index];
                 if (step == null)
                 {

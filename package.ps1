@@ -1,5 +1,5 @@
 param(
-    [string]$Version = 'v1.30.5',
+    [string]$Version = 'v1.30.9',
     [string]$Suffix = '',
     [switch]$SkipBuild,
     [string]$OutputDir = 'dist'
@@ -169,4 +169,3 @@ $sumLines | Set-Content -LiteralPath $zipSums -Encoding ASCII
 Get-Item $releaseZip, $sourceZip, $pluginZip, $zipSums | ForEach-Object {
     Write-Output ("{0}  {1:N0} bytes" -f $_.FullName, $_.Length)
 }
-
