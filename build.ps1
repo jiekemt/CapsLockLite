@@ -78,5 +78,13 @@ if (-not [string]::IsNullOrWhiteSpace($env:SIGN_CERT_SHA1)) {
     if ($LASTEXITCODE -ne 0) { throw 'Code signing failed with exit code ' + $LASTEXITCODE }
 }
 
+# A Low mandatory label inherited from the output folder makes Windows start
+# the program at Low integrity. A Low-integrity host cannot write plugin data,
+# compiler scratch files or logs (all plugins then fail with CS1567). Always
+# give the produced executable an explicit Medium label.
+$icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
+if (-not (Test-Path -LiteralPath $icacls)) { $icacls = 'icacls.exe' }
+try { & $icacls $out /setintegritylevel Medium | Out-Null } catch { }
+
 $info = Get-Item -LiteralPath $out
 Write-Output ('Built: {0} ({1:N0} bytes)' -f $info.FullName, $info.Length)

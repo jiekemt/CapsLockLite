@@ -57,9 +57,9 @@
 ```text
 plugins\
   trusted.txt             ← 已信任插件的 SHA-256
-  com.example.crosshair\
-    crosshair.cs          ← 插件源文件
-    crosshair.ini         ← 插件自己写的配置（插件决定）
+  com.capslocklite.ime.tools\
+    CapsLockLiteImeTools.cs ← 插件源文件
+    ime-tools.ini           ← 插件自己写的配置（插件决定）
     settings.json         ← 宿主存 context.Get/Set 的值（如果用了设置页的存储）
 ```
 
@@ -312,7 +312,7 @@ internal sealed class FormatAction : IPluginAction, IPluginActionPresentation
 
 > 设置页属于 CapsLockLite 本体界面，不是插件的独立窗口。**新插件只描述配置元素，颜色、字体、圆角、间距、控件和绘制全部由宿主管理。**
 
-> **主题适用范围（重要）**：本节（4.5.2 / 4.5.3 的配色约束、`PluginThemePalette` 与受控预览）只覆盖**插件设置页**，因为设置页是宿主界面的一部分。它**不适用于插件本体的界面**——悬浮指示器、镜片、小键盘、独立窗口、弹窗等应使用插件自己的配色，默认不要跟随宿主主题；详见 4.8。只有确有必要（例如该窗口本身是宿主界面的延伸，或用户明确选择跟随主题）时才绑定，并应做成可关闭的选项。
+> **主题适用范围（重要）**：本节（4.5.2 / 4.5.3 的配色约束、`PluginThemePalette` 与受控预览）只覆盖**插件设置页**，因为设置页是宿主界面的一部分。它**不适用于插件本体的界面**——悬浮指示器、镜片、独立窗口、弹窗等应使用插件自己的配色，默认不要跟随宿主主题；详见 4.8。只有确有必要（例如该窗口本身是宿主界面的延伸，或用户明确选择跟随主题）时才绑定，并应做成可关闭的选项。
 
 #### 4.5.1 新契约：`IPluginWithSettingsSchema`
 
@@ -372,43 +372,39 @@ public sealed class PluginSettingOption
 | `Number` | 主题数字步进框 + 可选 Unit | 十进制整数；超出 Minimum/Maximum 时夹取 |
 | `Choice` | 主题下拉菜单，显示 Option.Label | 选中项的 Option.Value |
 
-最小示例（省略 `IPlugin` 的动作成员）：
+最小示意（字段名和取值风格与随包示例 `samples/plugins/CapsLockLiteImeTools.cs` 一致，省略动作成员与 INI 控制器）：
 
 ```csharp
-public sealed class CrosshairPlugin : IPlugin, IPluginWithSettingsSchema
+public sealed class ImeToolsSchemaExample : IPlugin, IPluginWithSettingsSchema
 {
     public PluginSettingsSchema CreateSettingsSchema()
     {
-        PluginSettingField shape = new PluginSettingField
+        PluginSettingField style = new PluginSettingField
         {
-            Key = "shape", Label = "准心形状", Description = "选择准心的轮廓。",
-            Kind = PluginSettingKind.Choice, DefaultValue = "cross"
+            Key = "style", Label = "显示样式", Description = "选择中/英指示器的造型。",
+            Kind = PluginSettingKind.Choice, DefaultValue = "ink"
         };
-        shape.Options.Add(new PluginSettingOption { Value = "dot", Label = "圆点" });
-        shape.Options.Add(new PluginSettingOption { Value = "cross", Label = "十字" });
+        style.Options.Add(new PluginSettingOption { Value = "ink", Label = "墨印" });
+        style.Options.Add(new PluginSettingOption { Value = "capsule", Label = "胶囊" });
 
-        PluginSettingsSection display = new PluginSettingsSection { Title = "显示与外观" };
+        PluginSettingsSection display = new PluginSettingsSection { Title = "样式与尺寸" };
+        display.Fields.Add(style);
         display.Fields.Add(new PluginSettingField
         {
-            Key = "enabled", Label = "启用屏幕准心", Description = "关闭后不占用绘制资源。",
+            Key = "size", Label = "显示尺寸", Kind = PluginSettingKind.Slider,
+            DefaultValue = "120", Minimum = 80, Maximum = 200, Increment = 5, Unit = "%"
+        });
+        display.Fields.Add(new PluginSettingField
+        {
+            Key = "hideWithCursor", Label = "鼠标隐藏时同步隐藏",
+            Description = "鼠标指针被系统或程序隐藏时让指示器淡出，指针恢复后淡入。",
             Kind = PluginSettingKind.Toggle, DefaultValue = "1"
-        });
-        display.Fields.Add(shape);
-        display.Fields.Add(new PluginSettingField
-        {
-            Key = "size", Label = "准心大小", Kind = PluginSettingKind.Number,
-            DefaultValue = "24", Minimum = 4, Maximum = 96, Increment = 2, Unit = "px"
-        });
-        display.Fields.Add(new PluginSettingField
-        {
-            Key = "label", Label = "中心标签", Kind = PluginSettingKind.Text,
-            DefaultValue = "Caps Lock Lite", Placeholder = "可留空"
         });
 
         PluginSettingsSchema schema = new PluginSettingsSchema
         {
-            Title = "屏幕准心",
-            Description = "选择准心的显示方式与配色。"
+            Title = "输入法工具",
+            Description = "下面只调整指示器外观；配色只属于指示器，不随软件主题改变。"
         };
         schema.Sections.Add(display);
         return schema;
@@ -554,12 +550,12 @@ public interface IPluginThemeAware {                 // 可选；换主题或 DP
 
 - `UseHostStorage=true`（默认）：沿用 v1，每次有效编辑写入 `plugins/<id>/settings.json`；此时初始值来自该存储。
 - `UseHostStorage=false`：宿主完全不读也不写该通用文件；初始/当前值来自 schema 的 DefaultValue（插件应从自己的实时配置生成它们）。每次控件提交调用 `ApplySetting(key, 规范化前值)`。插件负责验证、应用到内存运行态并写已有 INI；先写成功再替换内存，失败抛异常。返回值可以是规范化后的字符串（颜色大写/缩写、夹取结果等），宿主用其显示并作为下次值。抛异常（或返回 null）时宿主恢复旧控件值、在状态栏报告异常消息，不保存通用存储；插件必须保持旧运行态以及磁盘旧配置，不能部分应用。
-- 动作 `RunSettingAction(actionId)` 成功返回后，宿主重建声明式页面并重读 `CreateSettingsSchema()`；因此“显示/隐藏准心”的按钮文案、显示器列表或动态可选项会随状态更新。抛异常则只提示，不刷新成半成功状态。按钮执行中不可重入刷新；页面本身在动作后关闭旧实例再重开。
+- 动作 `RunSettingAction(actionId)` 成功返回后，宿主重建声明式页面并重读 `CreateSettingsSchema()`；因此“显示/隐藏指示器”的按钮文案、动态选项或显示器列表会随状态更新。抛异常则只提示，不刷新成半成功状态。按钮执行中不可重入刷新；页面本身在动作后关闭旧实例再重开。
 - 即时回调只应在验证通过后应用；不要把同步回调排到后台线程再返回成功。宿主控件更新期间不重复提交（防止 `ValueChanged` 递归）。
 
 **受控预览（唯一允许插件拿 Graphics 的声明式入口）**
 
-- 只有 `PreviewHeight>0` 且实例实现 `IPluginSettingsPreview` 时，宿主才在页面顶部创建带标题的 `MCard` 与双缓冲、按 DPI 的只读 `PluginPreviewViewport`；插件只画传给它的 `bounds` 内的内容（例如准心形状/颜色），用传入的只读 `palette` 取背景。不要创建控件、不清整页背景、不画卡片标题/按钮或页面边框；不要依赖具体窗口尺寸、读取宿主私有成员或把 Graphics 保存到回调之后。
+- 只有 `PreviewHeight>0` 且实例实现 `IPluginSettingsPreview` 时，宿主才在页面顶部创建带标题的 `MCard` 与双缓冲、按 DPI 的只读 `PluginPreviewViewport`；插件只画传给它的 `bounds` 内的内容（例如指示器样式/颜色），用传入的只读 `palette` 取背景。不要创建控件、不清整页背景、不画卡片标题/按钮或页面边框；不要依赖具体窗口尺寸、读取宿主私有成员或把 Graphics 保存到回调之后。
 - 宿主清理背景、建立裁剪并以异常隔离调用；插件绘制异常只记日志，不拖垮主程序。预览在每次成功提交后失效重绘；主题切换时宿主用新主题重建整页与新调色板快照。
 
 **换肤通知与 DPI（可选，默认不要用于插件本体）**
@@ -573,15 +569,18 @@ public sealed class ExampleSettingsAware : IPlugin, IPluginThemeAware {
 
 `PluginThemePalette` 与 `IPluginThemedSettingsContext.Palette` 同型，含六套命名主题的语义色、IsDark、Dpi 与已按 DPI 缩放的圆角/控件高度。`PluginRuntime` 在宿主换肤/DPI 重建后逐个通知已加载且实现 `IPluginThemeAware` 的实例；每个回调独立 try/catch 并写日志，一个插件抛错不影响其他插件或主窗口。通知在 UI 线程调用；耗时工作仍自行排队。没有实现该接口的插件不受影响。
 
-插件本体（悬浮层、镜片、小键盘、独立窗口）**默认不应**因为收到 `OnThemeChanged` 就把自己的配色换成宿主主题；该接口用于确实需要跟随宿主的界面（主要是设置页相关绘制，或用户主动选择「跟随宿主主题」的本体外观）。插件自绘本体应按自己的配色绘制，在自己的窗体里处理 DPI 变化即可——**DPI 适配是要求，跟随宿主配色不是**。
+插件本体（悬浮指示器、镜片、独立窗口、弹窗）**默认不应**因为收到 `OnThemeChanged` 就把自己的配色换成宿主主题；该接口用于确实需要跟随宿主的界面（主要是设置页相关绘制，或用户主动选择「跟随宿主主题」的本体外观）。插件自绘本体应按自己的配色绘制，在自己的窗体里处理 DPI 变化即可——**DPI 适配是要求，跟随宿主配色不是**。
 
-**随安装迁入的三个真实页面**
+**随包分发的真实示例：输入法工具插件（`com.capslocklite.ime.tools`）**
 
-- **屏幕准心（schema v2 + controller + preview）**：顶部宿主实时预览卡；「形状」卡用分段选择样式、色样字段（10 个准心预设色 + 自定义）、5 个主题滑杆（线宽、长度、空隙、描边、中心点大小）；「位置」卡为动态显示器下拉与水平/垂直偏移 Number；底部主按钮按实时可见状态显示「显示准心/隐藏准心」，以及需确认的「恢复默认样式」。控制器先写原 `crosshair.ini` 成功再替换运行态并刷新叠加层；纯洋红 `#FF00FF` 是覆盖层键控透明色，由准心控制器拒绝并回滚，宿主配色控件不硬编码此规则。
-- **屏幕放大镜（schema v2 + controller + theme-aware）**：四张宿主卡「画面」（倍数下拉、尺寸/形状分段）、「画质」（平滑放大、十字准心）、「跟随」（缓冲强度 0–100%、镜片距离 0–1000 px 滑杆）、「显示行为」（捕获排除、遮挡光标；后者优先于距离的说明保留）。每项先保存原 `magnifier.ini` 再替换 `LensOptions`，失败不改运行态；旧自绘页不参与加载。镜片窗口的镜框、强调边线与空画面取当前主题调色板并随通知即时重绘；屏幕放大内容和用于在任意截图上保持对比的十字颜色不属于主题装饰，不改。
-- **屏幕数字小键盘（schema v2 + controller + theme-aware）**：仅保留一张「按键外观」宿主卡和底部需确认的「恢复默认大小」；大小是 80/90/100/110/120/130% 六档分段选择，仍写原 `numpad.ini`。旧版“跟随/深色/浅色”三选一和叠加层月亮/太阳切换退役：读取旧 INI 时强制色模式忽略为 0（跟随宿主），旧大小保留；下次写入将 `theme=auto` 并保留 `scale`。渐变/键面/悬停/按下/边框/文字与语义强调色全部从当前主题 Palette 派生，收到换肤通知立刻重排当前叠加层；小键盘布局、发送的按键和关闭/回车键不变。
+完整源码见 `samples/plugins/CapsLockLiteImeTools.cs`，同时随发布包与插件包分发。它综合覆盖 schema v2 的声明式页面、控制器、受控预览与自管运行态，而且插件本体与宿主主题完全分开：
 
-> 说明：上面放大镜与数字小键盘把**本体外观**也绑定了宿主主题（theme-aware），这是它们现有版本的实现，用来说明接口行为；**不是契约要求，也不推荐新插件照搬**。新插件应让插件本体保持自己的配色与用户选择，只让设置页与宿主主题统一（见 4.8）。
+- **设置页**：三张宿主卡「样式与尺寸」「配色」「显示」，共 13 个字段，覆盖 `Choice`（含 `Segmented` 样式选择）、`Slider`、`Color`、`Toggle`。`UseHostStorage=false`；初始值由插件从自己的 `ime-tools.ini` 生成；`ApplySetting` 先校验、写盘成功后才替换运行态并通知悬浮层重绘，失败时抛异常由宿主回滚控件。没有自绘控件、自建页面或底部动作按钮。
+- **受控预览**：`PreviewHeight=188`；`PaintPreview` 只用传入的 `PluginThemePalette` 画预览卡底板与说明字，指示器本体则用插件自己的 `ImePalette`（六套独立配色 + 自定义中文色，英文态固定暖白中性面）。宿主换肤或 DPI 变化只影响设置页，不会改变屏幕上的指示器配色。
+- **自管运行态**：设置在 `ime-tools.ini`，与插件目录一起迁移；指示器开关 `enabled` 遵循 4.9 的可选约定，重启后恢复上次状态。旧的 `allowInjection` / `role.*` 配置键只做忽略，不再写出。
+- **插件本体**：常驻悬浮层不使用宿主主题；五套指示器样式、语言切换动画、靠边换位缓动与渲染节流都独立实现，详见第 11 节。`IPluginThemeAware` 不参与本体配色。
+
+> 本插件示范了 4.8 的边界：设置页融入宿主六套主题与 DPI，插件本体保持自己的视觉与设计自由。新插件应参考这一点，而不是把两个界面绑在同一套颜色上。
 
 实现顺序建议：先只读描述与校验，再实现 `CreateSettingsSchema`；需要自管 INI 或动作时先做控制器与事务回滚，最后才实现受控预览/换肤。不要用旧 `IPluginWithSettings` 包一层新页面来绕过契约。
 
@@ -600,9 +599,9 @@ public interface IPluginHosted
 
 public sealed class PluginHostInfo
 {
-    public string PluginId { get; }        // com.example.crosshair
-    public string PluginFile { get; }      // …\plugins\com.example.crosshair\crosshair.cs
-    public string DataDirectory { get; }   // …\plugins\com.example.crosshair（一定存在）
+    public string PluginId { get; }        // com.capslocklite.ime.tools
+    public string PluginFile { get; }      // …\plugins\com.capslocklite.ime.tools\CapsLockLiteImeTools.cs
+    public string DataDirectory { get; }   // …\plugins\com.capslocklite.ime.tools（一定存在）
     public string PluginsRoot { get; }     // …\plugins
     public int Dpi { get; }
     public bool DarkMode { get; }
@@ -617,19 +616,19 @@ public sealed class PluginHostInfo
 > 导入阶段只编译检查元数据，**不会**创建插件实例或调用 `Initialize`；只有你确认信任、宿主真正加载插件时才会调用。
 > 此时 `DataDirectory` 指向最终的 `plugins\<插件 Id>\`，可以在 `Initialize` 里读写自己的配置。
 
-示例（准心插件）：
+示例（输入法工具插件）：
 
 ```csharp
-public sealed class CrosshairPlugin : IPlugin, IPluginHosted
+public sealed class ImeToolsHostedExample : IPlugin, IPluginHosted
 {
     public void Initialize(PluginHostInfo host)
     {
-        CrosshairConfig.DataDirectory = host.DataDirectory;
+        ImeToolsConfig.DataDirectory = host.DataDirectory;
     }
 }
 ```
 
-这样 `crosshair.ini` 与 `crosshair.cs` 就在同一个目录，迁移或备份只需要拷一个文件夹。
+这样 `ime-tools.ini` 与 `CapsLockLiteImeTools.cs` 就在同一个目录，迁移或备份只需要拷一个文件夹。
 旧版本把配置写在配置目录根下也没关系：插件可以在新位置缺失时读取一次旧文件，再保存到新位置。
 
 ### 4.7 可选：停止/清理
@@ -649,7 +648,7 @@ public interface IPluginLifecycle
 
 ### 4.8 插件本体界面与宿主主题（规范）
 
-4.5.2 / 4.5.3 的配色规则只约束**插件设置页**（设置页是宿主界面的一部分，必须随宿主六套主题融合）。插件**本体**的界面——悬浮指示器、放大镜镜片、数字小键盘、独立窗口、弹窗、托盘图标等——属于插件自己的视觉，规范如下：
+4.5.2 / 4.5.3 的配色规则只约束**插件设置页**（设置页是宿主界面的一部分，必须随宿主六套主题融合）。插件**本体**的界面——悬浮指示器、镜片、独立窗口、弹窗、托盘图标等——属于插件自己的视觉，规范如下：
 
 1. **默认不要绑定宿主主题。** 插件本体应使用自己的配色与视觉语言；需要用户选择时，由插件自己提供预设 / 自定义配色（例如常驻的输入法指示器应自带几套配色，与宿主主题无关）。
 2. **不要把宿主主题当作唯一或默认色源。** 宿主主题是软件界面的选择，不代表用户希望所有常驻在屏幕上的插件外观都跟着变。把插件本体强绑定到宿主主题，会把宿主的几套主题强加给插件，牺牲插件的设计自由和用户的选择权。
@@ -667,7 +666,7 @@ public interface IPluginLifecycle
 
 **这是可选的推荐做法，不是强制要求。** 只有**需要开机启动、长期运行**的插件（如常驻的输入法指示器、状态悬浮层）才适合这样做：它的开关语义是“持续开着 / 关掉”，用户期望重启后延续。
 
-**不适合的插件不要照搬**：一次性动作（截图、文本排版、切换音频设备等）和按快捷键临时弹出的窗口（放大镜、数字小键盘等）不要在 `Initialize` 中自动打开界面或启动常驻服务；它们只应恢复自己的**设置**（样式、大小、倍率等），开关状态保持关闭，由用户按键触发。否则每次开机或重启都会突然弹出窗口，反而打扰用户。宿主不会替插件保存或恢复这个开关状态，是否实现由插件自己决定。
+**不适合的插件不要照搬**：一次性动作（截图、文本排版、切换音频设备等）和按快捷键临时弹出的窗口不要在 `Initialize` 中自动打开界面或启动常驻服务；它们只应恢复自己的**设置**（样式、大小、倍率等），开关状态保持关闭，由用户按键触发。否则每次开机或重启都会突然弹出窗口，反而打扰用户。宿主不会替插件保存或恢复这个开关状态，是否实现由插件自己决定。
 
 ---
 
@@ -676,7 +675,7 @@ public interface IPluginLifecycle
 ### 5.1 插件 Id
 
 - 正则：`^[a-z0-9][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*)+$`
-- 长度 ≤ 64，至少两段，例如 `com.example.screenshot`
+- 长度 ≤ 64，至少两段，例如 `com.capslocklite.ime.tools`
 - 在所有已加载插件中必须唯一
 
 ### 5.2 动作 Id
@@ -689,7 +688,7 @@ public interface IPluginLifecycle
 
 ```
 plugin.<插件 Id>.<动作 Id>
-例如：plugin.com.example.screenshot.fullscreen
+例如：plugin.com.capslocklite.ime.tools.switch
 ```
 
 - 完整 Id 长度 ≤ 120；
@@ -730,19 +729,17 @@ plugin.<插件 Id>.<动作 Id>
 
 ### 7.1 需要界面交互的动作（进阶）
 
-契约不提供任何 UI 接口，但 `Execute` 运行在宿主的**专用插件 STA 线程（带消息循环）**上，可以直接创建并显示自己的窗体。因此「框选区域」这类交互完全可以在插件内完成，**不需要修改插件规则**。
+契约不提供任何 UI 接口，但 `Execute` 运行在宿主的**专用插件 STA 线程（带消息循环）**上，可以直接创建并显示自己的窗体。因此选择区域、确认框这类交互完全可以在插件内完成，**不需要修改插件规则**。本插件的设置页与预览全部由宿主绘制，不在此列；常驻悬浮层的窗口与动画见第 11 节。
 
 做法与约束：
 
-1. **先定格，再显示窗口。** 例如范围截图：先用 `CopyFromScreen` 把屏幕冻结到位图，再显示全屏覆盖窗体；否则覆盖层会把自己截进去。
+1. **先定格，再显示窗口。** 例如区域选择或截图：先处理或冻结画面，再显示覆盖窗体，否则覆盖层会把自己画进去。
 2. **用模态 `ShowDialog()` 等用户操作**，返回后立即销毁窗口；不要留下长期打开的窗体。
-3. **自己防重入。** 选择期间宿主的热键仍然有效，用静态标志拒绝重复进入（示例里 `Shot.Busy` 让其它截图动作直接返回）。
-4. **自己处理 DPI。** 宿主进程是 PerMonitorV2，`Screen`、`CopyFromScreen` 与窗体 `Bounds` 都是物理像素；按虚拟桌面矩形建窗即可与截图一一对应。
+3. **自己防重入。** 交互期间宿主的热键仍然有效，用静态标志拒绝重复进入。
+4. **自己处理 DPI。** 宿主进程是 PerMonitorV2，`Screen`、`CopyFromScreen` 与窗体 `Bounds` 都是物理像素；按虚拟桌面矩形建窗即可一一对应。
 5. **界面自己画，但不要默认绑定宿主主题。** 宿主的设置页主题（`PluginThemePalette`）只用于插件设置页；插件自己的交互窗口应使用自己的配色与字体，自行处理 DPI 缩放（见 4.8）。
 6. **`Repeatable = false`。** 交互型动作不应支持按住连发。
 7. **不要把无窗口的长耗时计算塞进 `Execute`。** 模态交互阻塞动作队列是预期行为，纯计算请自行开线程。
-
-完整示例：`samples/plugins/screenshot-pro.cs`——全屏 / 活动窗口 / 自定义范围，范围选择带暗化预览、放大镜、手柄缩放与尺寸角标。
 
 ---
 
@@ -786,80 +783,44 @@ plugin.<插件 Id>.<动作 Id>
 
 ---
 
-## 11. 完整示例：截图插件
+## 11. 完整示例：输入法工具插件
 
-完整源码见仓库 `samples/plugins/screenshot.cs`，导入并信任后即可用。核心结构：
+完整源码见 `samples/plugins/CapsLockLiteImeTools.cs`（插件 Id `com.capslocklite.ime.tools`，版本 2.1.4）。它同时随仓库、发布包、源码包和插件包分发，导入并信任即可用。这里不再内嵌全部源码，只说明架构与可复用的做法。
 
-```csharp
-using System;
-using System.Drawing;
-using System.Drawing.Imaging;
-using System.IO;
-using System.Windows.Forms;
-using CapsLockLite;
+### 11.1 功能与结构
 
-namespace CapsLockLite.Samples
-{
-    public sealed class ScreenshotPlugin : IPlugin
-    {
-        public string Id { get { return "com.capslocklite.screenshot"; } }
-        public string Name { get { return "截图"; } }
-        public string Version { get { return "1.0.0"; } }
-        public string Author { get { return "CapsLock Lite 示例"; } }
-        public string Description { get { return "把全部屏幕或当前前台窗口保存为 PNG，并复制文件路径。"; } }
+- 一个 `public sealed` 插件类同时实现 `IPlugin`、`IPluginHosted`、`IPluginWithSettingsSchema`、`IPluginSettingsSchemaController`、`IPluginSettingsPreview`、`IPluginLifecycle`；单文件 C# 5，只引用 `CapsLockLite.exe` 与 .NET Framework 自带程序集，无外部资源、无注入 DLL、不需要管理员权限。
+- 两个动作：
+  - `switch`：按快捷键「选项」里选定的输入法或键盘布局，按固定顺序发送 Win+Space 步进；通过枚举的 TSF 输入法列表和前台 HKL 判断当前位置，不注入输入法进程。目标不存在、未启用或无法确认时给出明确错误。
+  - `toggle`：开关「中英指示器」，状态写入 `ime-tools.ini` 的 `enabled=1/0`，重启后按 4.9 恢复。
+- 中/英判定只看 Windows 输入语言（HKL 的语言族）：中文族显示「中」，英文族显示「英」，不读取输入法内部中英模式；前台窗口临时为空（如按住任务栏按钮）时保持上一次已知状态，避免误隐藏。
+- 指示器支持 5 套样式（墨印、胶囊、翻牌、涟漪、书签）、6 套独立配色 + 自定义中文色、尺寸 80–200%（步进 5%）、方位 0–360°、距光标 0–150 px、不透明度 60–100%、投影角度/距离、刷新率 60/75/90/120/144/165/240/360 Hz。
 
-        public IPluginAction[] CreateActions()
-        {
-            return new IPluginAction[] { new FullScreenAction(), new ActiveWindowAction() };
-        }
-    }
+### 11.2 动画设计思路
 
-    internal sealed class FullScreenAction : IPluginAction
-    {
-        public string Id { get { return "fullscreen"; } }
-        public string Category { get { return "截图"; } }
-        public string Name { get { return "全屏截图"; } }
-        public string Description { get { return "截取所有屏幕；保存文件夹留空时存到图片库下的 CapsLockLite。"; } }
-        public ActionParamKind ParamKind { get { return ActionParamKind.Folder; } }
-        public string DefaultParam { get { return string.Empty; } }
-        public bool Repeatable { get { return false; } }
+- **时间驱动，不在事件里翻状态。** 换字动画、位置缓动和淡入淡出都保存进度/起点，在渲染 tick 里用真实经过时间推进；状态重定向可逆（快速连续切语言不会排队）。换字用 `LanguageBlend`：正在中→英时又切回中文，会把 `FromZh` 改为英文、`Mix` 翻成 `1-Mix`，因此连按只改变目标，不会重新从零播放。五套样式的动画时长为 230–320 ms：胶囊是滑块位移 + 字形交叉淡入，翻牌是 3D 翻面，涟漪、书签、墨印各自用几何参数驱动。
+- **位置用一阶指数缓动，不用固定关键帧。** 目标位置按当前显示器工作区、方位角、尺寸、DPI、光标尺寸与净空计算；跟随用 `1 - exp(-dt / 0.016 s)` 逼近目标，单帧 `dt` 上限 33 ms 防止长掉帧后瞬移。距离超过 `240 × DPI` 时直接落位；靠边放不下时翻到反方向并带 `2 × DPI` 滞回，避免在边界来回抖；翻边与跟随共用同一条缓动，所以“靠边换位”不是单独的补间，而会自然延续。该缓动由设置项「中英指示器缓动」（`easing`，默认开启）控制，开启时 60 Hz 下一帧约完成 65% 的剩余距离；关闭后位置跟踪与渲染/垂直同步调度解耦：1 ms 轮询线程在光标移动时投递移动消息，UI 线程用 `SetWindowPos` 移动分层窗口（保留已有内容，不重绘），约 1–2 ms 内提交到下一次合成，不再等渲染 tick，没有延迟与阻尼，适合要求刚性跟随的用户。
+- **淡出与淡入按存在感建模。** `_presence` 0→1 为 160 ms，1→0 为 130 ms；透明度 = `presence × 不透明度`。所有视觉“隐藏”先经过这层透明度，避免直接 `ShowWindow(SW_HIDE)` 造成硬切。例如置顶重排：先 130 ms 淡出，保持完全透明 300 ms，再把窗口置顶并 160 ms 淡入——用户看到的是连续的淡出/淡入，而不是闪一下。透明保持期间窗口不隐藏，仍推进位置与动画状态，因此不会在旧位置留下缓存帧。
+- **节流/节能与动画解耦。** 光标隐藏（`GetCursorInfo` + 200 ms 防抖）时先淡出，再隐藏窗口并切回 100 ms 低频轮询；轮询里仍按真实经过时间推进 `UpdatePlacement`，靠边换位和跟随状态不会冻结；恢复时先算好新位置与低透明度分层内容，再显示窗口，最后淡入。置顶重排的 300 ms 透明保持则留在正常刷新线程中，因为需要连续跟踪。
+- **参数化动画，避免每种样式重写调度。** 样式只提供 `DurationMs` 和几何常量；`Anim.Smooth`、`Anim.Lerp` 等纯函数统一缓动，颜色混合在 `ImeColor` 中处理。新增样式只需实现绘制，不需要碰计时、淡入淡出或位置逻辑。
 
-        public void Execute(PluginContext context)
-        {
-            System.Threading.Thread.Sleep(260);              // 等按键松开
-            Rectangle bounds = SystemInformation.VirtualScreen;
-            using (Bitmap bitmap = new Bitmap(bounds.Width, bounds.Height))
-            {
-                using (Graphics graphics = Graphics.FromImage(bitmap))
-                    graphics.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, bitmap.Size);
+### 11.3 渲染调教思路
 
-                string folder = string.IsNullOrEmpty(context.Param)
-                    ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "CapsLockLite")
-                    : Environment.ExpandEnvironmentVariables(context.Param.Trim());
-                Directory.CreateDirectory(folder);
+- **分层窗口，不是每帧填 Form。** 悬浮层创建为 `WS_POPUP + WS_EX_LAYERED + WS_EX_TRANSPARENT + WS_EX_TOOLWINDOW + WS_EX_NOACTIVATE + WS_EX_TOPMOST`，用 `UpdateLayeredWindow` 提交 32bpp 预乘 alpha 的 DIB；`WM_NCHITTEST` 返回透明、`WM_MOUSEACTIVATE` 不激活，`OnPaint` 留空，确保不抢焦点、不拦截鼠标、不产生 WinForms 重绘闪烁。
+- **帧驱动用 DWM 合成节拍，不用整数毫秒计时器猜。** 60Hz 的 `SetTimer(15)` 在默认 15.625 ms 节拍上实际约 64Hz，且有消息合并抖动，录屏逐帧可见重复帧；16/17 ms 也无法精确对齐 60Hz。这里改为后台线程循环 `DwmFlush()`，每次等待一次桌面合成，再用 `Stopwatch` 按所选 Hz 目标和 0.5 ms 容差决定是否提交该帧；目标高于实际合成率时自动封顶，目标不能整除合成率时按绝对截止时间平均（如 144Hz 屏设 60Hz 会在 13.89/20.83 ms 间交替）。提交前只发消息并合并未处理帧（`_tickPosted`），UI 线程忙时宁可丢帧也不堆积延迟。
+- **按需提交。** 只有 `_surfaceVersion`、窗口坐标或透明度变化时才调用 `UpdateLayeredWindow`；样式/配色/尺寸改变只重画位图一次并复用 DIB。字体、文本格式按需缓存，几何按 DPI 缩放。
+- **DPI 与小数缩放。** 用 `GetDpiForMonitor` 取所在显示器的有效 DPI，尺寸、方位净空、光标度量与投影都按 DPI 缩放；对必须视觉对称的几何（胶囊滑块上下边距）按设备像素取整，而不是在逻辑单位里留半像素；字体居中偏差用实测光学补偿（本插件 `glyphLift = 0.7`）修正，避免高分屏/非整数缩放出现“上大下小”。Per-Monitor V2 下直接使用物理像素，坐标计算不经过 WinForms 的逻辑缩放。
+- **置顶要按需，不要无条件定时刷。** 每 1000 ms 沿 z-order 只检查指示器上方是否有可见、未最小化且矩形重叠的普通置顶窗口；只有被遮挡才走 300 ms 透明保持 + `SetWindowPos(HWND_TOPMOST, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOREDRAW | SWP_NOSENDCHANGING)`；`SWP_NOREDRAW/SWP_NOSENDCHANGING` 避免置顶触发重绘。开始菜单、任务栏、任务栏缩略图、搜索等更高 band 的壳层窗口直接跳过，不做注定失败的置顶。
+- **Aero Peek 由 DWM 属性排除。** 对悬浮层设置 `DWMWA_EXCLUDED_FROM_PEEK = TRUE`，任务栏缩略图悬停进入 Peek 时不让 DWM 把窗口淡成玻璃并在退出时恢复旧缓存；否则即使插件一直在渲染，Peek 退出也会先闪旧位置再跳新位置。
+- **输入法判定与渲染分开。** 采样线程只在状态变化时发消息，渲染线程不在每帧重新查焦点/HKL；只有样式/DPI/配色变化时才重建位图，普通帧只更新位置和 alpha。颜色与宿主主题解耦，设置页预览才读取宿主 `PluginThemePalette`。
 
-                string path = Path.Combine(folder,
-                    "全屏-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff") + ".png");
-                bitmap.Save(path, ImageFormat.Png);
+### 11.4 从本插件可以复用的做法
 
-                try { Clipboard.SetText(path); } catch { }
-                context.Report("截图已保存：" + path);
-                context.Log("saved " + path);
-            }
-        }
-    }
-}
-```
-
-要点：
-
-1. `Id` 是插件全局标识，动作 `Id` 在其内部唯一；`plugin.com.capslocklite.screenshot.fullscreen` 由宿主拼接。
-2. 参数用 `Folder`，编辑器会自动给出「浏览文件夹」按钮；留空时插件自己回落到图片库。
-3. `Thread.Sleep(260)` 是为了等组合键松开，否则可能把按键提示截进去。
-4. 出错直接抛异常即可，宿主会显示并记录；也可用 `context.Error("…")` 自行处理。
-5. 成功后用 `context.Report` 汇报，用 `Clipboard.SetText` 复制路径（插件动作运行在专用 STA 线程，可以直接用）。
-
-> 需要交互（框选、确认框）的完整写法见第 7.1 节，以及 `samples/plugins/screenshot-pro.cs`。
+- 常驻视觉插件先定义“存在感/透明度”与“内容状态”两套状态，再按时间推进；不要让 `ShowWindow` 参与动画。
+- 更新频率用 DWM 合成/系统实际帧源来节拍，不要用整数毫秒 timer；`timeSetEvent(16)` 仍会在 60Hz 上慢慢错位。
+- 每帧只做必要的 DIB 提交；字体、位图、画刷、分层表面按需重建；UI 线程与采样线程用消息解耦。
+- DPI 适配要处理设备像素取整与字体光学居中；配色、窗口透明度、置顶、Peek 排除分别处理，不要混在一个开关里。
+- 设置页只描述数据，宿主负责视觉；本体保留自己的配色与动画，参考 4.8 的边界。
 
 ---
 

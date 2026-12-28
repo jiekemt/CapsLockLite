@@ -39,10 +39,21 @@ namespace CapsLockLite
         }
         public void ApplyPalette() { BackColor = Color.Transparent; Invalidate(); }
         private string ValueText() { return _value.ToString(CultureInfo.InvariantCulture) + (Unit ?? ""); }
+        private const float KnobRadius = 9f;
+        private int ValueTextWidth()
+        {
+            return Math.Max(Theme.S(42), Theme.Measure(ValueText(), Theme.CaptionStrong).Width + Theme.S(4));
+        }
         private RectangleF TrackRect()
         {
-            int textW = Math.Max(Theme.S(42), Theme.Measure(ValueText(), Theme.CaptionStrong).Width + Theme.S(4));
-            float left = Theme.SF(8f), right = Width - textW - Theme.SF(10f), y = Height / 2f - Theme.SF(3f);
+            // Keep both ends of the track inset by the full knob radius (plus a
+            // small margin) so the knob cannot be clipped by the control edge
+            // when the value is at minimum or maximum.
+            int textW = ValueTextWidth();
+            float knob = Theme.SF(KnobRadius);
+            float left = knob + Theme.SF(2f);
+            float right = Width - textW - Theme.SF(10f) - knob;
+            float y = Height / 2f - Theme.SF(3f);
             return new RectangleF(left, y, Math.Max(Theme.SF(12f), right - left), Theme.SF(6f));
         }
         private float KnobX() { RectangleF t = TrackRect(); double span = (double)((long)_maximum - _minimum); double p = span <= 0 ? 0 : ((long)_value - _minimum) / span; return t.X + (float)(t.Width * p); }
@@ -53,12 +64,12 @@ namespace CapsLockLite
             Theme.StrokeRound(g, t, r, Enabled ? Theme.Stroke : Theme.SurfaceAlt, 1f);
             float x = KnobX();
             if (x > t.X) Theme.FillRound(g, new RectangleF(t.X, t.Y, x - t.X, t.Height), r, Enabled ? Theme.Accent : Theme.TextDisabled);
-            float kr = Theme.SF(9f); PointF c = new PointF(x, Height / 2f);
+            float kr = Theme.SF(KnobRadius); PointF c = new PointF(x, Height / 2f);
             using (SolidBrush b = new SolidBrush(Enabled ? Theme.Surface : Theme.SurfaceAlt)) g.FillEllipse(b, c.X - kr, c.Y - kr, kr * 2, kr * 2);
             using (Pen p = new Pen(Enabled ? (_drag || _hover ? Theme.AccentHover : Theme.Accent) : Theme.TextDisabled, Theme.SF(2f))) g.DrawEllipse(p, c.X - kr, c.Y - kr, kr * 2, kr * 2);
             using (SolidBrush b = new SolidBrush(Enabled ? Theme.TextPrimary : Theme.TextDisabled)) g.FillEllipse(b, c.X - kr + Theme.SF(4.5f), c.Y - kr + Theme.SF(4.5f), kr * 2 - Theme.SF(9f), kr * 2 - Theme.SF(9f));
-            int textW = Math.Max(Theme.S(42), Width - (int)t.Right - Theme.S(8));
-            Rectangle tr = new Rectangle((int)Math.Round(t.Right + Theme.SF(8f)), 0, Math.Max(1, textW), Height);
+            float textLeft = t.Right + kr + Theme.SF(4f);
+            Rectangle tr = new Rectangle((int)Math.Round(textLeft), 0, Math.Max(1, Width - (int)Math.Round(textLeft)), Height);
             TextRenderer.DrawText(g, ValueText(), Theme.CaptionStrong, tr, Enabled ? Theme.TextPrimary : Theme.TextDisabled, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
             if (Focused && _focusVisible) Theme.StrokeRound(g, new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), Theme.SF(Theme.RadiusControl), Theme.Alpha(Theme.Accent, 150), 1.3f);
         }

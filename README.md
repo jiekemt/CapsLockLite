@@ -9,7 +9,7 @@
 
 一个受 [Capslock+](https://capslox.com/capslock-plus/) 启发的 Windows 简化版工具：连续轻按两次 **Caps Lock** 仍然切换大小写，按住它再按其他键则可以移动光标、选择文字、删除、复制粘贴，并且提供图形化界面来重新录制快捷键、修改动作和新增组合键。
 
-当前版本 **1.30.9**。本程序是独立实现，**不是 Capslock+ 的官方版本**，也没有包含 Qbar、WinBind、TabScript 等高级功能。
+当前版本 **1.31.0**。本程序是独立实现，**不是 Capslock+ 的官方版本**，也没有包含 Qbar、WinBind、TabScript 等高级功能。
 
 ![CapsLock Lite 快捷键页](docs/images/shortcut-page.jpg)
 
@@ -31,13 +31,13 @@
 - **托盘常驻**：关闭主窗口后继续在后台运行，可暂停、重载或退出。
 - **六套精心校准的主题**：按「燕麦 → 石墨 → 晨雾瓷 → 深海曜石 → 赤陶 → 莓紫」排卡并从燕麦开始循环，新安装默认暖纸燕麦，已保存的具名主题选择保持不变。在「设置 → 外观」用六张可视化主题卡直接选择，从主页面、键鼠、列表到菜单、编辑器和插件设置页统一同一套色板与层级；收藏暖金保留原样。
 - **多显示器自适应**：窗口在不同缩放比例的显示器之间移动时，按新 DPI 重新排版。
-- **插件（只认信任）**：信任某个 C# 插件文件后，插件动作可在快捷键里绑定，无需重启；导入/编译不会在信任前执行插件代码；附带截图插件示例。
+- **插件（只认信任）**：信任某个 C# 插件文件后，插件动作可在快捷键里绑定，无需重启；导入/编译不会在信任前执行插件代码；附带输入法工具插件示例。
 - **本地配置**：JSON 格式，支持导入/导出，无网络请求、无遥测。配置文件损坏优先从 `.bak` 自动恢复，备份也损坏时保留 `.broken-*.json` 副本后再重建默认配置；磁盘/权限读写失败不会用默认配置覆盖原文件。
 - **安全与稳定性（1.30.0 审计加固）**：跨线程投递失败不再回退内联执行按键注入；长按住宏可随时「结束」立即取消并释放按键/鼠标；未信任插件导入只在临时 AppDomain 反射检查类型、不执行代码，压缩包按实际解压字节限流防炸弹，插件线程卡死有超时隔离，信任库与配置目录校验 NTFS 权限白名单。
 
 ## 快速开始
 
-从 [Releases](https://github.com/jiekemt/CapsLockLite/releases/latest) 下载 `CapsLockLite-v1.30.9-win64.zip`，解压后运行 `CapsLockLite.exe`（单文件，无需安装）。下载后可对照包内的 `CapsLockLite-SHA256.txt` 校验文件。
+从 [Releases](https://github.com/jiekemt/CapsLockLite/releases/latest) 下载 `CapsLockLite-v1.31.0-win64.zip`，解压后运行 `CapsLockLite.exe`（单文件，无需安装）。下载后可对照包内的 `CapsLockLite-SHA256.txt` 校验文件。
 
 1. 运行 `CapsLockLite.exe`。
 2. 如果同时安装了原版 Capslock+，请先退出原版，避免两个程序同时拦截 Caps Lock。
@@ -334,7 +334,7 @@
 
 ### 插件设置页
 
-带设置页的插件在名称后标有「设置」气泡；双击插件行（或右键选择「插件设置…」）进入插件页内的二级页面，顶部「← 返回」回到插件列表；也可以直接按退格键（`Backspace`）返回，焦点在文本输入框、数字框、可编辑下拉框或按键捕获框时，退格仍用于编辑或捕获。**插件设置契约 v2** 仍由 CapsLockLite 统一绘制卡片、输入控件、字体、圆角、配色、滚动与动作条：除开关、单行文本、多行文本、整数、下拉选项外，新增主题滑杆 `Slider`（范围/步进/单位）、配色字段 `Color`（预设色样+宿主自绘取色弹层+自定义十六进制）、`Choice.Editor=Segmented` 分段选择、底部声明式动作（主色/次色/危险，可要求确认）。`UseHostStorage=false` 的高级插件通过可选 `IPluginSettingsSchemaController` 把值应用到自己的运行态并写回原 INI，控制器抛错或返回失败时宿主恢复旧控件值且插件保留旧运行态；动作成功后宿主重新读取 schema，令显示/隐藏按钮文案和动态选项随状态更新。实现 `IPluginSettingsPreview` 可在宿主提供的双层缓冲预览卡内只绘制受约束的预览区间（例如准心）；实现 `IPluginThemeAware` 可在六主题或 DPI 变化时即时刷新叠加层。完整契约、校验规则与迁移示例见 [PLUGIN.md §4.5](PLUGIN.md#45-可选插件设置页宿主统一绘制)。
+带设置页的插件在名称后标有「设置」气泡；双击插件行（或右键选择「插件设置…」）进入插件页内的二级页面，顶部「← 返回」回到插件列表；也可以直接按退格键（`Backspace`）返回，焦点在文本输入框、数字框、可编辑下拉框或按键捕获框时，退格仍用于编辑或捕获。**插件设置契约 v2** 仍由 CapsLockLite 统一绘制卡片、输入控件、字体、圆角、配色、滚动与动作条：除开关、单行文本、多行文本、整数、下拉选项外，新增主题滑杆 `Slider`（范围/步进/单位）、配色字段 `Color`（预设色样+宿主自绘取色弹层+自定义十六进制）、`Choice.Editor=Segmented` 分段选择、底部声明式动作（主色/次色/危险，可要求确认）。`UseHostStorage=false` 的高级插件通过可选 `IPluginSettingsSchemaController` 把值应用到自己的运行态并写回原 INI，控制器抛错或返回失败时宿主恢复旧控件值且插件保留旧运行态；动作成功后宿主重新读取 schema，令显示/隐藏按钮文案和动态选项随状态更新。实现 `IPluginSettingsPreview` 可在宿主提供的双层缓冲预览卡内只绘制受约束的预览区间（例如输入法指示器）；实现 `IPluginThemeAware` 可在六主题或 DPI 变化时即时刷新叠加层。完整契约、校验规则与迁移示例见 [PLUGIN.md §4.5](PLUGIN.md#45-可选插件设置页宿主统一绘制)。
 
 需要自绘预览等特殊视觉的旧式页面仍可使用兼容接口 `IPluginWithSettings.CreateView(context)`，但必须从 `IPluginThemedSettingsContext.Palette`（或 `PluginHostInfo.Theme`）取语义配色，不能用写死的浅色/深色、系统色或自造字体；详见插件指南中的界面约束。
 
@@ -343,23 +343,23 @@
 ```text
 %APPDATA%\CapsLockLite\plugins\
   trusted.txt             ← 已信任插件的 SHA-256 列表（本机、当前用户）
-  com.capslocklite.crosshair\
-    crosshair.cs          ← 插件源文件
-    crosshair.ini         ← 插件自己的配置
-    settings.json         ← 插件设置页保存的值（如果有）
+  com.capslocklite.ime.tools\
+    CapsLockLiteImeTools.cs ← 插件源文件
+    ime-tools.ini           ← 插件自己的配置
+    settings.json           ← 插件设置页保存的值（如果有）
 ```
 
 导入时软件会自动按插件 Id 建好目录；以前直接放在 `plugins\` 根下的插件，会在首次信任并加载成功后自动移进自己的目录。
 
 「插件」页会显示根目录。**双击插件行进入该插件的设置页**（插件提供设置页时；没有时底部会提示「该插件没有提供设置页」）。插件详情、信任与卸载都放在右键菜单里：详情列出作者、版本、动作、信任状态与哈希，以及加载失败时的完整原因（含文件名与行列号）；信任在无需信任时显示为灰色；卸载支持多选批量；**卸载了已加载的插件后程序会自动重启**（旧进程退出，新进程等它退出后再起来），不用手动重新打开。插件页空白处右键还有「导入插件… / 重新加载插件 / 打开插件目录 / 全选」。插件列表同样支持 `Ctrl` / `Shift` 多选、`Ctrl+A` 全选与拖动排序，顺序会记到配置的 `PluginOrder` 里，下次启动沿用。
 
-### 示例：截图插件
+### 示例：输入法工具插件
 
-`samples\plugins\screenshot-pro.cs` 提供三个动作：「全屏截图」「活动窗口截图」「自定义范围截图」。
+`samples\plugins\CapsLockLiteImeTools.cs` 提供两个动作：「切换指定输入法」（按固定顺序发送 Win+Space 步进，不注入输入法进程）与「开关中英指示器」（鼠标旁显示中/英状态浮层）。
 
-范围截图会先冻结屏幕再弹出选择层：暗化背景、选区实时预览、四角手柄缩放、放大镜与光标坐标、尺寸角标；`Enter` 保存、`Esc` 取消、方向键微调、`Ctrl+A` 全选。
+它同时是设置页契约 v2 的完整示例：三张宿主卡、13 个字段（样式 / 尺寸 / 方位 / 距离 / 投影、配色、透明度 / 过渡动画 / 中英指示器缓动 / 刷新率 / 光标隐藏）、受控预览与自管 `ime-tools.ini`。指示器支持五种样式（墨印、胶囊、翻牌、涟漪、书签）、六套配色加自定义中文色、尺寸 80–200%、60–360Hz 档位（DWM 垂直同步驱动）、中英指示器缓动开关（关闭后位置跟随不等待刷新节拍，直接钉在光标旁）、鼠标隐藏同步和按需置顶；本体配色独立于宿主主题。
 
-截图保存为 PNG，默认放在图片库下的 `CapsLockLite` 文件夹；也可以为每条快捷键单独指定保存文件夹，保存后自动复制文件路径。`samples\plugins\screenshot.cs` 是同一功能的精简版，便于对照阅读。
+发布包与插件包里都附带可直接导入的 `CapsLockLiteImeTools.cs`。
 
 ### 安全提示
 
@@ -374,7 +374,7 @@
 
 这些措施不能把“已信任插件”变成安全代码：**只信任你已阅读并确认来源的插件**。启用前建议先读一遍源码；不要把插件目录放在共享/公共可写目录。
 
-插件编写规范（接口契约、命名校验、参数类型、连发、线程与错误处理、可选的 `IPluginLifecycle`）见 [PLUGIN.md](PLUGIN.md)；这份文档也随发布包一起分发，就在程序旁边。发布包内还附带了可直接导入的示例插件 `screenshot-pro.cs`（全屏 / 活动窗口 / 自定义范围截图）。
+插件编写规范（接口契约、命名校验、参数类型、连发、线程与错误处理、可选的 `IPluginLifecycle`）见 [PLUGIN.md](PLUGIN.md)；这份文档也随发布包一起分发，就在程序旁边。发布包内还附带了可直接导入的示例插件 `CapsLockLiteImeTools.cs`（输入法切换与中英指示器）。
 
 ## 配置文件
 
@@ -456,7 +456,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 | `ModernList.cs` / `ListItems.cs` / `ListSelection.cs` | 自绘虚拟列表、行与选择模型（快捷键 / 插件） |
 | `KeyText.cs` | 键名格式化与解析 |
 
-`samples\plugins\screenshot.cs` 是示例插件；插件开发规范见 `PLUGIN.md`。
+`samples\plugins\CapsLockLiteImeTools.cs` 是示例插件；插件开发规范见 `PLUGIN.md`。
 
 ## 已知限制
 

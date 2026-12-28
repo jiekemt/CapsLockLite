@@ -13,7 +13,7 @@
 - `README.md`
 - `LICENSE`
 - `PLUGIN.md`（插件开发指南，随程序分发）
-- `screenshot-pro.cs`（示例插件，拖进窗口即可导入）
+- `CapsLockLiteImeTools.cs`（示例插件：输入法切换与中英指示器，拖进窗口即可导入）
 
 ## 代码签名与校验
 
@@ -61,13 +61,13 @@
 
 ## 插件包
 
-包含：
+文件名：`CapsLockLite-v<版本>-plugin-ime-tools.zip`。包含：
 
-- `screenshot-pro.cs`（可直接导入的截图插件源文件）
+- `CapsLockLiteImeTools.cs`（可直接导入的输入法工具插件源文件）
 - `PLUGIN.md`（插件编写规范）
-- `README.txt`（导入步骤与依赖说明）
+- `README.txt`（导入步骤与功能说明）
 
-解压后把 `screenshot-pro.cs` 拖进「插件」页导入即可，不需要编译；也可以直接把整个 zip 拖进软件窗口，软件会自动取出其中的 `.cs` 并导入。
+解压后把 `CapsLockLiteImeTools.cs` 拖进「插件」页导入即可，不需要编译；也可以直接把整个 zip 拖进软件窗口，软件会自动取出其中的 `.cs` 并导入。也可以把发布包里的 `CapsLockLiteImeTools.cs` 直接拖进「插件」页。
 
 ## 使用
 

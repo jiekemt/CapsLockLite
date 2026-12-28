@@ -1,5 +1,5 @@
 param(
-    [string]$Version = 'v1.30.9',
+    [string]$Version = 'v1.31.0',
     [string]$Suffix = '',
     [switch]$SkipBuild,
     [string]$OutputDir = 'dist'
@@ -29,7 +29,7 @@ New-Item -ItemType Directory -Path $dist -Force | Out-Null
 
 $releaseZip = Join-Path $dist ("CapsLockLite-$Version-win64$Suffix.zip")
 $sourceZip = Join-Path $dist ("CapsLockLite-$Version-source$Suffix.zip")
-$pluginZip = Join-Path $dist ("CapsLockLite-$Version-plugin-screenshot$Suffix.zip")
+$pluginZip = Join-Path $dist ("CapsLockLite-$Version-plugin-ime-tools$Suffix.zip")
 $exeSums = Join-Path $dist 'CapsLockLite-SHA256.txt'
 $zipSums = Join-Path $dist 'SHA256SUMS.txt'
 
@@ -94,7 +94,7 @@ $exeHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvari
 # It ships PLUGIN.md plus a ready-to-import sample plugin so users can try the
 # plugin system without downloading anything else.
 Compress-Archive -Path $exe, $exeSums, $driverDll, $driverLicense, (Join-Path $root 'README.md'), (Join-Path $root 'LICENSE'), `
-    (Join-Path $root 'PLUGIN.md'), (Join-Path $root 'samples\plugins\screenshot-pro.cs') `
+    (Join-Path $root 'PLUGIN.md'), (Join-Path $root 'samples\plugins\CapsLockLiteImeTools.cs') `
     -DestinationPath $releaseZip -CompressionLevel Optimal -Force
 
 $stageRoot = Join-Path $env:TEMP ('CapsLockLite-package-' + [Guid]::NewGuid().ToString('N'))
@@ -123,13 +123,13 @@ finally {
     Remove-Item -LiteralPath $stageRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-# Plugin package: importable source file, the authoring spec and install notes.
+# Plugin package: importable ImeTools source file, the authoring spec and install notes.
 # This script stays pure ASCII: Windows PowerShell decodes .ps1 as ANSI, so any
 # non-ASCII literal here would be mis-read. The notes live in a UTF-8 data file.
 $pluginStageRoot = Join-Path $env:TEMP ('CapsLockLite-plugin-' + [Guid]::NewGuid().ToString('N'))
 try {
     New-Item -ItemType Directory -Path $pluginStageRoot -Force | Out-Null
-    Copy-Item (Join-Path $root 'samples\plugins\screenshot-pro.cs') (Join-Path $pluginStageRoot 'screenshot-pro.cs')
+    Copy-Item (Join-Path $root 'samples\plugins\CapsLockLiteImeTools.cs') (Join-Path $pluginStageRoot 'CapsLockLiteImeTools.cs')
     Copy-Item (Join-Path $root 'PLUGIN.md') (Join-Path $pluginStageRoot 'PLUGIN.md')
 
     $pluginReadme = [IO.File]::ReadAllText(

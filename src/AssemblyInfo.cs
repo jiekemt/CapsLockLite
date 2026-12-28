@@ -7,6 +7,6 @@ using System.Runtime.InteropServices;
 [assembly: AssemblyProduct("CapsLock Lite")]
 [assembly: AssemblyCompany("")]
 [assembly: AssemblyCopyright("Copyright © 2026")]
-[assembly: AssemblyVersion("1.30.9.0")]
-[assembly: AssemblyFileVersion("1.30.9.0")]
+[assembly: AssemblyVersion("1.31.0.0")]
+[assembly: AssemblyFileVersion("1.31.0.0")]
 [assembly: ComVisible(false)]

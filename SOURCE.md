@@ -36,7 +36,7 @@ dist\CapsLockLite.exe
 ```text
 src/                   C# 源码
 assets/                图标、Logo 与图标生成脚本
-samples/plugins/       示例插件（截图）
+samples/plugins/       示例插件（输入法工具）
 third_party/interception/  可选驱动后端的客户端库（x64 interception.dll）、许可与来源说明
 app.manifest           DPI / Windows 版本清单
 build.ps1              构建脚本
