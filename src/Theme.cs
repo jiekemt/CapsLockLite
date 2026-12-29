@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Drawing.Text;
 using System.Runtime.CompilerServices;
 using System.Windows.Forms;
@@ -770,5 +771,127 @@ namespace CapsLockLite
             if (label == null) return;
             SetOpticalBounds(label, x, label.Top, width, label.Height);
         }
+    }
+
+    /// <summary>
+    /// Caches one rounded surface rendered at 4x and downsampled to physical pixels.
+    /// Fill and stroke are composited on the same supersampled canvas, so curved
+    /// corners no longer accumulate separate antialiasing passes over the parent
+    /// background. Callers blit the bitmap 1:1 with no interpolation.
+    /// </summary>
+    internal sealed class RoundedSurfaceCache : IDisposable
+    {
+        private Bitmap _bitmap;
+        private int _width;
+        private int _height;
+        private float _radius;
+        private float _borderWidth;
+        private Color _fill;
+        private Color _border;
+
+        public void Draw(Graphics g, Rectangle target, float radius, Color fill, Color border, float borderWidth)
+        {
+            if (g == null || target.Width <= 0 || target.Height <= 0) return;
+            Bitmap bitmap = Ensure(target.Width, target.Height, radius, fill, border, borderWidth);
+            if (bitmap == null)
+            {
+                // Keep the old path as a last-resort fallback; normal painting never
+                // reaches it because Ensure only fails when GDI+ itself is unusable.
+                if (fill.A > 0) Theme.FillRound(g, target, radius, fill);
+                if (border.A > 0 && borderWidth > 0f) Theme.StrokeRound(g, target, radius, border, borderWidth);
+                return;
+            }
+            GraphicsState state = g.Save();
+            try
+            {
+                g.CompositingMode = CompositingMode.SourceOver;
+                g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                g.PixelOffsetMode = PixelOffsetMode.None;
+                g.SmoothingMode = SmoothingMode.None;
+                g.DrawImage(bitmap, new Rectangle(target.X, target.Y, bitmap.Width, bitmap.Height),
+                    0, 0, bitmap.Width, bitmap.Height, GraphicsUnit.Pixel);
+            }
+            finally { g.Restore(state); }
+        }
+
+        private Bitmap Ensure(int width, int height, float radius, Color fill, Color border, float borderWidth)
+        {
+            if (_bitmap != null && _width == width && _height == height
+                && Math.Abs(_radius - radius) < 0.01f
+                && Math.Abs(_borderWidth - borderWidth) < 0.01f
+                && _fill.ToArgb() == fill.ToArgb() && _border.ToArgb() == border.ToArgb())
+                return _bitmap;
+
+            DisposeBitmap();
+            const int Scale = 4;
+            int hiW = width * Scale;
+            int hiH = height * Scale;
+            float hiRadius = Math.Max(0f, Math.Min(Math.Min(hiW, hiH) / 2f, radius * Scale));
+            float borderHi = Math.Max(0f, Math.Min(borderWidth * Scale, Math.Min(hiW, hiH) / 2f));
+            try
+            {
+                using (Bitmap high = new Bitmap(hiW, hiH, PixelFormat.Format32bppPArgb))
+                {
+                    using (Graphics hg = Graphics.FromImage(high))
+                    using (GraphicsPath outer = Theme.Rounded(new RectangleF(0f, 0f, hiW, hiH), hiRadius))
+                    using (SolidBrush brush = new SolidBrush(fill))
+                    {
+                        hg.Clear(Color.Transparent);
+                        hg.SmoothingMode = SmoothingMode.AntiAlias;
+                        hg.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                        hg.CompositingQuality = CompositingQuality.HighQuality;
+                        hg.FillPath(brush, outer);
+                        if (borderHi > 0.01f && border.A > 0)
+                        {
+                            hg.CompositingMode = CompositingMode.SourceOver;
+                            float inset = borderHi / 2f;
+                            RectangleF ringRect = new RectangleF(inset, inset, hiW - borderHi, hiH - borderHi);
+                            float ringRadius = Math.Max(1f, hiRadius - inset);
+                            hg.SetClip(outer, CombineMode.Intersect);
+                            using (GraphicsPath ring = Theme.Rounded(ringRect, ringRadius))
+                            using (Pen pen = new Pen(border, borderHi))
+                            {
+                                pen.Alignment = PenAlignment.Center;
+                                pen.LineJoin = LineJoin.Round;
+                                hg.DrawPath(pen, ring);
+                            }
+                        }
+                    }
+                    Bitmap result = new Bitmap(width, height, PixelFormat.Format32bppPArgb);
+                    using (Graphics rg = Graphics.FromImage(result))
+                    {
+                        rg.Clear(Color.Transparent);
+                        rg.CompositingMode = CompositingMode.SourceCopy;
+                        rg.CompositingQuality = CompositingQuality.HighQuality;
+                        rg.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                        rg.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                        rg.SmoothingMode = SmoothingMode.HighQuality;
+                        rg.DrawImage(high, new Rectangle(0, 0, width, height), 0, 0, hiW, hiH, GraphicsUnit.Pixel);
+                    }
+                    _bitmap = result;
+                    _width = width;
+                    _height = height;
+                    _radius = radius;
+                    _borderWidth = borderWidth;
+                    _fill = fill;
+                    _border = border;
+                    return _bitmap;
+                }
+            }
+            catch (Exception ex)
+            {
+                ConfigStore.Log("圆角表面缓存渲染失败：" + ex.Message);
+                return null;
+            }
+        }
+
+        private void DisposeBitmap()
+        {
+            if (_bitmap != null) { try { _bitmap.Dispose(); } catch { } _bitmap = null; }
+            _width = 0; _height = 0; _radius = 0f; _borderWidth = 0f;
+            _fill = Color.Empty; _border = Color.Empty;
+        }
+
+        public void Dispose() { DisposeBitmap(); }
     }
 }

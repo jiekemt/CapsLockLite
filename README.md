@@ -9,7 +9,7 @@
 
 CapsLock Lite 是一个面向 Windows 10/11 的开源 Caps Lock 增强工具，使用 C# 与 Windows Forms 开发，运行于 .NET Framework 4.8。程序通过低层键盘/鼠标钩子实现 Caps Lock 前缀组合层，支持自定义动作、宏、C# 插件、程序预设、主题化自绘界面、本地 JSON 配置，以及带完整性校验和回滚的自动更新。
 
-当前版本 **1.33.2**。本项目是独立实现，与 Capslock+ 作者无关联，不包含其代码或图标资源。
+当前版本 **1.33.3**。本项目是独立实现，与 Capslock+ 作者无关联，不包含其代码或图标资源。
 
 ## 技术概览
 
@@ -17,7 +17,7 @@ CapsLock Lite 是一个面向 Windows 10/11 的开源 Caps Lock 增强工具，�
 - **输入注入**：默认使用 `SendInput`，可选 Interception 驱动后端，并在不可用时回退系统注入。
 - **界面**：WinForms 自绘控件与主题令牌，支持多显示器 DPI 变化和主题切换。
 - **插件**：单文件 C#，导入时仅编译与检查元数据，按 SHA-256 确认信任后加载；插件动作在独立 STA 线程执行。
-- **更新**：Gitee 优先、GitHub 回退检查 Release；校验 zip 与程序版本后替换分发包内全部文件，失败整批回滚。
+- **更新**：Gitee 优先、GitHub 回退检查 Release；点击更新后不再弹确认框，自动下载、校验 zip 与程序版本、替换分发包内全部文件并重启，失败整批回滚。
 - **数据**：本地 JSON 配置，无遥测；仅在更新检查/下载或按需安装驱动时访问 GitHub/Gitee。
 
 ## 环境要求与构建
@@ -42,7 +42,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\package.ps1
 ```
 
-默认 `-Version v1.33.2`，要求根目录 `update.json` 的 `version` 与之匹配且 `summary` 非空。输出包括 win64 发行包、源码包、输入法工具插件包、单文件 exe、`SHA256SUMS.txt`、`CapsLockLite-SHA256.txt` 与 `dist\update.json`。完整规则见 [PACKAGING.md](PACKAGING.md)。
+默认 `-Version v1.33.3`，要求根目录 `update.json` 的 `version` 与之匹配且 `summary` 非空。输出包括 win64 发行包、源码包、输入法工具插件包、单文件 exe、`SHA256SUMS.txt`、`CapsLockLite-SHA256.txt` 与 `dist\update.json`。完整规则见 [PACKAGING.md](PACKAGING.md)。
 
 ## 项目结构
 
@@ -73,12 +73,12 @@ update.example.json          update.json 模板
 | 预设、收藏与历史 | `ShortcutPresets.cs`、`PresetRenameForm.cs`、`FavoriteKeys.cs`、`FavoriteLinks.cs`、`FavoriteVisual.cs` | 前台程序预设解析、收藏规则、跨列表同步与收藏绘制；对应编辑逻辑位于 `MainFormPresets.cs`、`MainFormFavoriteSync.cs`、`MainFormHistory.cs`。 |
 | 宏 | `Macros.cs`、`HighOrderMacroSession.cs`、`MacroRunner.cs`、`MacroEditorFormNew.cs`、`MacroEditorForm.cs` | `.clmacro` v1/v2 读写校验、高阶宏阶段状态机、执行调度和宏编辑器；`MacroEditorForm.cs` 为保留的旧版标准宏编辑器。 |
 | 主窗口（partial） | `MainForm.cs`、`MainFormKeyboard.cs`、`MainFormSettings.cs`、`MainFormPlugins.cs`、`MainFormMacros.cs`、`MainFormPresets.cs`、`MainFormAbout.cs`、`MainFormUpdate.cs`、`MainFormFavoriteSync.cs`、`MainFormHistory.cs`、`MainFormPluginMarket.cs` | 主界面外壳、托盘、配置导入导出，以及快捷键、设置、插件、宏、预设、关于、更新、插件市场页面逻辑。 |
-| 插件市场 | `GitHubHttp.cs`、`PluginMarketService.cs`、`PluginMarketView.cs` | GitHub 限流/ETag 传输、并行抓取、缓存优先显示与失败重试、市场名单与 Release/manifest 校验、缓存与图标回退、安装记录和更新状态；市场二级页、抗锯齿圆角图标、排序筛选与安装/更新行控件。 |
+| 插件市场 | `GitHubHttp.cs`、`PluginMarketService.cs`、`PluginMarketView.cs` | GitHub 限流/ETag 传输、并行抓取、缓存优先显示与失败重试、市场名单与 Release/manifest 校验、缓存与图标回退、安装记录和更新状态；市场二级页、抗锯齿圆角图标、排序筛选、分页与安装/更新行控件。 |
 | 通用 UI 与主题 | `Theme.cs`、`ThemeCatalog.cs`、`ModernControls.cs`、`ModernInputs.cs`、`ModernDialog.cs`、`ModernList.cs`、`ListItems.cs`、`ListSelection.cs`、`MPopupMenu.cs`、`MScrollPanel.cs`、`ChipToggle.cs`、`Motion.cs`、`BlankClickFocus.cs`、`PathDisplay.cs` | 主题令牌与切换、自绘控件、输入与对话框、虚拟列表、菜单、滚动面板和动效调度。 |
 | 键盘/鼠标视图 | `KeyboardPreview.cs`、`KeyText.cs`、`KeyVisual.cs`、`MousePad.cs`、`MousePoint.cs`、`CardFoldMotion.cs`、`FoldCaptureSurface.cs`、`GhostPlacement.cs` | 键位布局与键名解析、键帽/鼠标热区绘制、拖动浮层、折叠动画与鼠标点击坐标控件。 |
 | 辅助窗体与宿主接口 | `AboutControls.cs`、`BrandIcons.cs`、`ConfigDialogs.cs`、`ProgramPickerForm.cs`、`TextReportForm.cs`、`UiHost.cs` | 关于页控件与品牌图标、配置/程序选择/文本报告窗口，以及 `IAppHost` 适配。 |
 | 插件系统 | `PluginApi.cs`、`PluginRuntime.cs`、`PluginDispatcher.cs`、`DispatcherThread.cs`、`PluginSettings.cs`、`PluginSettingsSchema.cs`、`PluginSchemaSettingsView.cs`、`PluginSettingControls.cs` | 插件对外契约、扫描/信任/编译与加载、独立 STA 调度、设置存储、声明式设置 schema 及控件。 |
-| 自动更新 | `UpdateService.cs`、`SelfUpdater.cs` | Release 双源查询、下载校验与整包文件收集；辅助更新清单、备份替换和整批回滚。界面流程位于 `MainFormUpdate.cs`。 |
+| 自动更新 | `UpdateService.cs`、`SelfUpdater.cs` | Release 双源查询、下载校验与整包文件收集；辅助更新清单、备份替换和整批回滚。界面流程位于 `MainFormUpdate.cs`，点击更新后无需二次确认即可完成下载、安装与重启。 |
 | 启动项与系统集成 | `StartupManager.cs`、`ScheduledTaskCom.cs` | 计划任务启动规则、COM 注册/回读、旧启动项迁移与固定用途 UAC 辅助模式。 |
 | 自检 | `SelfTest.cs`、`SelfTestHighOrder.cs`、`SelfTestUpdate.cs` | 配置与快捷键匹配、高阶宏调度、更新检查/清单/替换回滚等无界面检查。 |
 

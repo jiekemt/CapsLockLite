@@ -28,10 +28,20 @@ namespace CapsLockLite
         private readonly Label _banner;
         private readonly MCard _listCard;
         private readonly Label _emptyLabel;
+        internal const int PageSize = 10;
         private readonly List<MarketRowView> _rows = new List<MarketRowView>();
+        private readonly List<MarketPluginInfo> _filtered = new List<MarketPluginInfo>();
+        private readonly MButton _pagerPrev;
+        private readonly MButton _pagerNext;
+        private readonly Label _pagerSummary;
+        private readonly List<MButton> _pageButtons = new List<MButton>();
+        private readonly List<Label> _pageGaps = new List<Label>();
+        private readonly List<Control> _pagerLayoutItems = new List<Control>();
         private readonly Dictionary<string, Image> _iconImages =
             new Dictionary<string, Image>(StringComparer.OrdinalIgnoreCase);
         private List<MarketPluginInfo> _plugins = new List<MarketPluginInfo>();
+        private bool _pagerVisible;
+        private int _page = 1;
         private string _query = "";
         private MarketSortField _sortField = MarketSortField.ListedAt;
         private bool _sortDescending = true;
@@ -48,6 +58,7 @@ namespace CapsLockLite
         public event EventHandler<MarketPluginEventArgs> InstallRequested;
         public event Action<string> OpenUrlRequested;
         public event EventHandler FilterChanged;
+        public event EventHandler PageChanged;
 
         public string Query
         {
@@ -61,20 +72,20 @@ namespace CapsLockLite
                     if (_searchBox != null && _searchBox.Text != _query) _searchBox.Text = _query;
                 }
                 finally { _settingFilter = false; }
-                ApplyFilter();
+                ApplyFilter(true);
             }
         }
 
         public MarketSortField SortField
         {
             get { return _sortField; }
-            set { _sortField = value; ApplyFilter(); }
+            set { _sortField = value; ApplyFilter(true); }
         }
 
         public bool SortDescending
         {
             get { return _sortDescending; }
-            set { _sortDescending = value; ApplyFilter(); }
+            set { _sortDescending = value; ApplyFilter(true); }
         }
 
         public bool ShowInstalledOnly
@@ -84,9 +95,12 @@ namespace CapsLockLite
             {
                 if (_showInstalledOnly == value) return;
                 _showInstalledOnly = value;
-                ApplyFilter();
+                ApplyFilter(true);
             }
         }
+
+        internal int CurrentPage { get { return _page; } }
+        internal int FilteredCount { get { return _filtered.Count; } }
 
         public PluginMarketView()
         {
@@ -121,7 +135,7 @@ namespace CapsLockLite
             {
                 if (_settingFilter) return;
                 _query = (_searchBox.Text ?? "").Trim();
-                ApplyFilter();
+                ApplyFilter(true);
                 RaiseFilterChanged();
             };
             Controls.Add(_searchBox);
@@ -152,6 +166,53 @@ namespace CapsLockLite
 
             _emptyLabel = Theme.MakeBlock("", Theme.Body, Theme.TextSecondary, 0, 0, Theme.S(300));
             Controls.Add(_emptyLabel);
+
+            // Fixed pager widgets: moving between pages updates text/visibility in
+            // place instead of disposing the button that raised the click event.
+            _pagerPrev = new MButton();
+            _pagerPrev.Text = "上一页";
+            _pagerPrev.Kind = MButtonKind.Secondary;
+            _pagerPrev.Font = Theme.BodyStrong;
+            _pagerPrev.AccessibleName = "上一页";
+            _pagerPrev.Visible = false;
+            _pagerPrev.Click += delegate { GoToPage(_page - 1); };
+            Controls.Add(_pagerPrev);
+
+            _pagerNext = new MButton();
+            _pagerNext.Text = "下一页";
+            _pagerNext.Kind = MButtonKind.Secondary;
+            _pagerNext.Font = Theme.BodyStrong;
+            _pagerNext.AccessibleName = "下一页";
+            _pagerNext.Visible = false;
+            _pagerNext.Click += delegate { GoToPage(_page + 1); };
+            Controls.Add(_pagerNext);
+
+            for (int i = 0; i < 7; i++)
+            {
+                MButton button = new MButton();
+                button.Font = Theme.BodyStrong;
+                button.Visible = false;
+                button.Click += delegate(object sender, EventArgs args)
+                {
+                    MButton source = sender as MButton;
+                    if (source != null && source.Tag is int) GoToPage((int)source.Tag);
+                };
+                Controls.Add(button);
+                _pageButtons.Add(button);
+            }
+            for (int i = 0; i < 3; i++)
+            {
+                Label gap = Theme.MakeLine("…", Theme.Body, Theme.TextTertiary, 0, 0, Theme.S(22));
+                gap.TextAlign = ContentAlignment.MiddleCenter;
+                gap.Visible = false;
+                Controls.Add(gap);
+                _pageGaps.Add(gap);
+            }
+            _pagerSummary = Theme.MakeLine("", Theme.Caption, Theme.TextSecondary, 0, 0, Theme.S(160));
+            _pagerSummary.TextAlign = ContentAlignment.MiddleRight;
+            _pagerSummary.Visible = false;
+            Controls.Add(_pagerSummary);
+
             RefreshButtonState();
         }
 
@@ -195,7 +256,7 @@ namespace CapsLockLite
         {
             if (_showInstalledOnly == showInstalledOnly) return;
             _showInstalledOnly = showInstalledOnly;
-            ApplyFilter();
+            ApplyFilter(true);
             RaiseFilterChanged();
         }
 
@@ -204,7 +265,7 @@ namespace CapsLockLite
             if (_sortField == field && _sortDescending == descending) return;
             _sortField = field;
             _sortDescending = descending;
-            ApplyFilter();
+            ApplyFilter(true);
             RaiseFilterChanged();
         }
 
@@ -273,11 +334,90 @@ namespace CapsLockLite
             _notice = notice;
             _noticeError = error;
             ApplyNotice();
-            BuildRows();
+            // Preserve the current page across cache-first refreshes, clamped to the
+            // new result count; filters/sort/search explicitly reset it to page one.
+            ApplyFilter(false);
             RefreshButtonState();
         }
 
-        private void BuildRows()
+        private Image IconFor(MarketPluginInfo info)
+        {
+            if (info == null || info.Manifest == null || !info.Manifest.HasIcon) return null;
+            Image image;
+            return _iconImages.TryGetValue(info.Manifest.IconSha256, out image) ? image : null;
+        }
+
+        internal static int PageCount(int itemCount, int pageSize)
+        {
+            if (itemCount <= 0) return 1;
+            if (pageSize <= 0) pageSize = 1;
+            return (itemCount + pageSize - 1) / pageSize;
+        }
+
+        internal static int ClampPage(int page, int pageCount)
+        {
+            if (pageCount < 1) pageCount = 1;
+            if (page <= 1) return 1;
+            if (page >= pageCount) return pageCount;
+            return page;
+        }
+
+        /// <summary>
+        /// Page numbers a web-style pager shows for a result set: up to five
+        /// numbered buttons plus ellipsis gaps (returned as -1). Keeps the first
+        /// and last page visible so a long catalogue stays navigable.
+        /// </summary>
+        internal static List<int> PaginationEntries(int page, int pageCount)
+        {
+            if (pageCount < 1) pageCount = 1;
+            page = ClampPage(page, pageCount);
+            List<int> entries = new List<int>();
+            if (pageCount <= 7)
+            {
+                for (int p = 1; p <= pageCount; p++) entries.Add(p);
+                return entries;
+            }
+            SortedSet<int> pages = new SortedSet<int>();
+            pages.Add(1);
+            pages.Add(pageCount);
+            for (int p = page - 1; p <= page + 1; p++)
+            {
+                if (p >= 1 && p <= pageCount) pages.Add(p);
+            }
+            if (page <= 3)
+            {
+                pages.Add(2);
+                pages.Add(3);
+            }
+            if (page >= pageCount - 2)
+            {
+                pages.Add(pageCount - 2);
+                pages.Add(pageCount - 1);
+            }
+            int previous = -1;
+            foreach (int p in pages)
+            {
+                if (previous >= 0 && p > previous + 1) entries.Add(-1);
+                entries.Add(p);
+                previous = p;
+            }
+            return entries;
+        }
+
+        private bool PageRowsMatch()
+        {
+            int start = (_page - 1) * PageSize;
+            if (start < 0) start = 0;
+            int count = Math.Min(PageSize, Math.Max(0, _filtered.Count - start));
+            if (_rows.Count != count) return false;
+            for (int i = 0; i < count; i++)
+            {
+                if (!object.ReferenceEquals(_rows[i].Info, _filtered[start + i])) return false;
+            }
+            return true;
+        }
+
+        private void RebuildPageRows()
         {
             _listCard.SuspendLayout();
             try
@@ -288,49 +428,119 @@ namespace CapsLockLite
                     _rows[i].Dispose();
                 }
                 _rows.Clear();
-                for (int i = 0; i < _plugins.Count; i++)
+                int start = Math.Max(0, (_page - 1) * PageSize);
+                int end = Math.Min(_filtered.Count, start + PageSize);
+                for (int i = start; i < end; i++)
                 {
-                    MarketPluginInfo info = _plugins[i];
+                    MarketPluginInfo info = _filtered[i];
                     if (info == null) continue;
                     MarketRowView row = new MarketRowView(info,
                         delegate(string url) { RaiseOpenUrl(url); },
                         delegate(MarketPluginInfo item) { RaiseInstallRequested(item); });
                     row.SetInteractionEnabled(!_busy);
+                    row.MatchesFilter = true;
                     row.IconImage = IconFor(info);
                     _listCard.Controls.Add(row);
                     _rows.Add(row);
                 }
             }
             finally { _listCard.ResumeLayout(false); }
-            ApplyFilter();
         }
 
-        private Image IconFor(MarketPluginInfo info)
-        {
-            if (info == null || info.Manifest == null || !info.Manifest.HasIcon) return null;
-            Image image;
-            return _iconImages.TryGetValue(info.Manifest.IconSha256, out image) ? image : null;
-        }
-
-        private void ApplyFilter()
+        private void ApplyFilter(bool resetPage)
         {
             if (_rows == null) return;
             string query = (_query ?? "").Trim();
-            List<MarketRowView> sorted = new List<MarketRowView>(_rows);
-            sorted.Sort(delegate(MarketRowView left, MarketRowView right)
+            List<MarketPluginInfo> sorted = new List<MarketPluginInfo>();
+            for (int i = 0; i < _plugins.Count; i++)
             {
-                return PluginMarketService.CompareForSort(left.Info, right.Info, _sortField, _sortDescending);
-            });
-            _rows.Clear();
-            _rows.AddRange(sorted);
-            for (int i = 0; i < _rows.Count; i++)
-            {
-                MarketPluginInfo info = _rows[i].Info;
-                _rows[i].MatchesFilter = MatchesFilter(info, query, _showInstalledOnly);
-                _rows[i].Visible = _rows[i].MatchesFilter;
+                MarketPluginInfo info = _plugins[i];
+                if (MatchesFilter(info, query, _showInstalledOnly)) sorted.Add(info);
             }
+            sorted.Sort(delegate(MarketPluginInfo left, MarketPluginInfo right)
+            {
+                return PluginMarketService.CompareForSort(left, right, _sortField, _sortDescending);
+            });
+            _filtered.Clear();
+            _filtered.AddRange(sorted);
+            int pages = PageCount(_filtered.Count, PageSize);
+            if (resetPage) _page = 1;
+            _page = ClampPage(_page, pages);
+            if (PageRowsMatch())
+            {
+                for (int i = 0; i < _rows.Count; i++)
+                {
+                    _rows[i].MatchesFilter = true;
+                    _rows[i].RefreshState();
+                }
+            }
+            else
+            {
+                RebuildPageRows();
+            }
+            UpdatePager(pages);
             UpdateEmptyState();
             LayoutNow();
+        }
+
+        private void UpdatePager(int pages)
+        {
+            _pagerVisible = pages > 1;
+            _pagerPrev.Visible = _pagerVisible;
+            _pagerNext.Visible = _pagerVisible;
+            _pagerSummary.Visible = _pagerVisible;
+            _pagerLayoutItems.Clear();
+            int buttonIndex = 0;
+            int gapIndex = 0;
+            if (_pagerVisible)
+            {
+                _pagerPrev.Enabled = _page > 1;
+                _pagerNext.Enabled = _page < pages;
+                _pagerPrev.AccessibleName = _page > 1 ? "上一页，第 " + (_page - 1) + " 页" : "上一页";
+                _pagerNext.AccessibleName = _page < pages ? "下一页，第 " + (_page + 1) + " 页" : "下一页";
+                _pagerSummary.Text = "第 " + _page + " / " + pages + " 页 · 共 " + _filtered.Count + " 个插件";
+                List<int> entries = PaginationEntries(_page, pages);
+                for (int i = 0; i < entries.Count; i++)
+                {
+                    int entry = entries[i];
+                    if (entry < 0)
+                    {
+                        if (gapIndex < _pageGaps.Count)
+                        {
+                            Label gap = _pageGaps[gapIndex++];
+                            gap.Visible = true;
+                            _pagerLayoutItems.Add(gap);
+                        }
+                        continue;
+                    }
+                    if (buttonIndex >= _pageButtons.Count) continue;
+                    MButton button = _pageButtons[buttonIndex++];
+                    button.Tag = entry;
+                    button.Text = entry.ToString(CultureInfo.InvariantCulture);
+                    button.Kind = entry == _page ? MButtonKind.Primary : MButtonKind.Secondary;
+                    button.AccessibleName = entry == _page ? "第 " + entry + " 页（当前页）" : "第 " + entry + " 页";
+                    button.Visible = true;
+                    button.Invalidate();
+                    _pagerLayoutItems.Add(button);
+                }
+            }
+            for (int i = buttonIndex; i < _pageButtons.Count; i++)
+            {
+                _pageButtons[i].Visible = false;
+                _pageButtons[i].Tag = null;
+            }
+            for (int i = gapIndex; i < _pageGaps.Count; i++) _pageGaps[i].Visible = false;
+        }
+
+        private void GoToPage(int page)
+        {
+            int pages = PageCount(_filtered.Count, PageSize);
+            page = ClampPage(page, pages);
+            if (page == _page) return;
+            _page = page;
+            ApplyFilter(false);
+            EventHandler handler = PageChanged;
+            if (handler != null) handler(this, EventArgs.Empty);
         }
 
         /// <summary>
@@ -387,9 +597,7 @@ namespace CapsLockLite
 
         private int VisibleRowCount()
         {
-            int count = 0;
-            for (int i = 0; i < _rows.Count; i++) if (_rows[i].MatchesFilter) count++;
-            return count;
+            return _filtered.Count;
         }
 
         private void UpdateEmptyState()
@@ -409,9 +617,10 @@ namespace CapsLockLite
 
         public void RefreshStates()
         {
-            for (int i = 0; i < _rows.Count; i++) _rows[i].RefreshState();
-            // Installing/uninstalling changes whether a row belongs to the installed-only view.
-            ApplyFilter();
+            // Installing/uninstalling changes whether a row belongs to the installed-only
+            // view; apply the filter over every plugin, then reuse or rebuild the current
+            // page's rows as needed. Preserve the current page where possible.
+            ApplyFilter(false);
             Invalidate(true);
         }
 
@@ -526,25 +735,69 @@ namespace CapsLockLite
                     _banner.Visible = false;
                 }
 
-                int visible = VisibleRowCount();
-                if (visible > 0)
+                int pageRows = _rows.Count;
+                if (pageRows > 0)
                 {
                     _listCard.Visible = true;
                     _emptyLabel.Visible = false;
                     int rowH = Theme.S(86);
                     int rowPad = Theme.S(6);
-                    int index = 0;
                     for (int i = 0; i < _rows.Count; i++)
                     {
-                        MarketRowView row = _rows[i];
-                        if (!row.MatchesFilter) continue;
-                        row.SetBounds(Theme.S(4), rowPad + index * rowH, Math.Max(Theme.S(100), innerW - Theme.S(8)), rowH);
-                        index++;
+                        _rows[i].SetBounds(Theme.S(4), rowPad + i * rowH, Math.Max(Theme.S(100), innerW - Theme.S(8)), rowH);
                     }
-                    int listH = rowPad * 2 + visible * rowH;
+                    int listH = rowPad * 2 + pageRows * rowH;
                     _listCard.SetBounds(padX, y, innerW, listH);
                     _listCard.Invalidate(true);
-                    y += listH + Theme.S(10);
+                    y += listH + Theme.S(8);
+
+                    if (_pagerVisible)
+                    {
+                        int pagerH = Theme.S(Theme.CtrlHeight);
+                        int prevW = Math.Max(Theme.S(72), Theme.Measure("上一页", Theme.BodyStrong).Width + Theme.S(24));
+                        int nextW = Math.Max(Theme.S(72), Theme.Measure("下一页", Theme.BodyStrong).Width + Theme.S(24));
+                        _pagerPrev.SetBounds(padX, y, prevW, pagerH);
+                        int x = _pagerPrev.Right + gap;
+                        int pages = PageCount(_filtered.Count, PageSize);
+                        int numberW = Math.Max(Theme.S(34), Theme.Measure(pages.ToString(CultureInfo.InvariantCulture), Theme.BodyStrong).Width + Theme.S(16));
+                        for (int i = 0; i < _pagerLayoutItems.Count; i++)
+                        {
+                            Control item = _pagerLayoutItems[i];
+                            MButton pageButton = item as MButton;
+                            if (pageButton != null)
+                            {
+                                pageButton.SetBounds(x, y, numberW, pagerH);
+                                x += numberW + Theme.S(6);
+                            }
+                            else
+                            {
+                                int gapW = Theme.S(22);
+                                item.SetBounds(x, y + Math.Max(0, (pagerH - item.Height) / 2), gapW, item.Height);
+                                x += gapW + Theme.S(6);
+                            }
+                        }
+                        _pagerNext.SetBounds(x, y, nextW, pagerH);
+                        int summaryW = Math.Min(innerW, Math.Max(Theme.S(100),
+                            Theme.Measure(_pagerSummary.Text, Theme.Caption).Width + Theme.S(4)));
+                        int summaryX = rowRight - summaryW;
+                        if (summaryX >= _pagerNext.Right + gap)
+                        {
+                            _pagerSummary.SetBounds(summaryX, y, summaryW, pagerH);
+                        }
+                        else
+                        {
+                            // Narrow windows: put the count summary on its own row
+                            // instead of letting it collide with the page buttons.
+                            int summaryH = Math.Max(Theme.S(18), Theme.LineHeight(Theme.Caption));
+                            _pagerSummary.SetBounds(padX, y + pagerH + gap, innerW, summaryH);
+                            y += summaryH + gap;
+                        }
+                        y += pagerH + Theme.S(10);
+                    }
+                    else
+                    {
+                        y += Theme.S(2);
+                    }
                 }
                 else
                 {

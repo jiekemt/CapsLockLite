@@ -207,7 +207,7 @@ namespace CapsLockLite
 
                 UpdateService.TestFetcher = delegate(string url)
                 {
-                    if (url == UpdateService.GiteeReleasesApi) return "[" + GiteeFixture("v1.33.2", "current", false, true) + "]";
+                    if (url == UpdateService.GiteeReleasesApi) return "[" + GiteeFixture("v1.33.3", "current", false, true) + "]";
                     throw new InvalidOperationException("GitHub unavailable");
                 };
                 UpdateCheckResult current = UpdateService.CheckLatest();
@@ -934,6 +934,40 @@ namespace CapsLockLite
                 && !PluginMarketView.MatchesFilter(null, "", false), installedAndQuery.ToString());
         }
 
+        private static string JoinPagination(IList<int> entries)
+        {
+            List<string> parts = new List<string>();
+            for (int i = 0; i < entries.Count; i++)
+                parts.Add(entries[i] < 0 ? "…" : entries[i].ToString(System.Globalization.CultureInfo.InvariantCulture));
+            return string.Join(",", parts.ToArray());
+        }
+
+        private static void TestMarketPagination()
+        {
+            Check("market paging: ten rows per page and page count rounds up",
+                PluginMarketView.PageSize == 10
+                && PluginMarketView.PageCount(0, PluginMarketView.PageSize) == 1
+                && PluginMarketView.PageCount(10, PluginMarketView.PageSize) == 1
+                && PluginMarketView.PageCount(11, PluginMarketView.PageSize) == 2
+                && PluginMarketView.PageCount(100, PluginMarketView.PageSize) == 10,
+                PluginMarketView.PageCount(100, PluginMarketView.PageSize).ToString());
+            Check("market paging: page is clamped to the available range",
+                PluginMarketView.ClampPage(0, 3) == 1
+                && PluginMarketView.ClampPage(2, 3) == 2
+                && PluginMarketView.ClampPage(9, 3) == 3
+                && PluginMarketView.ClampPage(1, 0) == 1,
+                PluginMarketView.ClampPage(9, 3).ToString());
+            Check("market paging: short lists show every page",
+                JoinPagination(PluginMarketView.PaginationEntries(1, 1)) == "1"
+                && JoinPagination(PluginMarketView.PaginationEntries(2, 7)) == "1,2,3,4,5,6,7",
+                JoinPagination(PluginMarketView.PaginationEntries(2, 7)));
+            Check("market paging: long lists keep first, last and current neighbours with gaps",
+                JoinPagination(PluginMarketView.PaginationEntries(1, 20)) == "1,2,3,…,20"
+                && JoinPagination(PluginMarketView.PaginationEntries(10, 20)) == "1,…,9,10,11,…,20"
+                && JoinPagination(PluginMarketView.PaginationEntries(20, 20)) == "1,…,18,19,20",
+                JoinPagination(PluginMarketView.PaginationEntries(10, 20)));
+        }
+
         private static void TestMarketTransactions()
         {
             const string id = "com.selftest.market";
@@ -1018,6 +1052,7 @@ namespace CapsLockLite
             TestMarketTransactions();
             TestPluginIdentityOrdering();
             TestMarketInstalledFilter();
+            TestMarketPagination();
         }
 
         private static void TestUpdateManifest()

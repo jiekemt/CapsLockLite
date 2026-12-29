@@ -20,7 +20,7 @@
 从包含自动更新功能的版本开始，每个正式版需要在 GitHub 与 Gitee 同时发布同一个 tag `vX.Y.Z` 的正式 Release（预发布会被客户端忽略）：
 
 - 资产至少包含 `CapsLockLite-vX.Y.Z-win64.zip`（zip 根目录有 `CapsLockLite.exe` 与 `interception.dll`）、`SHA256SUMS.txt`（其中包含该 win64 zip 的 SHA-256）和 `update.json`（手写的更新概括，见下一节），两边的文件内容、校验值与 `update.json` 必须一致；
-- 完整更新说明写在 Release body，并在客户端的更新确认框中显示；侧栏气泡和关于页提示条只使用 `update.json` 的简短概括；
+- 完整更新说明写在 Release body，作为更新详情保留；客户端点击更新后不再弹出确认框，直接下载、校验、安装并重启。侧栏气泡和关于页提示条只使用 `update.json` 的简短概括；
 - 客户端读取两边 Release API 中版本较高的正式版，下载时 Gitee 优先、GitHub 备用，每个源都用同版本 `SHA256SUMS.txt` 校验并核对包内 exe 的文件版本；缺资产、校验失败或版本不一致的源会被跳过；
 - 自动更新会递归收集 win64 包解压后的全部文件并计算 SHA-256，写入辅助更新清单后替换安装目录中的同名相对路径文件（包括 README、PLUGIN、LICENSE、示例插件与校验文件等）。目标文件先备份到临时目录，替换失败或新程序启动后立即异常退出时整批回滚；`%APPDATA%\CapsLockLite` 下的配置与已导入插件不受影响，不在新包内的安装目录文件不会被删除；
 - 自动更新首次可用需要在客户端带有 `UpdateService` / `SelfUpdater` 的版本发布之后（旧版本没有更新检查代码）。
@@ -31,13 +31,13 @@
 
 ```json
 {
-  "version": "1.33.2",
-  "summary": "插件市场筛选菜单新增「显示全部」与「显示已安装插件」选项。"
+  "version": "1.33.3",
+  "summary": "侧栏圆角修复；更新一键完成；插件市场新增分页。"
 }
 ```
 
 - `version`：必须与 Release tag 的版本一致（可带 `v` 前缀）；`package.ps1 -Version vX.Y.Z` 会校验不一致并中止。
-- `summary`：维护者手写的一句更新概括，建议不超过 40 字；显示在「帮助与关于 → 软件更新」提示条副标题，超出栏位宽度时以省略号截断，鼠标悬停可看完整摘要。完整更新说明仍写在 Release body，显示在更新确认框。
+- `summary`：维护者手写的一句更新概括，建议不超过 40 字；显示在「帮助与关于 → 软件更新」提示条副标题，超出栏位宽度时以省略号截断，鼠标悬停可看完整摘要。完整更新说明仍写在 Release body，供手动查看；客户端点击更新不再显示确认框。
 - 两个平台都必须上传 `update.json`，内容保持一致。客户端优先读取 Gitee 的清单，读取或校验失败时回退 GitHub 的清单。
 - `package.ps1` 在缺少 `update.json`、JSON 无效、`version` 不匹配或 `summary` 为空时直接失败；打包输出会包含 `dist\update.json`。
 - 客户端行为：Release 缺少 `update.json` 或内容无效时仍允许更新，但提示条副标题使用默认文案「点击右侧按钮下载并安装此版本。」；程序绝不会从 Release 正文自动提取摘要。

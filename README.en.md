@@ -9,7 +9,7 @@
 
 CapsLock Lite is an open-source Caps Lock enhancement tool for Windows 10/11, written in C# with Windows Forms on .NET Framework 4.8. Low-level keyboard and mouse hooks provide a Caps Lock prefix layer for custom actions, macros, C# plugins, per-application presets, a theme-aware custom-drawn UI, local JSON configuration, and integrity-checked self-updates with rollback.
 
-Version **1.33.2**. This is an independent implementation, not affiliated with the Capslock+ author, and it contains none of their code or icon assets.
+Version **1.33.3**. This is an independent implementation, not affiliated with the Capslock+ author, and it contains none of their code or icon assets.
 
 ## Technical overview
 
@@ -17,7 +17,7 @@ Version **1.33.2**. This is an independent implementation, not affiliated with t
 - **Injection**: `SendInput` by default, with an optional Interception driver backend and automatic fallback when it is unavailable.
 - **UI**: owner-drawn WinForms controls built on theme tokens, with per-monitor DPI relayout and runtime theme switching.
 - **Plugins**: single-file C# sources are compiled and metadata-checked on import, loaded only after SHA-256 trust confirmation, and executed on a dedicated STA thread.
-- **Updates**: release checks prefer Gitee with GitHub fallback; the zip and executable version are verified, then every file in the distribution package is replaced, with whole-batch rollback on failure.
+- **Updates**: release checks prefer Gitee with GitHub fallback; one click downloads, verifies the zip and executable version, replaces every file in the distribution package and restarts without confirmation dialogs, with whole-batch rollback on failure.
 - **Data**: local JSON configuration with no telemetry; GitHub/Gitee are contacted only for update checks/downloads or on-demand driver installation.
 
 ## Requirements and build
@@ -42,7 +42,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\package.ps1
 ```
 
-The default is `-Version v1.33.2`; `version` in the root `update.json` must match it and `summary` must be non-empty. Outputs include the win64 release zip, source zip, IME-tools plugin zip, standalone exe, `SHA256SUMS.txt`, `CapsLockLite-SHA256.txt` and `dist\update.json`. See [PACKAGING.md](PACKAGING.md) for the complete rules.
+The default is `-Version v1.33.3`; `version` in the root `update.json` must match it and `summary` must be non-empty. Outputs include the win64 release zip, source zip, IME-tools plugin zip, standalone exe, `SHA256SUMS.txt`, `CapsLockLite-SHA256.txt` and `dist\update.json`. See [PACKAGING.md](PACKAGING.md) for the complete rules.
 
 ## Project layout
 

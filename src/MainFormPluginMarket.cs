@@ -117,6 +117,12 @@ namespace CapsLockLite
                 _pluginMarketSortDescending = view.SortDescending;
                 _pluginMarketShowInstalledOnly = view.ShowInstalledOnly;
             };
+            view.PageChanged += delegate
+            {
+                // Web-style paging returns to the top of the results so a click on
+                // the pager never leaves the user looking at the previous page's tail.
+                if (_pluginSettingsScroll != null) _pluginSettingsScroll.ScrollToTop();
+            };
             view.RefreshRequested += delegate { RequestMarketCatalog(true); };
             view.InstallRequested += delegate(object sender, MarketPluginEventArgs args)
             {

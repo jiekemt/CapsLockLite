@@ -65,6 +65,7 @@ namespace CapsLockLite
         private float _navIndicatorH;
         private bool _navIndicatorVisible;
         private MotionHandle _navIndicatorAnim;
+        private readonly RoundedSurfaceCache _navPillCache = new RoundedSurfaceCache();
         private string _currentPage = "keys";
         // True once LayoutShell has sized the shell; page switches before that
         // (the initial one in the constructor) must not lay out against the
@@ -465,16 +466,19 @@ namespace CapsLockLite
                     g.FillRectangle(wash, rail);
             }
             if (!_navIndicatorVisible || _navKeys == null || _navIndicatorH <= 0f) return;
-            float left = _navKeys.Left;
-            float width = _navKeys.Width;
-            RectangleF pill = new RectangleF(left + Theme.SF(3f), _navIndicatorY + Theme.SF(2f),
-                width - Theme.SF(6f), _navIndicatorH - Theme.SF(4f));
-            float radius = Theme.SF(Theme.RadiusNav);
-            Theme.FillRound(g, pill, radius, Theme.NavActive);
-            Theme.StrokeRound(g, pill, radius, Theme.NavActiveBorder, 1f);
-            RectangleF bar = new RectangleF(pill.Left + Theme.SF(6f),
-                pill.Top + (pill.Height - Theme.SF(20f)) / 2f,
-                Theme.SF(3f), Theme.SF(20f));
+            // Keep the sliding pill's geometry identical to the one a standalone
+            // MNavItem paints, and blit the supersampled bitmap 1:1. Each transparent
+            // nav item repaints this parent surface into its own window; rounded
+            // corners therefore stay clean instead of acquiring a second AA fringe.
+            Rectangle navBounds = new Rectangle(_navKeys.Left,
+                (int)Math.Round(_navIndicatorY), _navKeys.Width,
+                Math.Max(1, (int)Math.Round(_navIndicatorH)));
+            Rectangle pill = MNavItem.SelectionPillBounds(navBounds);
+            _navPillCache.Draw(g, pill, Theme.SF(Theme.RadiusNav),
+                Theme.NavActive, Theme.NavActiveBorder, 1f);
+            int barW = Math.Max(1, Theme.S(3));
+            int barH = Math.Min(pill.Height, Math.Max(1, Theme.S(20)));
+            Rectangle bar = new Rectangle(pill.Left + Theme.S(6), pill.Top + (pill.Height - barH) / 2, barW, barH);
             Theme.FillRound(g, bar, Theme.SF(1.5f), Theme.NavIndicator);
         }
 
@@ -545,10 +549,10 @@ namespace CapsLockLite
         private Rectangle NavIndicatorBand(float y, float height)
         {
             if (_navKeys == null) return Rectangle.Empty;
-            float left = _navKeys.Left + Theme.SF(3f);
-            float width = _navKeys.Width - Theme.SF(6f);
-            if (width <= 0f) return Rectangle.Empty;
-            return Rectangle.Ceiling(new RectangleF(left, y + Theme.SF(2f), width, height - Theme.SF(4f)));
+            Rectangle navBounds = new Rectangle(_navKeys.Left,
+                (int)Math.Round(y), _navKeys.Width,
+                Math.Max(1, (int)Math.Round(height)));
+            return MNavItem.SelectionPillBounds(navBounds);
         }
 
         /// <summary>
@@ -2907,6 +2911,7 @@ namespace CapsLockLite
                         _navIndicatorAnim.Cancel();
                         _navIndicatorAnim = null;
                     }
+                    _navPillCache.Dispose();
                     DisposeKeyboardAnimation();
                     DisposeMouseAnimation();
                     if (_windowSaveTimer != null)

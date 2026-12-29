@@ -29,6 +29,15 @@ namespace CapsLockLite
 
         public Control View { get { return _view; } }
 
+        /// <summary>Returns to the top of the hosted view (used after paging).</summary>
+        public void ScrollToTop()
+        {
+            if (_scroll == 0) return;
+            _scroll = 0;
+            LayoutView();
+            Invalidate();
+        }
+
         /// <summary>Replaces the hosted view (null clears it).</summary>
         public void SetView(Control view)
         {

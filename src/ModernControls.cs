@@ -410,8 +410,18 @@ namespace CapsLockLite
         private float _hoverT;
         private MotionHandle _selectedAnim;
         private MotionHandle _hoverAnim;
+        private readonly RoundedSurfaceCache _pillCache = new RoundedSurfaceCache();
 
         public string Glyph { get; set; }
+
+        /// <summary>The exact selected-pill bounds inside one navigation entry.</summary>
+        internal static Rectangle SelectionPillBounds(Rectangle itemBounds)
+        {
+            int padX = Theme.S(4);
+            int padY = Theme.S(2);
+            return new Rectangle(itemBounds.X + padX, itemBounds.Y + padY,
+                Math.Max(1, itemBounds.Width - padX * 2), Math.Max(1, itemBounds.Height - padY * 2));
+        }
 
         /// <summary>
         /// When false the selected pill is painted by the parent sidebar so it can
@@ -467,15 +477,11 @@ namespace CapsLockLite
         {
             Graphics g = e.Graphics;
             Theme.Prepare(g);
-            float pad = Theme.SF(4f);
-            RectangleF pill = new RectangleF(pad, Theme.SF(2f), Width - pad * 2f, Height - Theme.SF(4f));
+            Rectangle pill = SelectionPillBounds(new Rectangle(0, 0, Width, Height));
             float radius = Theme.SF(Theme.RadiusNav);
 
             if (ShowSelectionIndicator && _selected)
-            {
-                Theme.FillRound(g, pill, radius, Theme.NavActive);
-                Theme.StrokeRound(g, pill, radius, Theme.NavActiveBorder, 1f);
-            }
+                _pillCache.Draw(g, pill, radius, Theme.NavActive, Theme.NavActiveBorder, 1f);
             float hoverAlpha = 255f * _hoverT;
             if (!ShowSelectionIndicator && _selected) hoverAlpha *= (1f - _selectedT);
             if (hoverAlpha > 0.5f)
@@ -483,8 +489,9 @@ namespace CapsLockLite
 
             if (ShowSelectionIndicator && _selected)
             {
-                RectangleF bar = new RectangleF(pill.Left + Theme.SF(6f),
-                    pill.Top + (pill.Height - Theme.SF(20f)) / 2f, Theme.SF(3f), Theme.SF(20f));
+                int barW = Math.Max(1, Theme.S(3));
+                int barH = Math.Min(pill.Height, Math.Max(1, Theme.S(20)));
+                Rectangle bar = new Rectangle(pill.Left + Theme.S(6), pill.Top + (pill.Height - barH) / 2, barW, barH);
                 Theme.FillRound(g, bar, Theme.SF(1.5f), Theme.NavIndicator);
             }
 
@@ -509,7 +516,7 @@ namespace CapsLockLite
                 TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
 
             if (Focused)
-                Theme.StrokeRound(g, pill, radius, Theme.AccentBorder, 1f);
+                Theme.StrokeRound(g, new RectangleF(pill.X, pill.Y, pill.Width, pill.Height), radius, Theme.AccentBorder, 1f);
         }
 
         protected override void OnMouseEnter(EventArgs e) { AnimateHover(1f); base.OnMouseEnter(e); }
@@ -527,6 +534,11 @@ namespace CapsLockLite
         }
         protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
         protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) _pillCache.Dispose();
+            base.Dispose(disposing);
+        }
     }
 
     /// <summary>Win11 search field: inset well, magnifier glyph, placeholder.</summary>

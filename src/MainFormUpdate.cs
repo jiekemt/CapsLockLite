@@ -334,18 +334,6 @@ namespace CapsLockLite
 
         // ---- download & apply ---------------------------------------------
 
-        private static string TrimNotes(string notes, int maxChars)
-        {
-            if (string.IsNullOrEmpty(notes)) return "";
-            string text = notes.Replace("\r\n", "\n").Replace('\r', '\n').Trim();
-            if (text.Length > maxChars)
-            {
-                text = text.Substring(0, maxChars).TrimEnd();
-                text += "\n…（完整说明见发布页）";
-            }
-            return text;
-        }
-
         private void OpenReleasePage(UpdateRelease release)
         {
             string url = null;
@@ -370,20 +358,15 @@ namespace CapsLockLite
             string writeError;
             if (!SelfUpdater.CanWriteInstallDirectory(targetDir, out writeError))
             {
-                string message = "发现新版本 v" + _updateRelease.VersionText + "，但当前安装目录无法写入：\r\n"
-                    + (writeError ?? "未知原因")
-                    + "\r\n\r\n是否打开发布页手动下载并解压？";
-                if (MDialog.Confirm(this, "需要手动更新", message, "打开发布页", "取消", MDialogKind.Info))
-                    OpenReleasePage(_updateRelease);
+                // No confirmation dialog on the update path: if the directory cannot
+                // be replaced from here, send the user straight to the release page.
+                ShowStatus("无法自动更新：安装目录不可写（" + (writeError ?? "未知原因") + "），已打开发布页。", MInfoSeverity.Error);
+                OpenReleasePage(_updateRelease);
                 return;
             }
-            string notes = TrimNotes(_updateRelease.Notes, 800);
-            string confirm = "发现新版本 v" + _updateRelease.VersionText + "（当前版本 v" + AppInfo.Version + "）。"
-                + (notes.Length > 0 ? "\r\n\r\n更新说明：\r\n" + notes : "")
-                + "\r\n\r\n将下载安装包并校验 SHA-256，完成后程序会自动退出、替换安装目录中的主程序与分发包内全部随包文件并重新启动。"
-                + "本机配置与已导入插件不受影响。\r\n\r\n是否继续？";
-            if (!MDialog.Confirm(this, "更新到 v" + _updateRelease.VersionText, confirm, "下载并更新", "取消", MDialogKind.Question))
-                return;
+            // One click means one uninterrupted flow: download, verify, replace,
+            // restart. The user already chose to update by clicking the badge or
+            // the update button, so no further confirmation dialog is shown.
             UpdateRelease release = _updateRelease;
             _updateBusy = true;
             _updatePercent = 0;
@@ -423,26 +406,17 @@ namespace CapsLockLite
             if (error != null || stage == null || !stage.Success)
             {
                 string detail = error ?? (stage != null ? stage.Error : "未知错误");
+                // Keep failures non-modal as well: the status bar reports the reason
+                // and the update badge / about-page button stay available for retry.
                 ShowStatus("下载更新失败：" + detail, MInfoSeverity.Error);
-                MDialog.Tell(this, "更新失败",
-                    "无法下载或校验新版本：\r\n\r\n" + detail + "\r\n\r\n可以稍后重试，或打开发布页手动下载。",
-                    MDialogKind.Warning);
                 return;
             }
-            string ask = "新版本 v" + release.VersionText + " 已下载并校验完成。\r\n\r\n程序将退出并自动替换安装目录 "
-                + System.IO.Path.GetDirectoryName(Application.ExecutablePath)
-                + " 中分发包内的全部随包文件（包括主程序、README、PLUGIN.md、示例插件、interception.dll 与校验文件等）。"
-                + "\r\n\r\n本机配置与已导入插件不受影响。是否现在重启并完成更新？";
-            if (!MDialog.Confirm(this, "重启并完成更新", ask, "立即更新", "稍后", MDialogKind.Question))
-            {
-                ShowStatus("更新包已下载并校验，可稍后再次点击「更新到 v" + release.VersionText + "」或侧栏气泡更新。", MInfoSeverity.Info);
-                return;
-            }
+            // Download and verification succeeded; restart and apply immediately.
+            // There is deliberately no second confirmation dialog here.
             string launchError;
             if (!SelfUpdater.Launch(stage, release.VersionText, out launchError))
             {
                 ShowStatus("无法启动更新：" + launchError, MInfoSeverity.Error);
-                MDialog.Tell(this, "更新失败", launchError, MDialogKind.Warning);
                 return;
             }
             // Exit without waiting for a possibly pending startup-task elevation;
