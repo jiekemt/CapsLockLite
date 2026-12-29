@@ -18,7 +18,10 @@ namespace CapsLockLite
         private Panel _pagePlugins;
         private MListView _pluginList;
         private MCard _pluginListCard;
-        private Label _pluginDirLabel;
+        private MButton _pluginMarketButton;
+        private MSearchBox _pluginSearchBox;
+        private string _pluginSearchQuery = "";
+        private int _pluginTotalCount;
         private Label _pluginCountLabel;
         private Label _pluginHintLabel;
         private MButton _pluginReloadButton;
@@ -55,15 +58,13 @@ namespace CapsLockLite
             _pluginSettingsView = null;
             _pluginSettingsPluginId = "";
             _pluginSettingsOpen = false;
+            _pluginMarketView = null;
 
             if (_pluginTip != null)
             {
                 _pluginTip.Dispose();
                 _pluginTip = null;
             }
-
-            _pluginDirLabel = Theme.MakeLine("", Theme.Caption, Theme.TextTertiary, 0, 0, Theme.S(200));
-            page.Controls.Add(_pluginDirLabel);
 
             _pluginTip = new ToolTip();
 
@@ -76,6 +77,20 @@ namespace CapsLockLite
                 delegate { OpenPluginFolder(); });
             page.Controls.Add(_pluginReloadButton);
             page.Controls.Add(_pluginOpenButton);
+
+            _pluginMarketButton = MakePluginButton("插件市场", MButtonKind.Primary,
+                delegate { OpenPluginMarket(); });
+            page.Controls.Add(_pluginMarketButton);
+
+            _pluginSearchBox = new MSearchBox();
+            _pluginSearchBox.CueText = "搜索插件名称、ID 或作者…";
+            _pluginSearchBox.Text = _pluginSearchQuery;
+            _pluginSearchBox.SearchTextChanged += delegate
+            {
+                _pluginSearchQuery = (_pluginSearchBox.Text ?? "").Trim();
+                RefreshPlugins();
+            };
+            page.Controls.Add(_pluginSearchBox);
 
             _pluginListCard = new MCard();
             _pluginListCard.Padding = new Padding(1);
@@ -90,7 +105,7 @@ namespace CapsLockLite
             _pluginList.HeaderHeight = Theme.S(38);
             _pluginList.MultiSelect = true;
             _pluginList.AllowReorder = true;
-            _pluginList.EmptyText = "还没有插件\r\n把 .cs / .zip 拖进窗口，或右键空白处选择“导入插件…”";
+            _pluginList.EmptyText = "还没有插件\r\n从插件市场安装，或把 .cs / .zip 拖进窗口导入";
             _pluginList.HeaderPainter = delegate(Graphics g, Rectangle r)
             {
                 Theme.Prepare(g);
@@ -132,7 +147,7 @@ namespace CapsLockLite
             page.Controls.Add(_pluginSettingsHost);
 
             _pluginSettingsBack = MakePluginButton("← 返回", MButtonKind.Secondary,
-                delegate { ClosePluginSettings(); });
+                delegate { ClosePluginSecondary(); });
             _pluginSettingsHost.Controls.Add(_pluginSettingsBack);
 
             _pluginSettingsTitle = Theme.MakeLabel("", Theme.Subtitle, Theme.TextPrimary,
@@ -145,6 +160,8 @@ namespace CapsLockLite
 
             _pluginSettingsScroll = new MScrollPanel();
             _pluginSettingsHost.Controls.Add(_pluginSettingsScroll);
+
+            if (_pluginMarketOpen) RestorePluginMarketAfterBuild();
 
             return page;
         }
@@ -178,10 +195,19 @@ namespace CapsLockLite
             _pluginReloadButton.SetBounds(right - reloadW, 0, reloadW, ctrl);
             right -= reloadW + gap;
 
-            int dirLeft = 0;
-            int dirWidth = Math.Max(Theme.S(60), right - dirLeft);
-            _pluginDirLabel.SetBounds(dirLeft, 0, dirWidth, ctrl);
-            if (_pluginTip != null) _pluginTip.SetToolTip(_pluginDirLabel, PluginRuntime.PluginDirectory);
+            int marketW = Math.Max(Theme.S(96), Theme.Measure("插件市场", Theme.BodyStrong).Width + Theme.S(30));
+            _pluginMarketButton.SetBounds(0, 0, marketW, ctrl);
+            int searchLeft = marketW + gap;
+            int searchW = right - searchLeft;
+            if (searchW < Theme.S(72))
+            {
+                _pluginSearchBox.Visible = false;
+            }
+            else
+            {
+                _pluginSearchBox.Visible = true;
+                _pluginSearchBox.SetBounds(searchLeft, 0, searchW, ctrl);
+            }
 
             int footer = Theme.S(22);
             int cardTop = ctrl + Theme.S(12);
@@ -310,8 +336,15 @@ namespace CapsLockLite
             }
 
             List<PluginStatus> ordered = OrderedPlugins();
+            _pluginTotalCount = ordered.Count;
+            List<PluginStatus> visible = new List<PluginStatus>();
+            string query = (_pluginSearchQuery ?? "").Trim();
+            for (int i = 0; i < ordered.Count; i++)
+            {
+                if (query.Length == 0 || PluginMatchesQuery(ordered[i], query)) visible.Add(ordered[i]);
+            }
             List<MListItem> rows = new List<MListItem>();
-            for (int i = 0; i < ordered.Count; i++) rows.Add(new PluginListItem(ordered[i]));
+            for (int i = 0; i < visible.Count; i++) rows.Add(new PluginListItem(visible[i]));
             _pluginList.SetItems(rows);
 
             List<int> restore = new List<int>();
@@ -330,9 +363,33 @@ namespace CapsLockLite
             }
 
             UpdatePluginCount();
-            _pluginDirLabel.Text = "插件目录："
-                + PathDisplay.Shorten(PathDisplay.Friendly(PluginRuntime.PluginDirectory), 56);
             UpdatePluginButtons();
+        }
+
+        private static bool PluginMatchesQuery(PluginStatus plugin, string query)
+        {
+            if (plugin == null) return false;
+            if (ContainsQuery(plugin.Name, query) || ContainsQuery(plugin.Id, query)
+                || ContainsQuery(plugin.Author, query) || ContainsQuery(plugin.Description, query)
+                || ContainsQuery(plugin.Version, query) || ContainsQuery(plugin.FileName, query)
+                || ContainsQuery(plugin.Error, query)) return true;
+            if (plugin.Actions != null)
+            {
+                for (int i = 0; i < plugin.Actions.Count; i++)
+                {
+                    ActionDef action = plugin.Actions[i];
+                    if (action == null) continue;
+                    if (ContainsQuery(action.Name, query) || ContainsQuery(action.Description, query)
+                        || ContainsQuery(action.Id, query)) return true;
+                }
+            }
+            return false;
+        }
+
+        private static bool ContainsQuery(string text, string query)
+        {
+            return !string.IsNullOrEmpty(text) && !string.IsNullOrEmpty(query)
+                && text.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
         private void UpdatePluginButtons()
@@ -353,11 +410,15 @@ namespace CapsLockLite
         private void UpdatePluginCount()
         {
             if (_pluginCountLabel == null) return;
-            int total = _pluginList == null ? 0 : _pluginList.Items.Count;
+            int visible = _pluginList == null ? 0 : _pluginList.Items.Count;
+            int total = _pluginTotalCount;
             int picked = _pluginList == null ? 0 : _pluginList.SelectedCount;
-            _pluginCountLabel.Text = picked > 1
-                ? "已选 " + picked + " 条 · 共 " + total + " 个插件"
-                : "共 " + total + " 个插件";
+            if (picked > 1)
+                _pluginCountLabel.Text = "已选 " + picked + " 条 · 共 " + total + " 个插件";
+            else if (!string.IsNullOrEmpty((_pluginSearchQuery ?? "").Trim()))
+                _pluginCountLabel.Text = "匹配 " + visible + " 条 · 共 " + total + " 个插件";
+            else
+                _pluginCountLabel.Text = "共 " + total + " 个插件";
         }
 
         /// <summary>
@@ -367,7 +428,7 @@ namespace CapsLockLite
         /// </summary>
         private void ShowPluginMenu()
         {
-            if (_pluginSettingsOpen) return;
+            if (_pluginSettingsOpen || _pluginMarketOpen) return;
             List<PluginStatus> selected = SelectedPlugins;
             if (selected.Count == 0) return;
 
@@ -408,9 +469,10 @@ namespace CapsLockLite
         /// </summary>
         private void ShowEmptyPluginMenu()
         {
-            if (_pluginSettingsOpen) return;
+            if (_pluginSettingsOpen || _pluginMarketOpen) return;
 
             MPopupMenu menu = new MPopupMenu();
+            menu.AddItem("打开插件市场", "", delegate { OpenPluginMarket(); }, true);
             menu.AddItem("导入插件…", "", delegate { ImportPlugins(); }, true);
             menu.AddItem("重新加载插件", "F5", delegate { ReloadPlugins(true); }, true);
             menu.AddItem("打开插件目录", "", delegate { OpenPluginFolder(); }, true);
@@ -608,6 +670,7 @@ namespace CapsLockLite
         {
             if (paths == null || paths.Length == 0) return;
             if (_pluginSettingsOpen) ClosePluginSettings();
+            if (_pluginMarketOpen) ClosePluginMarket();
 
             IList<PluginImportResult> results;
             PauseEngine();
@@ -756,6 +819,7 @@ namespace CapsLockLite
         private void ReloadPlugins(bool showStatus)
         {
             if (_pluginSettingsOpen) ClosePluginSettings();
+            if (_pluginMarketOpen) ClosePluginMarket();
 
             PauseEngine();
             try { PluginRuntime.Reload(); }
@@ -782,6 +846,7 @@ namespace CapsLockLite
         private void RemovePlugin()
         {
             if (_pluginSettingsOpen) ClosePluginSettings();
+            if (_pluginMarketOpen) ClosePluginMarket();
 
             List<PluginStatus> selected = SelectedPlugins;
             if (selected.Count == 0) return;
@@ -877,6 +942,17 @@ namespace CapsLockLite
             // untrusted/error rows cannot linger as ghost plugins, and so an active
             // instance is really unloaded before we decide whether a restart is needed.
             PluginRuntime.Reload();
+            for (int i = 0; i < selected.Count; i++)
+            {
+                PluginStatus plugin = selected[i];
+                if (plugin == null || string.IsNullOrEmpty(plugin.Id)) continue;
+                try
+                {
+                    if (string.IsNullOrEmpty(plugin.FilePath) || !File.Exists(plugin.FilePath))
+                        MarketService.RemoveInstallRecord(plugin.Id);
+                }
+                catch { }
+            }
             RefreshPlugins();
             RefreshList();
 
@@ -950,7 +1026,7 @@ namespace CapsLockLite
         private void OpenPluginSettings()
         {
             PluginStatus plugin = SelectedPlugin;
-            if (plugin == null || _pluginSettingsOpen) return;
+            if (plugin == null || _pluginSettingsOpen || _pluginMarketOpen) return;
 
             IPluginWithSettingsSchema schemaProvider = plugin.Instance as IPluginWithSettingsSchema;
             IPluginWithSettings legacyProvider = plugin.Instance as IPluginWithSettings;
@@ -1132,7 +1208,8 @@ namespace CapsLockLite
             if (_pluginListCard != null) _pluginListCard.Visible = visible;
             if (_pluginCountLabel != null) _pluginCountLabel.Visible = visible;
             if (_pluginHintLabel != null) _pluginHintLabel.Visible = visible;
-            if (_pluginDirLabel != null) _pluginDirLabel.Visible = visible;
+            if (_pluginMarketButton != null) _pluginMarketButton.Visible = visible;
+            if (_pluginSearchBox != null) _pluginSearchBox.Visible = visible;
             if (_pluginReloadButton != null) _pluginReloadButton.Visible = visible;
             if (_pluginOpenButton != null) _pluginOpenButton.Visible = visible;
         }

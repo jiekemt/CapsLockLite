@@ -44,7 +44,6 @@ namespace CapsLockLite
         private MWellPanel _aboutNoticeWell;
         private Label _aboutNoticeDot, _aboutNoticeInfo, _aboutNoticeTitle, _aboutNoticeDetail;
         private MButton _aboutUpdateInstallButton;
-        private Label _aboutUpdateFootnote;
         private MCard _aboutSupportCard;
         private Label _aboutSupportTitle, _aboutSupportDesc;
         private MLinkRow _aboutLinkGithub, _aboutLinkGitee, _aboutLinkBilibili;
@@ -172,10 +171,6 @@ namespace CapsLockLite
             _aboutUpdateInstallButton.Click += delegate { BeginUpdateInstall(); };
             _aboutNoticeWell.Controls.Add(_aboutUpdateInstallButton);
 
-            _aboutUpdateFootnote = AboutLine(
-                "更新源优先 Gitee、备用 GitHub；只匿名读取发布信息，不上传数据。", Theme.Caption, Theme.TextTertiary);
-            _aboutUpdateCard.Controls.Add(_aboutUpdateFootnote);
-
             // ---- support card ---------------------------------------------
             _aboutSupportCard = NewCard();
             _aboutCanvas.Controls.Add(_aboutSupportCard);
@@ -253,6 +248,25 @@ namespace CapsLockLite
             line.BackColor = Theme.Stroke;
             line.Height = Theme.S(1);
             return line;
+        }
+
+        /// <summary>
+        /// Re-applies the colours that are stored directly on the About page's plain
+        /// Panels and on its hand-built MDL2 glyph label. Cards, the scroll panel and
+        /// token labels refresh themselves, but these controls bypassed that path; a
+        /// theme switch used to leave the canvas gaps and dividers in the old palette
+        /// until the window was rebuilt by a restart.
+        /// </summary>
+        private void RefreshAboutTheme()
+        {
+            if (_aboutCanvas != null) _aboutCanvas.BackColor = Theme.Background;
+            if (_aboutHeroDivider != null) _aboutHeroDivider.BackColor = Theme.Stroke;
+            if (_aboutUpdateDivider1 != null) _aboutUpdateDivider1.BackColor = Theme.Stroke;
+            if (_aboutUpdateDivider2 != null) _aboutUpdateDivider2.BackColor = Theme.Stroke;
+            if (_aboutUpdateDivider3 != null) _aboutUpdateDivider3.BackColor = Theme.Stroke;
+            if (_aboutCompatDivider != null) _aboutCompatDivider.BackColor = Theme.Stroke;
+            if (_aboutNoticeInfo != null) _aboutNoticeInfo.ForeColor = Theme.Accent;
+            if (_aboutScroll != null) _aboutScroll.BackColor = Theme.Background;
         }
 
         private MLinkRow AddAboutLinkRow(MCard card, BrandMark mark, string title, string subtitle, string url)
@@ -430,8 +444,7 @@ namespace CapsLockLite
             int headerH = AboutUpdateHeaderHeight();
             int row1H = AboutUpdateRowHeight(_updateFrequencyCombo.Height, _aboutFreqTitle.Height, _aboutFreqDesc.Height);
             int row2H = AboutUpdateRowHeight(_updateCheckButton.Height, _aboutCheckTitle.Height, _aboutCheckDesc.Height);
-            return headerH + row1H + row2H + Theme.S(14) + AboutUpdateWellHeight() + Theme.S(12)
-                + _aboutUpdateFootnote.Height + Theme.S(22);
+            return headerH + row1H + row2H + Theme.S(14) + AboutUpdateWellHeight() + Theme.S(14);
         }
 
         private void PositionAboutUpdatePill()
@@ -520,8 +533,6 @@ namespace CapsLockLite
             _aboutNoticeWell.SetBounds(padX, wy, ww, wh);
             LayoutAboutNoticeWell();
 
-            _aboutUpdateFootnote.SetBounds(padX, height - Theme.S(22) - _aboutUpdateFootnote.Height,
-                innerW, _aboutUpdateFootnote.Height);
         }
 
         private int MeasureAboutSupportCard(int width)

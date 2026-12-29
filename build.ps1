@@ -88,3 +88,6 @@ try { & $icacls $out /setintegritylevel Medium | Out-Null } catch { }
 
 $info = Get-Item -LiteralPath $out
 Write-Output ('Built: {0} ({1:N0} bytes)' -f $info.FullName, $info.Length)
+# icacls can leave a non-zero $LASTEXITCODE even when it succeeds; callers such as
+# package.ps1 rely on this script's exit code to know whether the build succeeded.
+exit 0

@@ -160,6 +160,12 @@ namespace CapsLockLite
 
         public static IList<PluginStatus> Plugins { get { return _plugins; } }
 
+        /// <summary>Thread-safe snapshot for background market metadata checks.</summary>
+        internal static PluginStatus[] SnapshotPlugins()
+        {
+            lock (_sync) return _plugins.ToArray();
+        }
+
         public static string PluginDirectory
         {
             get { return Path.Combine(ConfigStore.ConfigDirectory, "plugins"); }
@@ -632,6 +638,286 @@ namespace CapsLockLite
         private static HashSet<string> SnapshotTrustedHashes()
         {
             lock (_sync) return new HashSet<string>(_trustedHashes, StringComparer.OrdinalIgnoreCase);
+        }
+
+        private sealed class MarketSourceBackup
+        {
+            public string Path;
+            public byte[] Bytes;
+        }
+
+        /// <summary>
+        /// Compiles and stages a source file downloaded from the GitHub plugin
+        /// market. The bytes are re-checked against the manifest hash; nothing is
+        /// instantiated before the caller obtains the user's trust decision.
+        /// </summary>
+        internal static PluginImportResult PrepareMarketImport(string sourceFile, string expectedSha256)
+        {
+            if (!ConfigStore.IsConfigDirectoryPrivate)
+                return ImportFailed("插件市场", "配置目录可被其他用户写入，已拒绝导入。请修复目录权限。");
+            if (string.IsNullOrEmpty(expectedSha256) || !IsHexHash(expectedSha256))
+                return ImportFailed("插件市场", "插件市场清单的 SHA-256 无效。");
+            if (string.IsNullOrEmpty(sourceFile) || !File.Exists(sourceFile))
+                return ImportFailed("插件市场", "下载的插件源码不存在。");
+            string actual;
+            try { actual = ComputeHash(sourceFile); }
+            catch (Exception ex)
+            {
+                return ImportFailed("插件市场", "读取下载的插件源码失败：" + Describe(ex));
+            }
+            if (!string.Equals(actual, expectedSha256, StringComparison.OrdinalIgnoreCase))
+                return ImportFailed("插件市场", "插件源码 SHA-256 与市场清单不一致。");
+            IList<PluginImportResult> results = ImportPaths(new string[] { sourceFile });
+            if (results == null || results.Count == 0)
+                return ImportFailed("插件市场", "插件源码未能进入暂存区。");
+            if (results.Count != 1 || !results[0].Imported)
+            {
+                PluginImportResult failed = results[0] ?? ImportFailed("插件市场", "插件源码未能通过编译检查。");
+                DiscardImports(results);
+                return failed;
+            }
+            PluginImportResult prepared = results[0];
+            if (!string.Equals(prepared.Hash, expectedSha256, StringComparison.OrdinalIgnoreCase))
+            {
+                DiscardImports(results);
+                return ImportFailed("插件市场", "暂存后的插件源码哈希与市场清单不一致。");
+            }
+            return prepared;
+        }
+
+        /// <summary>
+        /// Installs or updates one plugin from a prepared market source. Existing
+        /// source files for the same plugin id and the trust store are backed up
+        /// before anything changes. Loading must produce the expected plugin id,
+        /// version and hash; otherwise the old source and trust state are restored
+        /// and the old plugin is reloaded. Plugin-owned data files are never touched.
+        /// </summary>
+        internal static bool ApplyMarketImport(PluginImportResult prepared, string expectedPluginId,
+            string expectedVersion, out string error)
+        {
+            error = "";
+            if (!ConfigStore.IsConfigDirectoryPrivate)
+            {
+                error = "配置目录可被其他用户写入，已拒绝安装。请修复目录权限。";
+                if (prepared != null) DiscardImports(new PluginImportResult[] { prepared });
+                return false;
+            }
+            if (prepared == null || !prepared.Imported || string.IsNullOrEmpty(prepared.StagedPath)
+                || !File.Exists(prepared.StagedPath) || !IsHexHash(prepared.Hash))
+            {
+                error = "插件源码暂存已失效，请重新下载。";
+                if (prepared != null) DiscardImports(new PluginImportResult[] { prepared });
+                return false;
+            }
+            if (!IsValidPluginId(expectedPluginId) || string.IsNullOrEmpty(expectedVersion))
+            {
+                error = "市场插件的 Id 或版本无效。";
+                DiscardImports(new PluginImportResult[] { prepared });
+                return false;
+            }
+
+            HashSet<string> oldTrust = SnapshotTrustedHashes();
+            List<MarketSourceBackup> backups = new List<MarketSourceBackup>();
+            try
+            {
+                CaptureMarketSourceBackups(expectedPluginId, backups);
+                for (int i = 0; i < backups.Count; i++)
+                {
+                    if (File.Exists(backups[i].Path)) File.Delete(backups[i].Path);
+                }
+            }
+            catch (Exception ex)
+            {
+                RestoreMarketSourceBackups(backups);
+                DiscardImports(new PluginImportResult[] { prepared });
+                error = "备份现有插件失败，未安装新版本：" + Describe(ex);
+                return false;
+            }
+
+            HashSet<string> nextTrust = new HashSet<string>(oldTrust, StringComparer.OrdinalIgnoreCase);
+            nextTrust.Add(prepared.Hash);
+            if (!SaveTrustStore(nextTrust))
+            {
+                RestoreMarketSourceBackups(backups);
+                DiscardImports(new PluginImportResult[] { prepared });
+                error = "保存插件信任库失败，未安装新版本。";
+                return false;
+            }
+            ApplyTrustedHashes(nextTrust);
+
+            try
+            {
+                Reload();
+                PluginStatus loaded = FindMarketLoaded(expectedPluginId, prepared.Hash);
+                if (loaded == null || !loaded.IsLoaded)
+                {
+                    string detail = loaded != null && !string.IsNullOrEmpty(loaded.Error) ? loaded.Error : "插件未能加载";
+                    throw new InvalidOperationException(detail);
+                }
+                if (!string.Equals(loaded.Version ?? "", expectedVersion, StringComparison.Ordinal))
+                    throw new InvalidOperationException("加载后的插件版本 " + (loaded.Version ?? "")
+                        + " 与市场版本 " + expectedVersion + " 不一致");
+                prepared.Trusted = true;
+                prepared.Loaded = true;
+                prepared.FilePath = loaded.FilePath;
+                prepared.Error = "";
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = "安装插件失败：" + Describe(ex);
+                RollbackMarketImport(expectedPluginId, prepared, oldTrust, backups);
+                return false;
+            }
+        }
+
+        private static PluginStatus FindMarketLoaded(string pluginId, string hash)
+        {
+            PluginStatus[] snapshot;
+            lock (_sync) snapshot = _plugins.ToArray();
+            PluginStatus matched = null;
+            for (int i = 0; i < snapshot.Length; i++)
+            {
+                PluginStatus status = snapshot[i];
+                if (status == null) continue;
+                if (!string.Equals(status.Id, pluginId, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!string.Equals(status.Hash, hash, StringComparison.OrdinalIgnoreCase)) continue;
+                matched = status;
+                if (status.IsLoaded) return status;
+            }
+            return matched;
+        }
+
+        private static void CaptureMarketSourceBackups(string pluginId, List<MarketSourceBackup> backups)
+        {
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            PluginStatus[] snapshot;
+            lock (_sync) snapshot = _plugins.ToArray();
+            for (int i = 0; i < snapshot.Length; i++)
+            {
+                PluginStatus status = snapshot[i];
+                if (status == null || string.IsNullOrEmpty(status.FilePath)) continue;
+                if (!string.Equals(status.Id, pluginId, StringComparison.OrdinalIgnoreCase)) continue;
+                AddMarketSourceBackup(status.FilePath, backups, seen);
+            }
+            string folder = FolderOfId(pluginId);
+            try
+            {
+                if (Directory.Exists(folder))
+                {
+                    FileAttributes folderAttributes = File.GetAttributes(folder);
+                    if ((folderAttributes & FileAttributes.ReparsePoint) == 0)
+                    {
+                        string[] siblings = Directory.GetFiles(folder, "*.cs", SearchOption.TopDirectoryOnly);
+                        for (int i = 0; i < siblings.Length; i++) AddMarketSourceBackup(siblings[i], backups, seen);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                throw new IOException("无法读取现有插件目录：" + Describe(ex));
+            }
+        }
+
+        private static void AddMarketSourceBackup(string path, List<MarketSourceBackup> backups, HashSet<string> seen)
+        {
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return;
+            string full = Path.GetFullPath(path);
+            if (!seen.Add(full)) return;
+            if (!IsUnderPluginRoot(full)) return;
+            FileAttributes attributes = File.GetAttributes(full);
+            if ((attributes & FileAttributes.ReparsePoint) != 0) return;
+            FileInfo info = new FileInfo(full);
+            if (info.Length > MaxPluginSourceBytes)
+                throw new IOException("现有插件源文件超过大小上限，无法安全备份：" + info.Name);
+            MarketSourceBackup backup = new MarketSourceBackup();
+            backup.Path = full;
+            backup.Bytes = File.ReadAllBytes(full);
+            backups.Add(backup);
+        }
+
+        private static void RestoreMarketSourceBackups(List<MarketSourceBackup> backups)
+        {
+            if (backups == null) return;
+            for (int i = 0; i < backups.Count; i++)
+            {
+                MarketSourceBackup backup = backups[i];
+                try
+                {
+                    string folder = Path.GetDirectoryName(backup.Path);
+                    if (!string.IsNullOrEmpty(folder)) Directory.CreateDirectory(folder);
+                    File.WriteAllBytes(backup.Path, backup.Bytes);
+                }
+                catch (Exception ex)
+                {
+                    ConfigStore.Log("恢复插件市场旧源文件失败：" + backup.Path + " - " + Describe(ex));
+                }
+            }
+        }
+
+        private static void RollbackMarketImport(string pluginId, PluginImportResult prepared,
+            HashSet<string> oldTrust, List<MarketSourceBackup> backups)
+        {
+            try
+            {
+                string folder = FolderOfId(pluginId);
+                HashSet<string> backupPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                if (backups != null)
+                {
+                    for (int i = 0; i < backups.Count; i++) backupPaths.Add(Path.GetFullPath(backups[i].Path));
+                }
+                HashSet<string> newHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                if (prepared != null && !string.IsNullOrEmpty(prepared.Hash)) newHashes.Add(prepared.Hash);
+                try
+                {
+                    if (Directory.Exists(folder))
+                    {
+                        FileAttributes folderAttributes = File.GetAttributes(folder);
+                        if ((folderAttributes & FileAttributes.ReparsePoint) == 0)
+                        {
+                            string[] siblings = Directory.GetFiles(folder, "*.cs", SearchOption.TopDirectoryOnly);
+                            for (int i = 0; i < siblings.Length; i++)
+                            {
+                                string full = Path.GetFullPath(siblings[i]);
+                                if ((File.GetAttributes(full) & FileAttributes.ReparsePoint) != 0) continue;
+                                bool isNew = !backupPaths.Contains(full);
+                                if (!isNew)
+                                {
+                                    try { isNew = newHashes.Contains(ComputeHash(full)); } catch { }
+                                }
+                                if (isNew) TryDelete(full);
+                            }
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    ConfigStore.Log("清理失败的插件市场安装残留失败：" + pluginId + " - " + Describe(ex));
+                }
+                RestoreMarketSourceBackups(backups);
+                if (prepared != null && !string.IsNullOrEmpty(prepared.StagedPath)) TryDelete(prepared.StagedPath);
+                if (prepared != null) DiscardImports(new PluginImportResult[] { prepared });
+                try
+                {
+                    if (Directory.Exists(folder) && Directory.GetFileSystemEntries(folder).Length == 0)
+                        Directory.Delete(folder);
+                }
+                catch { }
+            }
+            catch (Exception ex)
+            {
+                ConfigStore.Log("回滚插件市场源文件失败：" + Describe(ex));
+            }
+            try
+            {
+                if (!SaveTrustStore(oldTrust)) ConfigStore.Log("回滚插件市场信任库失败。");
+                ApplyTrustedHashes(oldTrust);
+                Reload();
+            }
+            catch (Exception ex)
+            {
+                ConfigStore.Log("回滚后重新加载插件失败：" + Describe(ex));
+            }
         }
 
         /// <summary>True when this exact content hash currently has a trust record.</summary>

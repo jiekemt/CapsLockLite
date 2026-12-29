@@ -22,16 +22,17 @@
 - 资产至少包含 `CapsLockLite-vX.Y.Z-win64.zip`（zip 根目录有 `CapsLockLite.exe` 与 `interception.dll`）、`SHA256SUMS.txt`（其中包含该 win64 zip 的 SHA-256）和 `update.json`（手写的更新概括，见下一节），两边的文件内容、校验值与 `update.json` 必须一致；
 - 完整更新说明写在 Release body，并在客户端的更新确认框中显示；侧栏气泡和关于页提示条只使用 `update.json` 的简短概括；
 - 客户端读取两边 Release API 中版本较高的正式版，下载时 Gitee 优先、GitHub 备用，每个源都用同版本 `SHA256SUMS.txt` 校验并核对包内 exe 的文件版本；缺资产、校验失败或版本不一致的源会被跳过；
+- 自动更新会递归收集 win64 包解压后的全部文件并计算 SHA-256，写入辅助更新清单后替换安装目录中的同名相对路径文件（包括 README、PLUGIN、LICENSE、示例插件与校验文件等）。目标文件先备份到临时目录，替换失败或新程序启动后立即异常退出时整批回滚；`%APPDATA%\CapsLockLite` 下的配置与已导入插件不受影响，不在新包内的安装目录文件不会被删除；
 - 自动更新首次可用需要在客户端带有 `UpdateService` / `SelfUpdater` 的版本发布之后（旧版本没有更新检查代码）。
 
 ### update.json（手写更新概括清单）
 
-每次建立正式版都要在仓库根目录编写一份 `update.json`（可复制 `update.example.json` 修改；UTF-8 编码），由 `package.ps1` 校验后复制到 `dist\update.json`，并作为 GitHub 与 Gitee Release 的资产一起上传。当前仓库只保留 `update.example.json` 示例，正式发布前需要按目标版本写入 `update.json`。
+每次建立正式版都要在仓库根目录编写一份 `update.json`（可复制 `update.example.json` 修改；UTF-8 编码），由 `package.ps1` 校验后复制到 `dist\update.json`，并作为 GitHub 与 Gitee Release 的资产一起上传。`update.example.json` 是模板；正式发布前需要按目标版本同步更新根目录的 `update.json`。
 
 ```json
 {
-  "version": "1.32.0",
-  "summary": "自动更新、新版关于页与支持作者。"
+  "version": "1.33.0",
+  "summary": "新增插件市场，支持缓存优先刷新与插件安装更新；修复主题与图标显示。"
 }
 ```
 

@@ -582,6 +582,35 @@ namespace CapsLockLite
             };
             y = AddRow(card, "记录宏运行日志", "将宏运行的耗时、慢步骤和点击统计写入日志；默认关闭。", _macroLogToggle, y);
 
+            _marketAutoUpdateToggle = new MToggle();
+            _marketAutoUpdateToggle.Size = new Size(Theme.S(40), Theme.S(20));
+            _marketAutoUpdateToggle.CheckedChanged += delegate
+            {
+                if (_syncing) return;
+                bool requested = _marketAutoUpdateToggle.Checked;
+                if (requested && !_settings.AutoUpdateMarketPlugins)
+                {
+                    string warning = "开启后，CapsLock Lite 会自动下载、校验并信任你已通过插件市场安装的插件新版本，不再逐次确认。\r\n\r\n"
+                        + "它不会自动安装新插件，也不会修改手动导入的插件；但新版本代码仍以当前用户权限运行且没有沙箱。\r\n\r\n是否开启自动更新？";
+                    if (!MDialog.Confirm(this, "自动更新市场插件", warning, "开启自动更新", "取消", MDialogKind.Warning))
+                    {
+                        _syncing = true;
+                        try { _marketAutoUpdateToggle.Checked = false; }
+                        finally { _syncing = false; }
+                        return;
+                    }
+                }
+                _settings.AutoUpdateMarketPlugins = requested;
+                if (!requested) _marketAutoUpdateQueue = null;
+                SaveQuiet();
+                if (requested)
+                {
+                    _marketAutoUpdateAttempted = false;
+                    ScheduleMarketAutoUpdateCheck();
+                }
+            };
+            y = AddRow(card, "自动更新市场插件", "仅自动更新从插件市场安装且受信任的插件；开启后无需逐次确认即可信任新版本，不自动安装新插件，也不修改手动导入的插件。", _marketAutoUpdateToggle, y);
+
             Label pathTitle = Theme.MakeLine("配置文件", Theme.BodyStrong, Theme.TextPrimary,
                 Theme.S(18), y + Theme.S(RowPadTop), Theme.S(300));
             card.Controls.Add(pathTitle);
@@ -715,6 +744,7 @@ namespace CapsLockLite
                 if (_startupToggle != null) _startupToggle.Checked = _settings.RunAtStartup;
                 if (_minimizedToggle != null) _minimizedToggle.Checked = _settings.StartMinimized;
                 if (_macroLogToggle != null) _macroLogToggle.Checked = _settings.MacroRunLog;
+                if (_marketAutoUpdateToggle != null) _marketAutoUpdateToggle.Checked = _settings.AutoUpdateMarketPlugins;
                 if (_tapCombo != null)
                 {
                     if (_settings.TapAction == "esc") _tapCombo.SelectedIndex = 1;

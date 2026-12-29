@@ -304,6 +304,10 @@ namespace CapsLockLite
         public bool RunAtStartup { get; set; }
         public bool StartMinimized { get; set; }
         public bool MacroRunLog { get; set; }
+        /// <summary>When true, updates for plugins installed through the market are
+        /// downloaded, verified and trusted automatically. New installs and local
+        /// imports always stay manual.</summary>
+        public bool AutoUpdateMarketPlugins { get; set; }
         /// <summary>Legacy two-theme switch. Kept as a synchronised mirror so an
         /// older build can still read the config; ThemeId is authoritative.</summary>
         public bool DarkMode { get; set; }
@@ -359,11 +363,12 @@ namespace CapsLockLite
 
         public AppSettings()
         {
-            ConfigVersion = 8;
+            ConfigVersion = 9;
             Enabled = true;
             RunAtStartup = false;
             StartMinimized = false;
             MacroRunLog = false;
+            AutoUpdateMarketPlugins = false;
             DarkMode = false;
             // Deliberately null here: JavaScriptSerializer runs this constructor
             // before reading a legacy file. CreateDefault/Normalize choose a name.

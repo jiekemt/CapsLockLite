@@ -50,16 +50,25 @@ namespace CapsLockLite
         public string PartialError;
     }
 
+    internal sealed class UpdateFileEntry
+    {
+        public string RelativePath;
+        public string StagedPath;
+        public string Sha256;
+    }
+
     internal sealed class UpdateStageResult
     {
         public bool Success;
         public string StagingDirectory;
+        public string PackageDirectory;
         public string ExePath;
         public string InterceptionDllPath;
         public string Sha256;
         public string ExeSha256;
         public string SourceId;
         public string Error;
+        public List<UpdateFileEntry> Files = new List<UpdateFileEntry>();
     }
 
     /// <summary>
@@ -485,8 +494,12 @@ namespace CapsLockLite
                         Version packageVersion = new Version(vi.FileMajorPart, vi.FileMinorPart, vi.FileBuildPart);
                         if (release.ParsedVersion != null && packageVersion != release.ParsedVersion)
                             throw new InvalidDataException("更新包内程序版本 " + packageVersion + " 与目标版本 " + release.ParsedVersion + " 不一致");
+                        List<UpdateFileEntry> packageFiles = SelfUpdater.CollectPackageFiles(extractDir);
+                        if (packageFiles.Count == 0) throw new InvalidDataException("更新包里没有可替换的文件");
                         result.Success = true;
                         result.StagingDirectory = attemptDir;
+                        result.PackageDirectory = extractDir;
+                        result.Files = packageFiles;
                         result.ExePath = exe;
                         string dll = Path.Combine(extractDir, InterceptionDllName);
                         result.InterceptionDllPath = File.Exists(dll) ? dll : null;

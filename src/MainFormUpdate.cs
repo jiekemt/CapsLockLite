@@ -380,8 +380,8 @@ namespace CapsLockLite
             string notes = TrimNotes(_updateRelease.Notes, 800);
             string confirm = "发现新版本 v" + _updateRelease.VersionText + "（当前版本 v" + AppInfo.Version + "）。"
                 + (notes.Length > 0 ? "\r\n\r\n更新说明：\r\n" + notes : "")
-                + "\r\n\r\n将下载安装包并校验 SHA-256，完成后程序会自动退出、替换当前程序并重新启动。"
-                + "配置与已导入插件不受影响。\r\n\r\n是否继续？";
+                + "\r\n\r\n将下载安装包并校验 SHA-256，完成后程序会自动退出、替换安装目录中的主程序与分发包内全部随包文件并重新启动。"
+                + "本机配置与已导入插件不受影响。\r\n\r\n是否继续？";
             if (!MDialog.Confirm(this, "更新到 v" + _updateRelease.VersionText, confirm, "下载并更新", "取消", MDialogKind.Question))
                 return;
             UpdateRelease release = _updateRelease;
@@ -429,9 +429,10 @@ namespace CapsLockLite
                     MDialogKind.Warning);
                 return;
             }
-            string ask = "新版本 v" + release.VersionText + " 已下载并校验完成。\r\n\r\n程序将退出并自动替换：\r\n"
-                + Application.ExecutablePath
-                + "\r\n\r\n更新后配置与插件不受影响。是否现在重启并完成更新？";
+            string ask = "新版本 v" + release.VersionText + " 已下载并校验完成。\r\n\r\n程序将退出并自动替换安装目录 "
+                + System.IO.Path.GetDirectoryName(Application.ExecutablePath)
+                + " 中分发包内的全部随包文件（包括主程序、README、PLUGIN.md、示例插件、interception.dll 与校验文件等）。"
+                + "\r\n\r\n本机配置与已导入插件不受影响。是否现在重启并完成更新？";
             if (!MDialog.Confirm(this, "重启并完成更新", ask, "立即更新", "稍后", MDialogKind.Question))
             {
                 ShowStatus("更新包已下载并校验，可稍后再次点击「更新到 v" + release.VersionText + "」或侧栏气泡更新。", MInfoSeverity.Info);

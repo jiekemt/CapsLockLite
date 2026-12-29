@@ -103,6 +103,7 @@ namespace CapsLockLite
         private MToggle _startupToggle;
         private MToggle _minimizedToggle;
         private MToggle _macroLogToggle;
+        private MToggle _marketAutoUpdateToggle;
         private MComboBox _tapCombo;
         private MComboBox _inputBackend;
         // Driver install row: the app downloads and runs the Interception installer
@@ -1872,6 +1873,7 @@ namespace CapsLockLite
                     if (_pageAbout != null)
                     {
                         _pageAbout.BackColor = Theme.Background;
+                        RefreshAboutTheme();
                     }
                     if (_keyboardHost != null)
                     {
@@ -1975,11 +1977,12 @@ namespace CapsLockLite
             // Backspace mirrors the "← 返回" button while a plugin settings page is
             // open. Text editors, number boxes and key-capture fields keep the key
             // for editing; everywhere else it returns to the plugin list.
-            if (keyData == Keys.Back && _currentPage == "plugins" && _pluginSettingsOpen
+            if (keyData == Keys.Back && _currentPage == "plugins" && (_pluginSettingsOpen || _pluginMarketOpen)
                 && PluginSettingsKeyboard.ShouldReturnFromPluginSettings(
-                    keyData, _currentPage, _pluginSettingsOpen, PluginSettingsKeyboard.FocusedControl()))
+                    keyData, _currentPage, _pluginSettingsOpen || _pluginMarketOpen,
+                    PluginSettingsKeyboard.FocusedControl()))
             {
-                ClosePluginSettings();
+                ClosePluginSecondary();
                 return true;
             }
             if ((keyData & Keys.Control) == Keys.Control)
@@ -2440,6 +2443,7 @@ namespace CapsLockLite
                 }
                 HandleDemo();
                 ScheduleStartupUpdateCheck();
+                ScheduleMarketAutoUpdateCheck();
                 _windowSizeReady = string.IsNullOrEmpty(_demo);
             }
 
@@ -2897,6 +2901,7 @@ namespace CapsLockLite
                 if (disposing)
                 {
                     DisposeUpdateResources();
+                    DisposePluginMarketResources();
                     if (_navIndicatorAnim != null)
                     {
                         _navIndicatorAnim.Cancel();
@@ -2962,6 +2967,11 @@ namespace CapsLockLite
                         _engine = null;
                     }
                     // Flush debounced settings text while plugin instances are still alive.
+                    if (_pluginMarketOpen)
+                    {
+                        try { ClosePluginMarket(); }
+                        catch (Exception ex) { ConfigStore.Log("退出时关闭插件市场失败：" + ex.Message); }
+                    }
                     if (_pluginSettingsOpen)
                     {
                         try { ClosePluginSettings(); }

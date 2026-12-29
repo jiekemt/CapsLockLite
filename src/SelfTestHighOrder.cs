@@ -126,7 +126,7 @@ namespace CapsLockLite
 
         private static void TestHighOrderDataAndImport()
         {
-            Check("config schema version is 8", ConfigStore.CreateDefault().ConfigVersion == 8,
+            Check("config schema version is 9", ConfigStore.CreateDefault().ConfigVersion == 9,
                 "version=" + ConfigStore.CreateDefault().ConfigVersion);
 
             Macro high = NewHighMacro("高级测试", "high-original");
@@ -225,7 +225,7 @@ namespace CapsLockLite
                 AppSettings restored = ConfigStore.Import(configPath);
                 Macro cfg = MacroLibrary.FindById(restored.Macros, "config-high");
                 Check("config export/import preserves high-order macros and schema version 8",
-                    restored.ConfigVersion == 8 && cfg != null && cfg.IsHighOrder && cfg.StepCount == 3
+                    restored.ConfigVersion == 9 && cfg != null && cfg.IsHighOrder && cfg.StepCount == 3
                     && cfg.PressSteps.Count == 1 && cfg.HoldSteps.Count == 1 && cfg.ReleaseSteps.Count == 1, "");
             }
             finally { try { File.Delete(configPath); } catch { } }

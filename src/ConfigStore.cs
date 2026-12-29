@@ -522,7 +522,7 @@ namespace CapsLockLite
         public static void Normalize(AppSettings settings)
         {
             if (settings.ConfigVersion < 2) MigrateToVersion2(settings);
-            settings.ConfigVersion = 8;
+            settings.ConfigVersion = 9;
             // One-time migration from the old bool: legacy files have no ThemeId
             // and keep their approved dark/light choice. New writes always carry
             // the named theme, and DarkMode remains a derived compatibility mirror.

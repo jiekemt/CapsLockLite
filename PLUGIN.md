@@ -86,6 +86,21 @@ plugins\
 - 单个源文件上限 512 KB，压缩包最多扫描 500 个条目、解压总量上限 16 MB；包内路径会被压平，只保留文件名。
 - 一次导入多个插件时，各自独立成败；拒绝信任时所有待启用文件都会被删除。
 
+### 3.1.1 插件市场（可选发布渠道）
+
+插件仍可手动导入 `.cs` / `.zip`，也可以发布到 CapsLock Lite 插件市场供用户浏览、安装和更新。市场仓库固定为 [jiekemt/CapsLockLite-Plugins](https://github.com/jiekemt/CapsLockLite-Plugins)，其 `plugins.json` 记录过审插件的名称、GitHub 仓库链接与 UTC 收录时间 `added_at`，不保存插件版本或元数据。
+
+发布到市场的插件仓库需要：
+
+- 仓库名符合 `capslocklite-plugin-<slug>`，并添加 `capslocklite-plugin` / `capslocklite` 主题；
+- 根目录包含 `plugin.cs`（仍是单文件 C# 5 插件）、`plugin.json`、`README.md`、`LICENSE`，可选 `icon.png`；
+- 每个版本发布与 `plugin.json.version` 一致的 `vX.Y.Z` tag 和正式 GitHub Release；
+- `plugin.json` 记录 `id`、`name`、`version`、`author`、`description`、`license`、`min_host_version`、`source_sha256`，有图标时另记 `icon_sha256`。
+
+客户端会从插件自己的 GitHub 仓库读取 Star 数、最新 Release 与该 tag 下的清单、源码和图标；图标要求 1:1 PNG、48–512px、不超过 256 KiB，缺失或无效时使用审核名称首字符绘制。市场插件与手动导入插件共用同一套信任库、独立 STA 调度和插件目录规则；市场安装/更新默认要求用户确认新哈希，也允许用户在设置中显式开启自动更新。没有沙箱及 C# 5 的限制仍然适用。
+
+完整约定、命名、申报、审查与更新规则见 [CapsLockLite-Plugins 文档](https://github.com/jiekemt/CapsLockLite-Plugins)；最小模板见 [examples/plugin-template](https://github.com/jiekemt/CapsLockLite-Plugins/tree/main/examples/plugin-template)。市场不逐版本修改名单：插件仓库发布新 Release 后，客户端会直接发现新版本。
+
 ### 3.2 加载与编译
 
 插件在以下时机加载：**启动时**、**导入并确认信任后**、**点击右上角「重新加载」时**。每次加载都会重新编译所有**已信任**插件：
