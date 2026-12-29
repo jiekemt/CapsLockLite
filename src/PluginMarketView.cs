@@ -35,6 +35,7 @@ namespace CapsLockLite
         private string _query = "";
         private MarketSortField _sortField = MarketSortField.ListedAt;
         private bool _sortDescending = true;
+        private bool _showInstalledOnly;
         private bool _settingFilter;
         private string _notice = "";
         private bool _noticeError;
@@ -74,6 +75,17 @@ namespace CapsLockLite
         {
             get { return _sortDescending; }
             set { _sortDescending = value; ApplyFilter(); }
+        }
+
+        public bool ShowInstalledOnly
+        {
+            get { return _showInstalledOnly; }
+            set
+            {
+                if (_showInstalledOnly == value) return;
+                _showInstalledOnly = value;
+                ApplyFilter();
+            }
         }
 
         public PluginMarketView()
@@ -164,6 +176,9 @@ namespace CapsLockLite
         private void ShowSortMenu()
         {
             MPopupMenu menu = new MPopupMenu();
+            menu.AddItem("显示全部", "", !_showInstalledOnly, delegate { SetShowInstalledOnly(false); });
+            menu.AddItem("显示已安装插件", "", _showInstalledOnly, delegate { SetShowInstalledOnly(true); });
+            menu.AddSeparator();
             menu.AddItem("按更新时间排序", "", _sortField == MarketSortField.UpdatedAt,
                 delegate { SetSort(MarketSortField.UpdatedAt, _sortDescending); });
             menu.AddItem("按 Star 数量排序", "", _sortField == MarketSortField.Stars,
@@ -174,6 +189,14 @@ namespace CapsLockLite
             menu.AddItem("升序", "", !_sortDescending, delegate { SetSort(_sortField, false); });
             menu.AddItem("降序", "", _sortDescending, delegate { SetSort(_sortField, true); });
             menu.ShowBelow(_filterButton, true);
+        }
+
+        private void SetShowInstalledOnly(bool showInstalledOnly)
+        {
+            if (_showInstalledOnly == showInstalledOnly) return;
+            _showInstalledOnly = showInstalledOnly;
+            ApplyFilter();
+            RaiseFilterChanged();
         }
 
         private void SetSort(MarketSortField field, bool descending)
@@ -303,11 +326,44 @@ namespace CapsLockLite
             for (int i = 0; i < _rows.Count; i++)
             {
                 MarketPluginInfo info = _rows[i].Info;
-                _rows[i].MatchesFilter = query.Length == 0 || Matches(info, query);
+                _rows[i].MatchesFilter = MatchesFilter(info, query, _showInstalledOnly);
                 _rows[i].Visible = _rows[i].MatchesFilter;
             }
             UpdateEmptyState();
             LayoutNow();
+        }
+
+        /// <summary>
+        /// Whether a market row represents a plugin that is already installed locally.
+        /// LocalConflict covers the existing manually installed plugins; Reinstall,
+        /// LocalNewer and UpdateAvailable still have a real installed copy; transient
+        /// Downloading/Installing rows stay visible so the action can finish.
+        /// </summary>
+        internal static bool IsInstalledForFilter(MarketPluginInfo info)
+        {
+            if (info == null) return false;
+            if (info.InstalledLocally) return true;
+            switch (info.State)
+            {
+                case MarketInstallState.Installed:
+                case MarketInstallState.UpdateAvailable:
+                case MarketInstallState.Reinstall:
+                case MarketInstallState.LocalNewer:
+                case MarketInstallState.LocalConflict:
+                case MarketInstallState.Downloading:
+                case MarketInstallState.Installing:
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        internal static bool MatchesFilter(MarketPluginInfo info, string query, bool showInstalledOnly)
+        {
+            if (info == null || info.Entry == null) return false;
+            if (showInstalledOnly && !IsInstalledForFilter(info)) return false;
+            string trimmed = (query ?? "").Trim();
+            return trimmed.Length == 0 || Matches(info, trimmed);
         }
 
         private static bool Matches(MarketPluginInfo info, string query)
@@ -346,12 +402,16 @@ namespace CapsLockLite
             if (_loading && _plugins.Count == 0) _emptyLabel.Text = "正在读取插件市场…";
             else if (_catalogFailed) _emptyLabel.Text = "暂无可显示的插件。";
             else if (_plugins.Count == 0) _emptyLabel.Text = "市场还没有收录插件。";
+            else if (_showInstalledOnly && (_query ?? "").Trim().Length > 0) _emptyLabel.Text = "没有匹配的已安装插件。";
+            else if (_showInstalledOnly) _emptyLabel.Text = "当前没有已安装的插件。";
             else _emptyLabel.Text = "没有匹配的插件。";
         }
 
         public void RefreshStates()
         {
             for (int i = 0; i < _rows.Count; i++) _rows[i].RefreshState();
+            // Installing/uninstalling changes whether a row belongs to the installed-only view.
+            ApplyFilter();
             Invalidate(true);
         }
 

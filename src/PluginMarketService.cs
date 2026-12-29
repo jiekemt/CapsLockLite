@@ -89,6 +89,7 @@ namespace CapsLockLite
         public bool ReleaseFromCache { get; set; }
         public bool ManifestFromCache { get; set; }
         public MarketInstallState State { get; set; }
+        public bool InstalledLocally { get; set; }
         public string ActionNote { get; set; }
 
         public MarketPluginInfo()
@@ -909,6 +910,11 @@ namespace CapsLockLite
                     if (info.State != MarketInstallState.NoRelease) info.State = MarketInstallState.Unavailable;
                     continue;
                 }
+                PluginStatus existing = FindRuntimePlugin(runtime, info.Manifest.Id);
+                // Independent of the displayed market state: a local plugin with this Id
+                // still counts as installed for the market "show installed only" filter,
+                // even when the listing cannot be updated on this host version.
+                info.InstalledLocally = existing != null && existing.FileExists;
                 Version minimum;
                 if (!hostParsed || !Version.TryParse(info.Manifest.MinHostVersion, out minimum) || host < minimum)
                 {
@@ -916,7 +922,6 @@ namespace CapsLockLite
                     info.ActionNote = "需要 CapsLock Lite " + info.Manifest.MinHostVersion + " 或更高版本";
                     continue;
                 }
-                PluginStatus existing = FindRuntimePlugin(runtime, info.Manifest.Id);
                 MarketInstallRecord record = GetInstallRecord(info.Manifest.Id);
                 if (record != null && !string.Equals(record.Repo, info.Entry.FullName, StringComparison.OrdinalIgnoreCase))
                 {

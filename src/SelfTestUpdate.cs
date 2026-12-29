@@ -207,7 +207,7 @@ namespace CapsLockLite
 
                 UpdateService.TestFetcher = delegate(string url)
                 {
-                    if (url == UpdateService.GiteeReleasesApi) return "[" + GiteeFixture("v1.33.1", "current", false, true) + "]";
+                    if (url == UpdateService.GiteeReleasesApi) return "[" + GiteeFixture("v1.33.2", "current", false, true) + "]";
                     throw new InvalidOperationException("GitHub unavailable");
                 };
                 UpdateCheckResult current = UpdateService.CheckLatest();
@@ -886,6 +886,54 @@ namespace CapsLockLite
                 byId.Count == 4 && ReferenceEquals(byId[0], b) && ReferenceEquals(byId[1], a), "count=" + byId.Count);
         }
 
+        private static MarketPluginInfo MarketFilterTestInfo(string name, MarketInstallState state, bool installedLocally)
+        {
+            MarketRegistryEntry entry = new MarketRegistryEntry();
+            entry.Name = name;
+            entry.Owner = "acme";
+            entry.RepoName = "capslocklite-plugin-" + name.ToLowerInvariant();
+            entry.Repo = "https://github.com/acme/" + entry.RepoName;
+            MarketPluginInfo info = new MarketPluginInfo();
+            info.Entry = entry;
+            info.State = state;
+            info.InstalledLocally = installedLocally;
+            return info;
+        }
+
+        private static void TestMarketInstalledFilter()
+        {
+            List<MarketPluginInfo> list = new List<MarketPluginInfo>();
+            list.Add(MarketFilterTestInfo("Avail", MarketInstallState.Available, false));
+            list.Add(MarketFilterTestInfo("Untrusted", MarketInstallState.HostTooOld, false));
+            list.Add(MarketFilterTestInfo("Inst", MarketInstallState.Installed, false));
+            list.Add(MarketFilterTestInfo("Upd", MarketInstallState.UpdateAvailable, false));
+            list.Add(MarketFilterTestInfo("Re", MarketInstallState.Reinstall, false));
+            list.Add(MarketFilterTestInfo("New", MarketInstallState.LocalNewer, false));
+            list.Add(MarketFilterTestInfo("Loc", MarketInstallState.LocalConflict, false));
+            list.Add(MarketFilterTestInfo("Dl", MarketInstallState.Downloading, false));
+            list.Add(MarketFilterTestInfo("In", MarketInstallState.Installing, false));
+            list.Add(MarketFilterTestInfo("OldLocal", MarketInstallState.HostTooOld, true));
+            int all = 0, installed = 0, installedAndQuery = 0;
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (PluginMarketView.MatchesFilter(list[i], "", false)) all++;
+                if (PluginMarketView.MatchesFilter(list[i], "", true)) installed++;
+                if (PluginMarketView.MatchesFilter(list[i], "Old", true)) installedAndQuery++;
+            }
+            Check("market filter: show all keeps every valid row", all == 10, all.ToString());
+            Check("market filter: show installed covers market, local, update and in-progress rows",
+                installed == 8 && PluginMarketView.MatchesFilter(list[2], "", true)
+                && PluginMarketView.MatchesFilter(list[6], "", true)
+                && PluginMarketView.MatchesFilter(list[9], "", true)
+                && !PluginMarketView.MatchesFilter(list[0], "", true)
+                && !PluginMarketView.MatchesFilter(list[1], "", true), installed.ToString());
+            Check("market filter: installed-only combines with the text query",
+                installedAndQuery == 1 && PluginMarketView.MatchesFilter(list[9], "Old", true)
+                && !PluginMarketView.MatchesFilter(list[0], "Avail", true)
+                && PluginMarketView.MatchesFilter(list[0], "Avail", false)
+                && !PluginMarketView.MatchesFilter(null, "", false), installedAndQuery.ToString());
+        }
+
         private static void TestMarketTransactions()
         {
             const string id = "com.selftest.market";
@@ -969,6 +1017,7 @@ namespace CapsLockLite
             TestMarketSorting();
             TestMarketTransactions();
             TestPluginIdentityOrdering();
+            TestMarketInstalledFilter();
         }
 
         private static void TestUpdateManifest()

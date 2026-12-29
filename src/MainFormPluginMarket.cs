@@ -13,6 +13,7 @@ namespace CapsLockLite
         private string _pluginMarketQuery = "";
         private MarketSortField _pluginMarketSortField = MarketSortField.ListedAt;
         private bool _pluginMarketSortDescending = true;
+        private bool _pluginMarketShowInstalledOnly;
         private bool _pluginMarketOpen;
         private bool _pluginMarketLoading;
         private bool _pluginMarketBusy;
@@ -108,11 +109,13 @@ namespace CapsLockLite
             view.Query = _pluginMarketQuery;
             view.SortField = _pluginMarketSortField;
             view.SortDescending = _pluginMarketSortDescending;
+            view.ShowInstalledOnly = _pluginMarketShowInstalledOnly;
             view.FilterChanged += delegate
             {
                 _pluginMarketQuery = view.Query;
                 _pluginMarketSortField = view.SortField;
                 _pluginMarketSortDescending = view.SortDescending;
+                _pluginMarketShowInstalledOnly = view.ShowInstalledOnly;
             };
             view.RefreshRequested += delegate { RequestMarketCatalog(true); };
             view.InstallRequested += delegate(object sender, MarketPluginEventArgs args)
