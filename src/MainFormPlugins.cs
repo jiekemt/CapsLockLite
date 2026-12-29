@@ -291,34 +291,77 @@ namespace CapsLockLite
         /// the loader's (path-sorted) order after the known ones, so importing or
         /// renaming a plugin never shuffles the rows the user already placed.
         /// </summary>
-        private List<PluginStatus> OrderedPlugins()
+        /// <summary>
+        /// Stable identity used for display ordering. Loaded plugins are identified by
+        /// their plugin Id (unique in the host), never by their source file name: every
+        /// market package is installed as plugin.cs inside its own id folder. Plugins
+        /// that are not loaded (untrusted, compile error, duplicate Id) use their file
+        /// path so that two broken candidates named plugin.cs still both remain visible.
+        /// </summary>
+        internal static string PluginOrderKey(PluginStatus plugin)
+        {
+            if (plugin == null) return "";
+            if (plugin.IsLoaded && !string.IsNullOrEmpty(plugin.Id)) return plugin.Id;
+            string path = plugin.FilePath ?? "";
+            if (path.Length == 0) return string.IsNullOrEmpty(plugin.FileName) ? "" : "file:" + plugin.FileName;
+            try
+            {
+                string root = Path.GetFullPath(PluginRuntime.PluginDirectory).TrimEnd(Path.DirectorySeparatorChar)
+                    + Path.DirectorySeparatorChar;
+                string full = Path.GetFullPath(path);
+                if (full.StartsWith(root, StringComparison.OrdinalIgnoreCase)) path = full.Substring(root.Length);
+                else path = full;
+            }
+            catch { }
+            return "file:" + path.Replace('\\', '/').ToLowerInvariant();
+        }
+
+        /// <summary>
+        /// Orders plugins for display without using the file name as a unique key.
+        /// New saved order entries are PluginOrderKey values (plugin Ids); entries
+        /// saved by older builds are bare file names and are still honoured as a
+        /// compatibility fallback. Every plugin is appended exactly once.
+        /// </summary>
+        internal static List<PluginStatus> OrderPluginsForDisplay(IList<PluginStatus> plugins, IList<string> wanted)
         {
             List<PluginStatus> ordered = new List<PluginStatus>();
+            if (plugins == null) return ordered;
             HashSet<string> used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            List<string> wanted = _settings == null ? null : _settings.PluginOrder;
             if (wanted != null)
             {
                 for (int i = 0; i < wanted.Count; i++)
                 {
                     string name = wanted[i];
-                    if (string.IsNullOrEmpty(name) || used.Contains(name)) continue;
-                    for (int j = 0; j < PluginRuntime.Plugins.Count; j++)
+                    if (string.IsNullOrEmpty(name)) continue;
+                    for (int j = 0; j < plugins.Count; j++)
                     {
-                        PluginStatus plugin = PluginRuntime.Plugins[j];
-                        if (plugin == null || !string.Equals(plugin.FileName, name,
-                            StringComparison.OrdinalIgnoreCase)) continue;
+                        PluginStatus plugin = plugins[j];
+                        if (plugin == null) continue;
+                        string key = PluginOrderKey(plugin);
+                        if (key.Length == 0 || used.Contains(key)) continue;
+                        bool matches = string.Equals(key, name, StringComparison.OrdinalIgnoreCase)
+                            || (!string.IsNullOrEmpty(plugin.FileName)
+                                && string.Equals(plugin.FileName, name, StringComparison.OrdinalIgnoreCase));
+                        if (!matches) continue;
                         ordered.Add(plugin);
-                        used.Add(name);
+                        used.Add(key);
                         break;
                     }
                 }
             }
-            for (int i = 0; i < PluginRuntime.Plugins.Count; i++)
+            for (int i = 0; i < plugins.Count; i++)
             {
-                PluginStatus plugin = PluginRuntime.Plugins[i];
-                if (plugin != null && used.Add(plugin.FileName)) ordered.Add(plugin);
+                PluginStatus plugin = plugins[i];
+                if (plugin == null) continue;
+                string key = PluginOrderKey(plugin);
+                if (used.Add(key)) ordered.Add(plugin);
             }
             return ordered;
+        }
+
+        private List<PluginStatus> OrderedPlugins()
+        {
+            return OrderPluginsForDisplay(PluginRuntime.Plugins, _settings == null ? null : _settings.PluginOrder);
         }
 
         private void RefreshPlugins()
@@ -493,7 +536,8 @@ namespace CapsLockLite
             {
                 PluginListItem row = item as PluginListItem;
                 if (row == null || row.Plugin == null) continue;
-                if (seen.Add(row.Plugin.FileName)) order.Add(row.Plugin.FileName);
+                string key = PluginOrderKey(row.Plugin);
+                if (key.Length > 0 && seen.Add(key)) order.Add(key);
             }
             _settings.PluginOrder = order;
             SaveQuiet();

@@ -207,7 +207,7 @@ namespace CapsLockLite
 
                 UpdateService.TestFetcher = delegate(string url)
                 {
-                    if (url == UpdateService.GiteeReleasesApi) return "[" + GiteeFixture("v1.33.0", "current", false, true) + "]";
+                    if (url == UpdateService.GiteeReleasesApi) return "[" + GiteeFixture("v1.33.1", "current", false, true) + "]";
                     throw new InvalidOperationException("GitHub unavailable");
                 };
                 UpdateCheckResult current = UpdateService.CheckLatest();
@@ -852,6 +852,40 @@ namespace CapsLockLite
                 MarketTestSortOrder(list, MarketSortField.UpdatedAt, false));
         }
 
+        private static void TestPluginIdentityOrdering()
+        {
+            string root = PluginRuntime.PluginDirectory;
+            PluginStatus a = new PluginStatus();
+            a.Id = "com.selftest.identity.a"; a.FileName = "plugin.cs"; a.Error = "";
+            a.FilePath = Path.Combine(root, "com.selftest.identity.a", "plugin.cs");
+            PluginStatus b = new PluginStatus();
+            b.Id = "com.selftest.identity.b"; b.FileName = "plugin.cs"; b.Error = "";
+            b.FilePath = Path.Combine(root, "com.selftest.identity.b", "plugin.cs");
+            PluginStatus duplicate = new PluginStatus();
+            duplicate.Id = a.Id; duplicate.FileName = "plugin.cs"; duplicate.Error = "插件 Id 与另一个插件重复。";
+            duplicate.FilePath = Path.Combine(root, "com.selftest.identity.a-copy", "plugin.cs");
+            PluginStatus untrusted = new PluginStatus();
+            untrusted.Id = ""; untrusted.FileName = "plugin.cs"; untrusted.Error = "插件未信任。";
+            untrusted.FilePath = Path.Combine(root, "staging", "plugin.cs");
+            List<PluginStatus> source = new List<PluginStatus> { a, b, duplicate, untrusted };
+            string keyA = MainForm.PluginOrderKey(a);
+            string keyB = MainForm.PluginOrderKey(b);
+            string keyDup = MainForm.PluginOrderKey(duplicate);
+            string keyUntrusted = MainForm.PluginOrderKey(untrusted);
+            Check("plugin identity: loaded plugins are keyed by unique Id despite identical plugin.cs names",
+                keyA == a.Id && keyB == b.Id && keyA != keyB && keyDup != keyA && keyDup.StartsWith("file:")
+                && keyUntrusted.StartsWith("file:") && keyDup != keyUntrusted,
+                keyA + " | " + keyB + " | " + keyDup + " | " + keyUntrusted);
+            List<PluginStatus> all = MainForm.OrderPluginsForDisplay(source, new List<string> { "plugin.cs" });
+            Check("plugin identity: legacy filename order keeps every same-named plugin visible",
+                all.Count == 4 && ReferenceEquals(all[0], a) && ReferenceEquals(all[1], b)
+                && ReferenceEquals(all[2], duplicate) && ReferenceEquals(all[3], untrusted), "count=" + all.Count);
+            List<PluginStatus> byId = MainForm.OrderPluginsForDisplay(source,
+                new List<string> { "com.selftest.identity.b", "com.selftest.identity.a" });
+            Check("plugin identity: saved order uses plugin Id and preserves requested sequence",
+                byId.Count == 4 && ReferenceEquals(byId[0], b) && ReferenceEquals(byId[1], a), "count=" + byId.Count);
+        }
+
         private static void TestMarketTransactions()
         {
             const string id = "com.selftest.market";
@@ -934,6 +968,7 @@ namespace CapsLockLite
             TestMarketParallelFetch();
             TestMarketSorting();
             TestMarketTransactions();
+            TestPluginIdentityOrdering();
         }
 
         private static void TestUpdateManifest()
