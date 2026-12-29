@@ -205,15 +205,24 @@ namespace CapsLockLite
             {
                 _pluginSettingsHost.SetBounds(0, 0, w, h);
                 _pluginSettingsBack.SetBounds(0, Theme.S(4), Theme.S(88), ctrl);
-                int titleLeft = Theme.S(100);
-                int titleWidth = Math.Max(Theme.S(120), w - titleLeft);
-                _pluginSettingsTitle.SetBounds(titleLeft, Theme.S(0), titleWidth, Theme.S(26));
-                _pluginSettingsSubtitle.SetBounds(titleLeft, Theme.S(28), titleWidth,
-                    Theme.LineHeight(Theme.Caption));
+                LayoutPluginSettingsHeader();
                 _pluginSettingsScroll.SetBounds(0, Theme.S(58), w,
                     Math.Max(Theme.S(80), h - Theme.S(58)));
                 LayoutPluginSettingsView();
             }
+        }
+
+        private void LayoutPluginSettingsHeader()
+        {
+            if (_pluginSettingsTitle == null || _pluginSettingsSubtitle == null) return;
+            int hostWidth = _pluginSettingsHost != null && _pluginSettingsHost.Width > 0
+                ? _pluginSettingsHost.Width
+                : (_pagePlugins != null ? _pagePlugins.ClientSize.Width : 0);
+            int titleLeft = Theme.S(100);
+            int titleWidth = Math.Max(Theme.S(120), hostWidth - titleLeft);
+            Theme.SetOpticalBounds(_pluginSettingsTitle, titleLeft, Theme.S(0), titleWidth, Theme.S(26));
+            Theme.SetOpticalBounds(_pluginSettingsSubtitle, titleLeft, Theme.S(28), titleWidth,
+                Theme.LineHeight(Theme.Caption));
         }
 
         private void LayoutPluginSettingsView()
@@ -1048,6 +1057,7 @@ namespace CapsLockLite
 
             _pluginSettingsTitle.Text = string.IsNullOrEmpty(pageTitle) ? plugin.Name : pageTitle;
             _pluginSettingsSubtitle.Text = subtitle;
+            LayoutPluginSettingsHeader();
 
             _pluginSettingsScroll.SetView(view);
 

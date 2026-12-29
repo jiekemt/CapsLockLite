@@ -18,7 +18,6 @@ namespace CapsLockLite
         }
 
         private readonly List<SettingRow> _rowInfos = new List<SettingRow>();
-        private int _aboutHeight = 430;
         private int _rowHeight = 64;
         private int _dataHeight = 218;
         // Content height of the two plain cards. Measured while building instead of
@@ -745,139 +744,9 @@ namespace CapsLockLite
                 }
                 if (_configPath != null)
                     _configPath.Text = PathDisplay.Friendly(ConfigStore.DisplayConfigPath);
+                SyncUpdateFrequencyControl();
             }
             finally { _syncing = false; }
-        }
-
-        // ---- about page -----------------------------------------------------
-        private Panel BuildAboutPage()
-        {
-            Panel page = new Panel();
-            page.BackColor = Theme.Background;
-
-            _cardAbout = NewCard();
-            page.Controls.Add(_cardAbout);
-
-            int pad = Theme.S(20);
-            int contentWidth = Theme.S(560);
-            int y = Theme.S(14);
-
-            MLogo logo = new MLogo();
-            logo.Size = new Size(Theme.S(48), Theme.S(48));
-            logo.Location = new Point(pad, y);
-            _cardAbout.Controls.Add(logo);
-
-            Label name = Theme.MakeLine("CapsLock Lite",
-                new Font("Microsoft YaHei UI", 15f, FontStyle.Bold), Theme.TextPrimary,
-                pad + Theme.S(62), y - Theme.S(4), Theme.S(320));
-            _cardAbout.Controls.Add(name);
-
-            Label version = Theme.MakeLine(AppInfo.AboutVersion + " · 受 Capslock+ 启发的独立实现",
-                Theme.Caption, Theme.TextTertiary,
-                pad + Theme.S(62), name.Bottom + Theme.S(1), contentWidth - Theme.S(62));
-            _cardAbout.Controls.Add(version);
-
-            y = Math.Max(logo.Bottom, version.Bottom) + Theme.S(12);
-
-            Label intro = Theme.MakeBlock(
-                "把 Caps Lock 当作组合键前缀：双击切换大小写，按住构成组合键调用任意动作。"
-                + "支持图形化交互；支持海量插件；支持自定义宏。",
-                Theme.Body, Theme.TextSecondary, pad, y, contentWidth);
-            _cardAbout.Controls.Add(intro);
-            y += intro.Height + Theme.S(10);
-
-            Label featuresTitle = Theme.MakeLine("快捷操作", Theme.Subtitle, Theme.TextPrimary,
-                pad, y, Theme.S(200));
-            _cardAbout.Controls.Add(featuresTitle);
-            y += featuresTitle.Height + Theme.S(6);
-
-            // Two aligned columns: a key label and its meaning, no manual spacing.
-            string[,] shortcuts = new string[,]
-            {
-                { "Ctrl + N", "新增快捷键",   "Esc",      "清空筛选" },
-                { "Ctrl + F", "搜索",         "Ctrl + D", "切换下一套主题" },
-                { "Enter",    "编辑选中",     "Space",    "启用 / 停用" },
-                { "Del",      "删除选中",     "F5",       "重新加载配置" },
-                { "Ctrl/Shift", "点选 / 连选", "Ctrl + A", "全选" },
-                { "按住拖动",   "调整顺序",     "拖动多选", "整块移动" }
-            };
-
-            int rowHeight = Math.Max(Theme.S(23), Theme.LineHeight(Theme.Body));
-            int colWidth = contentWidth / 2;
-            int keyWidth = Theme.S(92);
-            for (int row = 0; row < 6; row++)
-            {
-                for (int col = 0; col < 2; col++)
-                {
-                    string keyText = shortcuts[row, col * 2];
-                    if (keyText.Length == 0) continue;
-                    int x = pad + col * colWidth;
-                    Label keyLabel = Theme.MakeLine(keyText, Theme.BodyStrong,
-                        Theme.Accent, x, y, keyWidth);
-                    _cardAbout.Controls.Add(keyLabel);
-
-                    Label descLabel = Theme.MakeLine(shortcuts[row, col * 2 + 1], Theme.Body,
-                        Theme.TextSecondary, x + keyWidth, y, colWidth - keyWidth - Theme.S(8));
-                    _cardAbout.Controls.Add(descLabel);
-                }
-                y += rowHeight;
-            }
-            y += Theme.S(10);
-
-            Label limitTitle = Theme.MakeLine("兼容性提示", Theme.Subtitle, Theme.TextPrimary,
-                pad, y, Theme.S(200));
-            _cardAbout.Controls.Add(limitTitle);
-            y += limitTitle.Height + Theme.S(6);
-
-            Label limits = Theme.MakeBlock(
-                "• 以管理员身份运行的程序可能无法接收模拟按键。\r\n" +
-                "• 低层键盘钩子可能被杀毒软件误报，请加入白名单。\r\n" +
-                "• 若同时运行原版 Capslock+，请先退出其中一个。",
-                Theme.Caption, Theme.TextSecondary, pad, y, contentWidth);
-            _cardAbout.Controls.Add(limits);
-            y += limits.Height + Theme.S(8);
-
-            LinkLabel docs = new LinkLabel();
-            docs.Text = "Capslock+ 官方说明";
-            docs.Font = Theme.Body;
-            docs.LinkColor = Theme.Accent;
-            docs.ActiveLinkColor = Theme.AccentPressed;
-            docs.LinkBehavior = LinkBehavior.HoverUnderline;
-            docs.AutoSize = true;
-            docs.Location = new Point(pad, y);
-            docs.LinkClicked += delegate { OpenHelp(); };
-            _cardAbout.Controls.Add(docs);
-
-            LinkLabel configLink = new LinkLabel();
-            configLink.Text = "打开配置文件";
-            configLink.Font = Theme.Body;
-            configLink.LinkColor = Theme.Accent;
-            configLink.ActiveLinkColor = Theme.AccentPressed;
-            configLink.LinkBehavior = LinkBehavior.HoverUnderline;
-            configLink.AutoSize = true;
-            configLink.Location = new Point(pad + docs.Width + Theme.S(24), y);
-            configLink.LinkClicked += delegate { OpenConfigFolder(); };
-            _cardAbout.Controls.Add(configLink);
-
-            y += Math.Max(Theme.S(22), Theme.LineHeight(Theme.Body)) + Theme.S(6);
-
-            Label disclaimer = Theme.MakeBlock(
-                "本程序为独立实现，与 Capslock+ 作者无关联；代码与图标均为DeepSeek原创。",
-                Theme.Caption, Theme.TextTertiary, pad, y, contentWidth);
-            _cardAbout.Controls.Add(disclaimer);
-            y += disclaimer.Height + Theme.S(10);
-
-            _aboutHeight = y;
-            return page;
-        }
-
-        private void LayoutAboutPage()
-        {
-            if (_pageAbout == null || _cardAbout == null) return;
-            int w = _pageAbout.ClientSize.Width;
-            int h = _pageAbout.ClientSize.Height;
-            if (w <= 0 || h <= 0) return;
-            _cardAbout.SetBounds(0, 0, Math.Min(w, Theme.S(600)), Math.Min(_aboutHeight, h));
         }
     }
 }

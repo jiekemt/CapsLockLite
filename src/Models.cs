@@ -282,6 +282,21 @@ namespace CapsLockLite
         }
     }
 
+    /// <summary>Allowed automatic update-check cadences and their config tokens.</summary>
+    internal static class UpdateFrequency
+    {
+        public const string Every = "every";
+        public const string Weekly = "weekly";
+        public const string Never = "never";
+
+        public static string Normalize(string value)
+        {
+            if (string.Equals(value, Weekly, StringComparison.OrdinalIgnoreCase)) return Weekly;
+            if (string.Equals(value, Never, StringComparison.OrdinalIgnoreCase)) return Never;
+            return Every;
+        }
+    }
+
     internal sealed class AppSettings
     {
         public int ConfigVersion { get; set; }
@@ -296,6 +311,10 @@ namespace CapsLockLite
         /// written before themes were selectable, which is migrated from DarkMode.</summary>
         public string ThemeId { get; set; }
         public bool ReduceMotion { get; set; }
+        /// <summary>Automatic update-check cadence: every / weekly / never.</summary>
+        public string UpdateFrequency { get; set; }
+        /// <summary>Unix seconds (UTC) of the last successful update check; 0 = never.</summary>
+        public long LastUpdateCheckUnix { get; set; }
 
         public string TapAction { get; set; }
         /// <summary>
@@ -350,6 +369,8 @@ namespace CapsLockLite
             // before reading a legacy file. CreateDefault/Normalize choose a name.
             ThemeId = null;
             ReduceMotion = false;
+            UpdateFrequency = CapsLockLite.UpdateFrequency.Every;
+            LastUpdateCheckUnix = 0;
             TapAction = "caps";
             LongPressMs = 350;
             WheelStep = 120;

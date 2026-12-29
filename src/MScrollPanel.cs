@@ -81,7 +81,9 @@ namespace CapsLockLite
             Invalidate();
         }
 
-        private int GutterWidth { get { return Theme.S(14); } }
+        internal const int GutterLogical = 14;
+
+        private int GutterWidth { get { return Theme.S(GutterLogical); } }
 
         private int ContentHeight { get { return _view == null ? 0 : _view.Height; } }
 

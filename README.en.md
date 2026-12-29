@@ -8,7 +8,7 @@
 
 A lightweight Caps Lock enhancement tool for Windows, inspired by [Capslock+](https://capslox.com/capslock-plus/). Double-tap **Caps Lock** to toggle caps as usual; hold it and press other keys to move the cursor, select text, delete, copy and paste. Everything is configurable from a graphical UI.
 
-Version **1.31.0**. This is an independent implementation, **not an official Capslock+ release**. It does not include Qbar, WinBind or TabScript.
+Version **1.32.0**. This is an independent implementation, **not an official Capslock+ release**. It does not include Qbar, WinBind or TabScript.
 
 ![CapsLock Lite shortcuts page](docs/images/shortcut-page.jpg)
 
@@ -31,17 +31,33 @@ Version **1.31.0**. This is an independent implementation, **not an official Cap
 
 Editor and picker dialogs keep the native Windows title bar, whose dark or light appearance follows the active theme, including the macro editors and their nested step/picker dialogs. Theme colours cover the custom-drawn controls, lists and confirmation cards; Esc/Enter, validation and focus behaviour are unchanged. System file and colour pickers and custom pop-up menus retain their existing appearance.
 
-- **Local and private** — JSON config, import/export, no network requests and no telemetry.
+- **Local and private** — JSON config, import/export, no telemetry. Network access is limited to update checks/downloads (frequency can be set to Never) and the optional driver installer, and only talks to GitHub/Gitee.
 - **Tray resident** — close the window to keep it running; pause, reload or quit from the tray.
+- **Update checks and self-update** — when a newer stable release exists on Gitee or GitHub, a clickable pill in the success-notification style (soft green success surface, thin tinted border, leading status dot) appears to the right of the sidebar version label, vertically centred on the same row. It shortens from "新版 vX.Y.Z · 点击更新" to "vX.Y.Z · 点击更新" or just "点击更新" as space allows; nothing is shown when the app is up to date. The update downloads the win64 zip (Gitee first, GitHub as fallback), verifies it against the same release's `SHA256SUMS.txt`, exits, and lets a temporary helper replace `CapsLockLite.exe` (and `interception.dll` when needed) and restart. Failures roll back automatically. Update settings live in About → Software Update ("帮助与关于 → 软件更新"): check frequency offers Every launch (default), Every 7 days and Never; the "检查更新" button runs a manual check any time and shows the result in the notification bar at the bottom of the window, and an available update adds a primary "更新到 vX.Y.Z" button in the card. Never only disables automatic checks. A read-only install directory falls back to the release page instead of requesting elevation.
+- **Redesigned About page** — a hero card (logo, name, version line and intro vertically centred), Software Update, Support the Author, keyboard shortcuts and compatibility notes laid out in theme-aware cards. Wide windows use two bottom-aligned columns; narrow windows switch to a single scrolling column. The Support the Author card links to GitHub, Gitee and the author's Bilibili space with official brand marks, opened in the default browser. When an update is available, the subtitle of the update notice shows the hand-written summary from the release's `update.json` asset (falling back to a neutral sentence if that asset is missing or invalid); the app never synthesises a summary from the Release body. Full notes remain in the confirmation dialog and on the release page.
 
 ## Install
 
-1. Download `CapsLockLite-v1.31.0-win64.zip` from [Releases](https://github.com/jiekemt/CapsLockLite/releases/latest).
+1. Download `CapsLockLite-v1.32.0-win64.zip` from [Releases](https://github.com/jiekemt/CapsLockLite/releases/latest).
 2. Extract and run `CapsLockLite.exe`. It is a single portable executable; no installer is required.
 3. Verify the download against `CapsLockLite-SHA256.txt` in the package if you like.
 4. If the original Capslock+ is also running, quit it first so only one program captures Caps Lock.
 
 Windows 10/11 already ships .NET Framework 4.8. There is no code signature: SmartScreen may warn about an unknown publisher, which is common for low-level keyboard hook tools. Build from source if you prefer.
+
+## Updates
+
+- When a newer stable release exists on Gitee or GitHub, a clickable green pill in the success-notification style appears to the right of the version label (shortened to "vX.Y.Z · 点击更新" or just "点击更新" when space is tight; the full version is in the tooltip and confirmation dialog). The About → Software Update card also shows a "发现新版本 vX.Y.Z" status pill, the hand-written summary from the release's `update.json` asset in the notice subtitle, and a primary "更新到 vX.Y.Z" button. Clicking either shows the release notes and asks for confirmation before downloading. No update widget is shown when the app is up to date.
+- Downloads prefer Gitee and automatically fall back to GitHub. Each source is verified against its own `SHA256SUMS.txt` for `CapsLockLite-vX.Y.Z-win64.zip`, and the packaged program's file version is checked. A failed download or mismatch is never installed.
+- After verification and confirmation the app exits; a temporary helper replaces `CapsLockLite.exe` (and `interception.dll` if the package contains an updated one) and restarts it. Previous files are kept as `CapsLockLite.exe.bak` / `interception.dll.bak`, and a failed replacement restores and restarts the old version. Settings and imported plugins under `%APPDATA%\CapsLockLite` are never touched.
+- About → Software Update → "检查更新频率": Every launch (default), Every 7 days or Never. The automatic check runs once in the background about two seconds after launch and logs failures silently. The "检查更新" button in the same card can check manually at any time; the status pill shows checking, up to date or update available, and checking, up-to-date, new-version and failure messages also appear in the notification bar at the bottom of the window. Never disables only automatic checks.
+- Update requests are anonymous GETs to GitHub/Gitee release APIs and assets, with no token and no data uploaded. The executable is currently unsigned, so integrity relies on HTTPS and the release SHA-256.
+- If the install directory is not writable (for example under `Program Files`), the app does not request elevation: it offers the release page for a manual download and extraction.
+
+## Support the author
+
+- If CapsLock Lite helps you, a Star on [GitHub](https://github.com/jiekemt/CapsLockLite) or [Gitee](https://gitee.com/jiekemt/CapsLockLite) is appreciated, as is a follow on the author's [Bilibili space](https://space.bilibili.com/452346563).
+- The same three links are in About → 支持作者; clicking one only opens the corresponding page in your default browser.
 
 ## Default shortcuts
 

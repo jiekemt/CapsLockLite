@@ -19,6 +19,14 @@ namespace CapsLockLite
                 SelfTest.Run();
                 return;
             }
+            // Self-update helper mode: a temporary copy of this executable replaces the
+            // installed exe after the old instance exited, then exits without UI.
+            string applyUpdate = GetArgValue(args, "--apply-update=");
+            if (applyUpdate.Length > 0)
+            {
+                Environment.ExitCode = SelfUpdater.RunHelper(applyUpdate);
+                return;
+            }
             // Task Scheduler registration under the root folder requires an
             // elevated caller on this Windows installation. The app normally
             // runs asInvoker, so only this explicit, fixed-operation helper mode

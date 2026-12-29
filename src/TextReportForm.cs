@@ -23,8 +23,12 @@ namespace CapsLockLite
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
             catch { }
 
-            Controls.Add(Theme.MakeLine(title, Theme.Title, Theme.TextPrimary, Theme.S(24), Theme.S(18), Theme.S(660)));
-            Controls.Add(Theme.MakeLine(subtitle, Theme.Caption, Theme.TextTertiary, Theme.S(24), Theme.S(48), Theme.S(660)));
+            Label headingLabel = Theme.MakeLine(title, Theme.Title, Theme.TextPrimary, Theme.S(24), Theme.S(18), Theme.S(660));
+            Controls.Add(headingLabel);
+            Theme.AlignOpticalLeft(headingLabel, Theme.S(24), Theme.S(660));
+            Label subheadingLabel = Theme.MakeLine(subtitle, Theme.Caption, Theme.TextTertiary, Theme.S(24), Theme.S(48), Theme.S(660));
+            Controls.Add(subheadingLabel);
+            Theme.AlignOpticalLeft(subheadingLabel, Theme.S(24), Theme.S(660));
 
             MCard card = new MCard();
             card.Padding = new Padding(1);

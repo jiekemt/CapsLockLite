@@ -1700,6 +1700,157 @@ namespace CapsLockLite
         protected override void OnEnabledChanged(EventArgs e) { _hover = -1; Invalidate(); base.OnEnabledChanged(e); }
     }
 
+    /// <summary>
+    /// Update pill shown next to the version number when a newer release exists.
+    /// Its look matches the success notification bar (soft success fill, success
+    /// text and border, leading status dot). The whole pill is the update entry
+    /// point; its label is shortened when the sidebar leaves too little room,
+    /// but "点击更新" is always kept.
+    /// </summary>
+    internal sealed class MUpdateBadge : Control
+    {
+        private const int PadLeft = 8;
+        private const int DotSize = 5;
+        private const int DotGap = 5;
+        private const int PadRight = 8;
+        private const int TextLeft = PadLeft + DotSize + DotGap;
+        private string _versionText = "";
+        private bool _busy;
+        private int _percent;
+        private bool _hover;
+        private bool _pressed;
+        private int _maxWidth = int.MaxValue;
+
+        public MUpdateBadge()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
+            BackColor = Color.Transparent;
+            Font = Theme.Caption;
+            Height = Theme.S(24);
+            TabStop = false;
+            Cursor = Cursors.Hand;
+            AccessibleRole = AccessibleRole.PushButton;
+        }
+
+        /// <summary>Width that fits the current text plus symmetric padding.</summary>
+        public int PreferredBadgeWidth
+        {
+            get { return MeasurePill(Text ?? ""); }
+        }
+
+        /// <summary>Candidate labels, most informative first. The last one always contains "点击更新".</summary>
+        internal static string[] CandidateLabels(string versionText, bool busy, int percent)
+        {
+            if (busy)
+            {
+                string pct = percent > 0 && percent < 100 ? " " + percent.ToString() + "%" : "";
+                return new string[] { "正在下载" + pct + "…", "下载" + pct + "…" };
+            }
+            if (string.IsNullOrEmpty(versionText)) return new string[] { "" };
+            return new string[]
+            {
+                "新版 v" + versionText + " · 点击更新",
+                "v" + versionText + " · 点击更新",
+                "点击更新"
+            };
+        }
+
+        /// <summary>Picks the first candidate whose measured width fits; falls back to the most compact one.</summary>
+        internal static string ChooseLabel(string versionText, bool busy, int percent, int maxWidth, Func<string, int> measure)
+        {
+            string[] candidates = CandidateLabels(versionText, busy, percent);
+            for (int i = 0; i < candidates.Length - 1; i++)
+                if (measure(candidates[i]) <= maxWidth) return candidates[i];
+            return candidates[candidates.Length - 1];
+        }
+
+        private int MeasurePill(string text)
+        {
+            Size size = TextRenderer.MeasureText(text ?? "", Font, new Size(int.MaxValue, int.MaxValue),
+                TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+            return size.Width + Theme.S(TextLeft + PadRight);
+        }
+
+        /// <summary>Updates what the pill represents (available release vs. download progress).</summary>
+        public void SetState(string versionText, bool busy, int percent)
+        {
+            _versionText = versionText ?? "";
+            _busy = busy;
+            _percent = percent;
+            RefreshLabel();
+        }
+
+        /// <summary>Maximum pill width the sidebar can give it; re-picks the label for that room.</summary>
+        public void FitToWidth(int maxWidth)
+        {
+            _maxWidth = Math.Max(0, maxWidth);
+            RefreshLabel();
+        }
+
+        private void RefreshLabel()
+        {
+            string label = ChooseLabel(_versionText, _busy, _percent, _maxWidth, MeasurePill);
+            if (Text != label) Text = label;
+            Cursor = _busy ? Cursors.Default : Cursors.Hand;
+            if (_busy)
+                AccessibleName = _percent > 0 && _percent < 100
+                    ? "正在下载更新 " + _percent.ToString() + "%"
+                    : "正在下载更新";
+            else if (!string.IsNullOrEmpty(_versionText))
+                AccessibleName = "发现新版本 v" + _versionText + "，点击更新";
+            else AccessibleName = "";
+            Invalidate();
+        }
+
+        protected override void OnTextChanged(EventArgs e)
+        {
+            base.OnTextChanged(e);
+            Invalidate();
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { _hover = false; _pressed = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left) { _pressed = true; Invalidate(); }
+            base.OnMouseDown(e);
+        }
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            if (_pressed) { _pressed = false; Invalidate(); }
+            base.OnMouseUp(e);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            Theme.Prepare(g);
+            // Same recipe as the success notification bar (MInfoBar): tinted soft
+            // surface, tinted border, success text and a leading status dot.
+            Color fore = Theme.Success;
+            Color fill = Theme.SuccessSoft;
+            if (_pressed) fill = Theme.Blend(fill, fore, 0.18f);
+            else if (_hover) fill = Theme.Blend(fill, fore, 0.10f);
+            int borderAlpha = Theme.IsDark ? 92 : 64;
+            if (_hover) borderAlpha = Math.Min(255, borderAlpha + 40);
+            if (_pressed) borderAlpha = Math.Min(255, borderAlpha + 70);
+            RectangleF r = new RectangleF(0.5f, 0.5f, Math.Max(0f, Width - 1f), Math.Max(0f, Height - 1f));
+            float radius = Theme.SF(Theme.RadiusControl);
+            Theme.FillRound(g, r, radius, fill);
+            Theme.StrokeRound(g, r, radius, Theme.Alpha(fore, borderAlpha), 1f);
+            using (SolidBrush dot = new SolidBrush(fore))
+                g.FillEllipse(dot, Theme.SF(PadLeft), (Height - Theme.SF(DotSize)) / 2f,
+                    Theme.SF(DotSize), Theme.SF(DotSize));
+            Rectangle textRect = new Rectangle(Theme.S(TextLeft), 0,
+                Math.Max(Theme.S(4), Width - Theme.S(TextLeft) - Theme.S(PadRight)), Height);
+            TextRenderer.DrawText(g, Text ?? "", Font, textRect, fore,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
+                TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis |
+                TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+        }
+    }
+
     /// <summary>A double-buffered panel for custom painted shells such as the sidebar.</summary>
     internal sealed class BufferedPanel : Panel
     {

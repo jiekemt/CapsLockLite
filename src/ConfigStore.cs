@@ -528,6 +528,8 @@ namespace CapsLockLite
             // the named theme, and DarkMode remains a derived compatibility mirror.
             settings.ThemeId = Theme.NormalizeId(settings.ThemeId, settings.DarkMode);
             settings.DarkMode = Theme.IsDarkId(settings.ThemeId);
+            settings.UpdateFrequency = CapsLockLite.UpdateFrequency.Normalize(settings.UpdateFrequency);
+            if (settings.LastUpdateCheckUnix < 0) settings.LastUpdateCheckUnix = 0;
             if (settings.TapAction == null) settings.TapAction = "caps";
             if (settings.TapAction != "caps" && settings.TapAction != "esc"
                 && settings.TapAction != "none" && settings.TapAction != "ime")

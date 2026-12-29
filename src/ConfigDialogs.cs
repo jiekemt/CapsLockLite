@@ -204,13 +204,16 @@ namespace CapsLockLite
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
             catch { }
 
-            Controls.Add(Theme.MakeLabel(Path.GetFileName(path), Theme.Title, Theme.TextPrimary,
-                Theme.S(24), Theme.S(18), Theme.S(500), Theme.S(26)));
+            Label headingLabel = Theme.MakeLabel(Path.GetFileName(path), Theme.Title, Theme.TextPrimary,
+                Theme.S(24), Theme.S(18), Theme.S(500), Theme.S(26));
+            Controls.Add(headingLabel);
+            Theme.AlignOpticalLeft(headingLabel, Theme.S(24), Theme.S(500));
 
             Label subtitle = Theme.MakeLabel(PathDisplay.Shorten(PathDisplay.Friendly(path), 72),
                 Theme.Caption, Theme.TextTertiary, Theme.S(24), Theme.S(48), Theme.S(760), Theme.S(18));
             subtitle.AutoEllipsis = true;
             Controls.Add(subtitle);
+            Theme.AlignOpticalLeft(subtitle, Theme.S(24), Theme.S(760));
 
             MCard card = new MCard();
             card.Padding = new Padding(1);
@@ -314,10 +317,14 @@ namespace CapsLockLite
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
             catch { }
 
-            Controls.Add(Theme.MakeLabel("JavaScript 转义结果", Theme.Title, Theme.TextPrimary,
-                Theme.S(24), Theme.S(18), Theme.S(400), Theme.S(26)));
-            Controls.Add(Theme.MakeLabel("已转义 " + (original == null ? 0 : original.Length) + " 个字符。",
-                Theme.Caption, Theme.TextTertiary, Theme.S(24), Theme.S(48), Theme.S(500), Theme.S(18)));
+            Label headingLabel = Theme.MakeLabel("JavaScript 转义结果", Theme.Title, Theme.TextPrimary,
+                Theme.S(24), Theme.S(18), Theme.S(400), Theme.S(26));
+            Controls.Add(headingLabel);
+            Theme.AlignOpticalLeft(headingLabel, Theme.S(24), Theme.S(400));
+            Label subheadingLabel = Theme.MakeLabel("已转义 " + (original == null ? 0 : original.Length) + " 个字符。",
+                Theme.Caption, Theme.TextTertiary, Theme.S(24), Theme.S(48), Theme.S(500), Theme.S(18));
+            Controls.Add(subheadingLabel);
+            Theme.AlignOpticalLeft(subheadingLabel, Theme.S(24), Theme.S(500));
 
             MCard card = new MCard();
             card.Padding = new Padding(1);

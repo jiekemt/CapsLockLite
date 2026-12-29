@@ -15,6 +15,33 @@
 - `PLUGIN.md`（插件开发指南，随程序分发）
 - `CapsLockLiteImeTools.cs`（示例插件：输入法切换与中英指示器，拖进窗口即可导入）
 
+## 自动更新与 Gitee 镜像
+
+从包含自动更新功能的版本开始，每个正式版需要在 GitHub 与 Gitee 同时发布同一个 tag `vX.Y.Z` 的正式 Release（预发布会被客户端忽略）：
+
+- 资产至少包含 `CapsLockLite-vX.Y.Z-win64.zip`（zip 根目录有 `CapsLockLite.exe` 与 `interception.dll`）、`SHA256SUMS.txt`（其中包含该 win64 zip 的 SHA-256）和 `update.json`（手写的更新概括，见下一节），两边的文件内容、校验值与 `update.json` 必须一致；
+- 完整更新说明写在 Release body，并在客户端的更新确认框中显示；侧栏气泡和关于页提示条只使用 `update.json` 的简短概括；
+- 客户端读取两边 Release API 中版本较高的正式版，下载时 Gitee 优先、GitHub 备用，每个源都用同版本 `SHA256SUMS.txt` 校验并核对包内 exe 的文件版本；缺资产、校验失败或版本不一致的源会被跳过；
+- 自动更新首次可用需要在客户端带有 `UpdateService` / `SelfUpdater` 的版本发布之后（旧版本没有更新检查代码）。
+
+### update.json（手写更新概括清单）
+
+每次建立正式版都要在仓库根目录编写一份 `update.json`（可复制 `update.example.json` 修改；UTF-8 编码），由 `package.ps1` 校验后复制到 `dist\update.json`，并作为 GitHub 与 Gitee Release 的资产一起上传。当前仓库只保留 `update.example.json` 示例，正式发布前需要按目标版本写入 `update.json`。
+
+```json
+{
+  "version": "1.32.0",
+  "summary": "自动更新、新版关于页与支持作者。"
+}
+```
+
+- `version`：必须与 Release tag 的版本一致（可带 `v` 前缀）；`package.ps1 -Version vX.Y.Z` 会校验不一致并中止。
+- `summary`：维护者手写的一句更新概括，建议不超过 40 字；显示在「帮助与关于 → 软件更新」提示条副标题，超出栏位宽度时以省略号截断，鼠标悬停可看完整摘要。完整更新说明仍写在 Release body，显示在更新确认框。
+- 两个平台都必须上传 `update.json`，内容保持一致。客户端优先读取 Gitee 的清单，读取或校验失败时回退 GitHub 的清单。
+- `package.ps1` 在缺少 `update.json`、JSON 无效、`version` 不匹配或 `summary` 为空时直接失败；打包输出会包含 `dist\update.json`。
+- 客户端行为：Release 缺少 `update.json` 或内容无效时仍允许更新，但提示条副标题使用默认文案「点击右侧按钮下载并安装此版本。」；程序绝不会从 Release 正文自动提取摘要。
+
+
 ## 代码签名与校验
 
 `build.ps1` 在设置 `SIGN_CERT_SHA1` 时调用 `sign.ps1` 做 Authenticode 签名（`SIGNTOOL` 可指定 signtool 路径，`SIGN_TIMESTAMP_URL` 可指定时间戳服务器）。没有证书时至少保留 `SHA256SUMS.txt`；用户应核对 exe/zip 的 SHA-256。

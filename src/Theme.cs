@@ -589,12 +589,14 @@ namespace CapsLockLite
 
             Label titleLabel = MakeLine(title, Theme.Display, Theme.TextPrimary, x, Theme.S(14), width);
             form.Controls.Add(titleLabel);
+            AlignOpticalLeft(titleLabel, x, width);
 
             int y = titleLabel.Bottom + Theme.S(1);
             if (!string.IsNullOrEmpty(subtitle))
             {
                 Label subtitleLabel = MakeLine(subtitle, Theme.Caption, Theme.TextTertiary, x, y, width);
                 form.Controls.Add(subtitleLabel);
+                AlignOpticalLeft(subtitleLabel, x, width);
                 y = subtitleLabel.Bottom;
             }
             return y + Theme.S(10);
@@ -684,6 +686,89 @@ namespace CapsLockLite
             label.AutoEllipsis = true;
             label.TextAlign = ContentAlignment.MiddleLeft;
             return label;
+        }
+
+        private static readonly Dictionary<string, int> _inkLeftCache = new Dictionary<string, int>();
+        private static readonly object _inkLeftSync = new object();
+
+        /// <summary>
+        /// Left inset of the first painted pixel when GDI renders <paramref name="text"/>
+        /// in a single-line Label. Every font (and sometimes every leading glyph) carries
+        /// its own left side bearing, so labels that share a Left value but use different
+        /// font sizes do not share a visual left edge.
+        /// </summary>
+        public static int InkLeftOffset(Font font, string text)
+        {
+            if (font == null || string.IsNullOrEmpty(text)) return 0;
+            int dpi = _dpiValue > 0 ? _dpiValue : 96;
+            string key = font.FontFamily.Name + "\u0001" + ((int)font.Style) + "\u0001"
+                + ((int)Math.Round(font.SizeInPoints * 100f)) + "\u0001" + dpi + "\u0001" + text;
+            lock (_inkLeftSync)
+            {
+                int cached;
+                if (_inkLeftCache.TryGetValue(key, out cached)) return cached;
+            }
+            int value = MeasureInkLeft(font, text, dpi);
+            lock (_inkLeftSync) { _inkLeftCache[key] = value; }
+            return value;
+        }
+
+        private static int MeasureInkLeft(Font font, string text, int dpi)
+        {
+            Font probe = null;
+            try
+            {
+                Font drawFont = font;
+                float scale = dpi / 96f;
+                if (Math.Abs(scale - 1f) > 0.001f)
+                {
+                    probe = new Font(font.FontFamily, font.SizeInPoints * scale, font.Style, GraphicsUnit.Point);
+                    drawFont = probe;
+                }
+                // Labels use GDI text (UseCompatibleTextRendering=false). These are the
+                // same single-line flags WinForms passes to TextRenderer for them. The
+                // probe font above already carries the monitor's DPI scale.
+                TextFormatFlags flags = TextFormatFlags.Left | TextFormatFlags.VerticalCenter
+                    | TextFormatFlags.NoPrefix;
+                Size measured = TextRenderer.MeasureText(text, drawFont, new Size(2048, 0), flags);
+                int width = Math.Max(48, Math.Min(2048, measured.Width + 16));
+                int height = Math.Max(24, measured.Height + 8);
+                using (Bitmap bitmap = new Bitmap(width, height))
+                using (Graphics g = Graphics.FromImage(bitmap))
+                {
+                    g.Clear(Color.White);
+                    TextRenderer.DrawText(g, text, drawFont, new Rectangle(0, 0, width, height),
+                        Color.Black, Color.White, flags);
+                    for (int x = 0; x < width; x++)
+                    {
+                        for (int y = 0; y < height; y++)
+                        {
+                            Color c = bitmap.GetPixel(x, y);
+                            if (c.R + c.G + c.B < 740) return x;
+                        }
+                    }
+                }
+                return 0;
+            }
+            finally
+            {
+                if (probe != null) probe.Dispose();
+            }
+        }
+
+        /// <summary>Places a left-aligned header label so its painted ink starts at x.</summary>
+        public static void SetOpticalBounds(Label label, int x, int y, int width, int height)
+        {
+            if (label == null) return;
+            int inset = InkLeftOffset(label.Font, label.Text);
+            label.SetBounds(x - inset, y, Math.Max(1, width + inset), Math.Max(1, height));
+        }
+
+        /// <summary>Keeps the label's Y and height, moving its ink edge onto x.</summary>
+        public static void AlignOpticalLeft(Label label, int x, int width)
+        {
+            if (label == null) return;
+            SetOpticalBounds(label, x, label.Top, width, label.Height);
         }
     }
 }

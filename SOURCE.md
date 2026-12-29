@@ -29,7 +29,7 @@ dist\CapsLockLite.exe
 .\dist\CapsLockLite.exe --selftest
 ```
 
-结果写入 `dist\selftest.log`。自检覆盖默认映射、配置导入导出、组合键解析、Caps 层状态机、重复组合检测、预设归一化、行剪贴板、记录级收藏资格与持久化、不规则鼠标轮廓绘制、指针钉住、修饰键对账、插件 ID 校验和驱动安装器纯逻辑；1.29 起的高阶宏、按住时长节拍、标题栏主题与鼠标单次按住检查分别位于 `SelfTestHighOrder.cs`、`SelfTestHoldCadence.cs` 等文件。这些是面向开发维护的构建冒烟检查，正常启动时不会运行。一次性审计专项回归在验证完成后已移除，不随发布包提供。注意 `TestDriverInstaller` 依赖 `%TEMP%` 下可创建嵌套目录，若宿主环境 ACL 限制 TEMP 写入会报环境性 UnauthorizedAccessException（其余测试在此之前已全部跑完）。
+结果写入 `dist\selftest.log`。清理后的自检保留 147 项核心检查，只覆盖数据格式与核心路由：默认配置与导入导出、快捷键匹配/冲突/预设、组合键解析与输入钳制、指针固定与修饰键安全、插件 ID 与驱动安装器基础校验、高阶宏调度与导入导出、更新频率/版本解析、Release 双源选择、SHA-256/URL 白名单、`update.json` 清单、离线更新检查与回退、辅助更新清单与安装目录可写性。源码中保留 `SelfTest.cs`、`SelfTestHighOrder.cs`、`SelfTestUpdate.cs` 三个文件；历史上的一次性回归、UI 像素快照、按住节拍、宏 Runner 状态与合成注入账本专项测试已删除（需要时可在 git 历史中查回）。这些是面向开发维护的构建冒烟检查，正常启动时不会运行。注意 `TestDriverInstaller` 依赖 `%TEMP%` 下可创建嵌套目录，若宿主环境 ACL 限制 TEMP 写入会报环境性 UnauthorizedAccessException（其余测试在此之前已全部跑完）。
 
 ## 目录
 
@@ -99,7 +99,7 @@ LICENSE                MIT License
 | `DriverInstaller.cs` | 按需下载并安装 Interception 驱动：固定 URL + SHA-256 校验、解压后以管理员权限运行安装器、临时目录用完即删（发布包不带安装文件，见 `PACKAGING.md`） |
 | `SyntheticLedger.cs` | 「本程序注入的按键」账本：驱动注入没有 `dwExtraInfo` 标记，靠它避免 Caps 层吃掉自己的输出 |
 | `StartupManager.cs` / `ScheduledTaskCom.cs` | 计划任务启动规则、COM 注册/回读、旧 Run 项迁移、校验与固定用途 UAC 辅助模式 |
-| `SelfTest.cs` / `SelfTestHighOrder.cs` / `SelfTestHoldCadence.cs` / `SelfTestChrome.cs` | 无界面自检：核心冒烟与默认映射、快捷键/收藏/输入对账、公共窗口标题栏的深浅主题属性；高阶宏状态机、嵌套、导入导出；宏步骤按住节奏的纯计时、隔离输入后端序列及松开提前取消、清理和 Runner 集成。`InputPipeline` 仅由 `SelfTestHoldCadence.WithHoldTestSink` 临时换入记录 sink，测试后无论成败恢复并清理修饰键状态，不触发真实输入 |
+| `SelfTest.cs` / `SelfTestHighOrder.cs` / `SelfTestUpdate.cs` | 无界面核心自检：默认映射、配置导入导出、快捷键匹配/冲突/预设、按键文本与输入钳制、指针固定与修饰键对账、插件/驱动基础校验；高阶宏调度、嵌套与导入导出；更新频率与版本解析、Release 双源选择、SHA-256/URL 白名单、`update.json` 清单、离线更新检查与回退、辅助更新清单读写。一次性回归、UI 像素快照、按住节拍、合成注入账本与 Runner 状态专项测试已清理 |
 | `HoldCadence.cs` | 宏步骤按住节奏的共享调度。首个按下已由调用方发出；从首次按下起每 33ms 重发一次按下，到 `holdMs` 停止，迟到就把下一拍重排为当前时间 +33ms，不补发错过的节拍。只负责主输入重复，唯一抬起和修饰键由 `ActionExecutor` 的调用层 `finally` 收尾；支持 `Func<bool>` 取消判断提前结束。 |
 | `HoldInterrupt.cs` | 线程安全的按住取消信号：`Cancel()` 幂等并唤醒 `Wait(ms)`，让钩子线程的松开能立即唤醒输入线程上正在重复按住的步骤 |
 

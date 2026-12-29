@@ -41,15 +41,15 @@ namespace CapsLockLite.Plugins.ImeIndicator
         public const int MinIndicatorAngle = 0;
         public const int MaxIndicatorAngle = 360;
         public const int IndicatorAngleStep = 1;
-        public const string Palette = "cinnabar";
-        public const int Size = 125;
+        public const string Palette = "mono";
+        public const int Size = 135;
         public const int Opacity = 100;
         public const bool Animate = true;
         public const bool Easing = true;
         public const int RefreshRate = 60;
         public const bool HideWithCursor = true;
         public const bool Enabled = false;
-        public const string CustomZhColor = "#B5442F";
+        public const string CustomZhColor = "#FF2D55";
 
         public const string FixedEnFillHex = "#FAF7F1";
         public const string FixedEnTextHex = "#202327";
@@ -61,7 +61,7 @@ namespace CapsLockLite.Plugins.ImeIndicator
         public const int MinOpacity = 60;
         public const int MaxOpacity = 100;
         public const int OpacityStep = 5;
-        public const int Gap = 32;
+        public const int Gap = 30;
         public const int MinGap = 0;
         public const int MaxGap = 150;
         public const int GapStep = 1;
@@ -69,7 +69,7 @@ namespace CapsLockLite.Plugins.ImeIndicator
         public const int MinShadowAngle = 0;
         public const int MaxShadowAngle = 360;
         public const int ShadowAngleStep = 15;
-        public const int ShadowDistance = 0;
+        public const int ShadowDistance = 1;
         public const int MinShadowDistance = 0;
         public const int MaxShadowDistance = 24;
         public const int ShadowDistanceStep = 1;
@@ -2628,7 +2628,6 @@ namespace CapsLockLite.Plugins.ImeIndicator
         public const int CURSOR_SHOWING = 0x0001;
         public const int DI_NORMAL = 0x0003;
         [DllImport("user32.dll", SetLastError = true)] public static extern bool GetCursorInfo(ref CURSORINFO pci);
-        [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vKey);
         [DllImport("user32.dll", SetLastError = true)]
         public static extern bool DrawIconEx(IntPtr hdc, int x, int y, IntPtr hIcon, int cx, int cy, int istep, IntPtr hbrFlickerFree, int diFlags);
         [DllImport("user32.dll")] public static extern IntPtr MonitorFromPoint(POINT pt, uint dwFlags);
@@ -2650,14 +2649,6 @@ namespace CapsLockLite.Plugins.ImeIndicator
         public const uint SWP_NOSENDCHANGING = 0x0400;
         [DllImport("user32.dll", SetLastError = true)]
         public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
-        public const uint GW_HWNDPREV = 0x0003;
-        [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
-        [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
-        [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
-        [DllImport("user32.dll", SetLastError = true)]
-        public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
-        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-        public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
         [DllImport("user32.dll", SetLastError = true)]
         public static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr hdcDst, ref POINT pptDst, ref SIZE psize,
             IntPtr hdcSrc, ref POINT pptSrc, uint crKey, ref BLENDFUNCTION pblend, uint dwFlags);
@@ -3248,13 +3239,9 @@ namespace CapsLockLite.Plugins.ImeIndicator
         private bool _hideWithCursor = ImeIndicatorDefaults.HideWithCursor;
         private long _cursorHiddenSinceMs = -1;
         private volatile bool _cursorPolling;
-        private long _lastTopMostCheckMs;
-        private bool _topMostRaisePending;
-        private long _topMostRaiseAtMs;
-        private const int TopMostCheckIntervalMs = 1000;
-        private const int TopMostRaiseGapMs = 300;
         private static IntPtr _cursorBlankCheckHandle;
         private static bool _cursorBlankCheckResult;
+        // Hide after the cursor has been continuously invisible for 200 ms.
         private const int CursorHideDelayMs = 200;
         private const int CursorPollIntervalMs = 100;
         private string _paletteId = ImeIndicatorDefaults.Palette;
@@ -3325,11 +3312,18 @@ namespace CapsLockLite.Plugins.ImeIndicator
 
         private void OnForegroundChanged(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime)
         {
-            BeginTopMostRaiseIfCovered();
             if (_service != null) _service.WakeWatcher();
         }
 
-        private void ReassertTopMost()
+        /// <summary>
+        /// Make the overlay topmost once, at the moment it is shown. After that
+        /// it is left alone: if another window (an IME candidate bar, a higher
+        /// band shell surface, a persistent topmost window, ...) covers it, the
+        /// indicator simply stays underneath. Retrying on a timer could never win
+        /// against those windows and only produced flicker; while covered the
+        /// indicator is not needed anyway.
+        /// </summary>
+        private void ApplyTopMostOnShow()
         {
             if (_disposed || _shuttingDown || !_windowShown) return;
             try
@@ -3345,73 +3339,6 @@ namespace CapsLockLite.Plugins.ImeIndicator
             catch { }
         }
 
-        /// <summary>
-        /// Start the topmost swap sequence only when another visible window is
-        /// actually above and overlaps the indicator. The swap fades out, holds
-        /// fully transparent for 300 ms while invisibly tracking the cursor, then
-        /// re-asserts topmost and fades back in. An idle topmost window makes no
-        /// calls and the window is never hidden/re-shown during the swap.
-        /// </summary>
-        private void BeginTopMostRaiseIfCovered()
-        {
-            if (_disposed || _shuttingDown || !_windowShown || _topMostRaisePending) return;
-            if (!HasOverlappingWindowAbove()) return;
-            _topMostRaisePending = true;
-            _topMostRaiseAtMs = 0;
-            _lastTopMostCheckMs = _clock.ElapsedMilliseconds;
-        }
-
-        private bool HasOverlappingWindowAbove()
-        {
-            try
-            {
-                RECT self;
-                if (!NativeMethods.GetWindowRect(Handle, out self)) return false;
-                IntPtr above = NativeMethods.GetWindow(Handle, NativeMethods.GW_HWNDPREV);
-                int guard = 0;
-                while (above != IntPtr.Zero && guard++ < 128)
-                {
-                    if (NativeMethods.IsWindowVisible(above) && !NativeMethods.IsIconic(above) &&
-                        !IsHigherBandShellSurface(above))
-                    {
-                        RECT r;
-                        if (NativeMethods.GetWindowRect(above, out r) &&
-                            r.Right > self.Left && r.Left < self.Right &&
-                            r.Bottom > self.Top && r.Top < self.Bottom)
-                            return true;
-                    }
-                    above = NativeMethods.GetWindow(above, NativeMethods.GW_HWNDPREV);
-                }
-            }
-            catch { }
-            return false;
-        }
-
-        /// <summary>
-        /// Start menu, taskbar, search, action centre and taskbar flyouts live in a
-        /// z-order band that a normal topmost window cannot enter, so raising against
-        /// them would just be a wasted call on every check.
-        /// </summary>
-        private static bool IsHigherBandShellSurface(IntPtr hwnd)
-        {
-            try
-            {
-                StringBuilder cls = new StringBuilder(96);
-                NativeMethods.GetClassName(hwnd, cls, cls.Capacity);
-                string name = cls.ToString();
-                if (name == "Shell_TrayWnd" || name == "Shell_SecondaryTrayWnd" ||
-                    name == "Windows.UI.Core.CoreWindow" || name == "XamlExplorerHostIslandWindow" ||
-                    name == "MultitaskingViewFrame" || name == "ForegroundStaging" ||
-                    name == "Shell_InputSwitchTopLevelWindow" || name == "TaskListThumbnailWnd")
-                    return true;
-                uint pid;
-                if (NativeMethods.GetWindowThreadProcessId(hwnd, out pid) == 0 || pid == 0) return false;
-                string process = Process.GetProcessById((int)pid).ProcessName;
-                return process == "StartMenuExperienceHost" || process == "ShellExperienceHost" ||
-                       process == "SearchHost" || process == "SearchApp" || process == "LockApp";
-            }
-            catch { return false; }
-        }
 
         protected override CreateParams CreateParams
         {
@@ -3777,11 +3704,36 @@ namespace CapsLockLite.Plugins.ImeIndicator
             }
         }
 
+        /// <summary>
+        /// Make the shown layered surface fully transparent without hiding the
+        /// window. Used when parking because the pointer is hidden: the window
+        /// must stay shown so the OS does not re-evaluate the cursor under it and
+        /// reveal a pointer that Windows or the focused app has hidden.
+        /// </summary>
+        private void FadeLayerToZero()
+        {
+            if (!_windowShown) return;
+            if (_lastTileX == int.MinValue || _lastTileY == int.MinValue) return;
+            try
+            {
+                if (_surface.Update(Handle, _lastTileX, _lastTileY, 0))
+                {
+                    _lastAlpha = 0;
+                    _lastSurfaceVersion = _surfaceVersion;
+                }
+            }
+            catch { }
+        }
+
         private void HideAndReset(bool keepCursorPoll = false)
         {
-            _topMostRaisePending = false;
-            _topMostRaiseAtMs = 0;
-            if (_windowShown)
+            // Parking because the pointer is hidden must NOT call ShowWindow(SW_HIDE).
+            // Hiding a window under a pointer that Windows (e.g. hide-while-typing)
+            // has hidden makes the OS re-evaluate the cursor and show the pointer
+            // again; the pointer was measured to reappear exactly when the overlay
+            // window was hidden. Keep that window shown but fully transparent
+            // instead (FadeLayerToZero is called by the caller before parking).
+            if (_windowShown && !keepCursorPoll)
             {
                 try { NativeMethods.ShowWindow(Handle, NativeMethods.SW_HIDE); } catch { }
                 _windowShown = false;
@@ -3813,19 +3765,6 @@ namespace CapsLockLite.Plugins.ImeIndicator
                 _timerOn = true;
                 _cursorPolling = true;
             }
-        }
-
-        internal static bool AnyMouseButtonDown()
-        {
-            try
-            {
-                return (NativeMethods.GetAsyncKeyState(0x01) & 0x8000) != 0 ||
-                       (NativeMethods.GetAsyncKeyState(0x02) & 0x8000) != 0 ||
-                       (NativeMethods.GetAsyncKeyState(0x04) & 0x8000) != 0 ||
-                       (NativeMethods.GetAsyncKeyState(0x05) & 0x8000) != 0 ||
-                       (NativeMethods.GetAsyncKeyState(0x06) & 0x8000) != 0;
-            }
-            catch { return false; }
         }
 
         private static bool CursorIsVisible()
@@ -4044,11 +3983,9 @@ namespace CapsLockLite.Plugins.ImeIndicator
                 bool cursorShown = true;
                 if (_hideWithCursor)
                 {
-                    // Shell surfaces (e.g. holding a taskbar button for Aero Peek)
-                    // can blank the cursor while a mouse button is held. Treat the
-                    // pointer as visible during any mouse press so the indicator is
-                    // not hidden by that transient system state.
-                    cursorShown = CursorIsVisible() || AnyMouseButtonDown();
+                    // Mirror the cursor's actual visibility only. Mouse button state
+                    // must not keep the indicator visible (e.g. while playing games).
+                    cursorShown = CursorIsVisible();
                     if (cursorShown || !_enabled) _cursorHiddenSinceMs = -1;
                     else if (_cursorHiddenSinceMs < 0) _cursorHiddenSinceMs = _clock.ElapsedMilliseconds;
                 }
@@ -4067,7 +4004,8 @@ namespace CapsLockLite.Plugins.ImeIndicator
                     else
                     {
                         // Keep the edge-flip / follow animation advancing in real time
-                        // while the window is parked hidden. It resumes from this position.
+                        // while the window is parked invisible (fully transparent). It
+                        // resumes from this position.
                         float placementDt = elapsed > 0f ? elapsed : dt;
                         if (placementDt > 0.5f) placementDt = 0.5f;
                         UpdatePlacement(placementDt);
@@ -4085,36 +4023,7 @@ namespace CapsLockLite.Plugins.ImeIndicator
                     (_clock.ElapsedMilliseconds - _cursorHiddenSinceMs) >= CursorHideDelayMs;
                 bool wantVisible = _enabled && desired != ImeLanguage.Unknown && !cursorHideActive;
 
-                // A topmost re-raise runs as one sequence: fade out, stay fully
-                // transparent for 300 ms, then re-assert topmost and fade back in.
-                // The window stays shown at alpha 0 and keeps tracking the cursor
-                // invisibly, so there is no hide/show frame at the old position.
-                if (_topMostRaisePending)
-                {
-                    if (!wantVisible || !_windowShown)
-                    {
-                        _topMostRaisePending = false;
-                        _topMostRaiseAtMs = 0;
-                    }
-                    else if (_topMostRaiseAtMs != 0 && _clock.ElapsedMilliseconds >= _topMostRaiseAtMs)
-                    {
-                        _topMostRaisePending = false;
-                        _topMostRaiseAtMs = 0;
-                        _lastTopMostCheckMs = _clock.ElapsedMilliseconds;
-                        ReassertTopMost();
-                    }
-                }
-
-                // Check once a second (not every frame) whether a visible window is
-                // actually above and covering the indicator.
-                if (!_topMostRaisePending && _windowShown && wantVisible &&
-                    _clock.ElapsedMilliseconds - _lastTopMostCheckMs >= TopMostCheckIntervalMs)
-                {
-                    _lastTopMostCheckMs = _clock.ElapsedMilliseconds;
-                    BeginTopMostRaiseIfCovered();
-                }
-                bool topMostHold = _topMostRaisePending && _windowShown;
-                float targetPresence = (wantVisible && !_topMostRaisePending) ? 1f : 0f;
+                float targetPresence = wantVisible ? 1f : 0f;
                 if (_presence < targetPresence)
                 {
                     _presence += dt / 0.160f;
@@ -4125,10 +4034,6 @@ namespace CapsLockLite.Plugins.ImeIndicator
                     _presence -= dt / 0.130f;
                     if (_presence < targetPresence) _presence = targetPresence;
                 }
-                bool holdTransparent = topMostHold && _presence <= 0f;
-                if (holdTransparent && _topMostRaiseAtMs == 0)
-                    _topMostRaiseAtMs = _clock.ElapsedMilliseconds + TopMostRaiseGapMs;
-
                 bool dirty = _frameDirty;
                 if (wantVisible)
                 {
@@ -4142,9 +4047,11 @@ namespace CapsLockLite.Plugins.ImeIndicator
                     if (_blend.Advance(dt, StyleCatalog.Find(_styleId).DurationMs)) dirty = true;
                 }
 
-                if (!topMostHold && (_presence <= 0f || !_blend.HasValue))
+                if (_presence <= 0f || !_blend.HasValue)
                 {
-                    HideAndReset(_hideWithCursor && !cursorShown && _enabled);
+                    bool parkForHiddenCursor = _hideWithCursor && !cursorShown && _enabled;
+                    if (parkForHiddenCursor) FadeLayerToZero();
+                    HideAndReset(parkForHiddenCursor);
                     return;
                 }
 
@@ -4160,8 +4067,7 @@ namespace CapsLockLite.Plugins.ImeIndicator
                 int tileLeft = (int)Math.Round(_followX - (st.PadX + shadowPad) * _zoom);
                 int tileTop = (int)Math.Round(_followY - (st.PadY + shadowPad) * _zoom);
                 int alpha = (int)Math.Round(Anim.Clamp01(_presence * (_opacity / 100f)) * 255f);
-                if (holdTransparent) alpha = 0;
-                else if (alpha < 1) alpha = 1;
+                if (alpha < 1) alpha = 1;
                 if (alpha > 255) alpha = 255;
 
                 bool needUpdate = _lastSurfaceVersion != _surfaceVersion || _lastTileX != tileLeft ||
@@ -4184,8 +4090,8 @@ namespace CapsLockLite.Plugins.ImeIndicator
                             // for one frame after a cursor-hidden pause.
                             NativeMethods.ShowWindow(Handle, NativeMethods.SW_SHOWNOACTIVATE);
                             _windowShown = true;
-                            ReassertTopMost();
-                            _lastTopMostCheckMs = _clock.ElapsedMilliseconds;
+                            // Topmost is asserted once per open; no periodic re-raise.
+                            ApplyTopMostOnShow();
                         }
                     }
                     else if (!_loggedFrameError)
@@ -4404,34 +4310,24 @@ namespace CapsLockLite.Plugins.ImeIndicator
                         continue;
                     }
                     if (reset) tracker.Reset();
-                    // Holding a taskbar button makes Windows temporarily clear the
-                    // foreground window (GetForegroundWindow returns NULL). That is
-                    // a shell transition, not an IME change: keep the last committed
-                    // observation instead of feeding Unknown, which would hide the
-                    // indicator for as long as the button stays pressed.
-                    bool transientForeground = NativeMethods.GetForegroundWindow() == IntPtr.Zero &&
-                                               OverlayWindow.AnyMouseButtonDown();
-                    if (!transientForeground)
+                    ImeObservation raw;
+                    try
                     {
-                        ImeObservation raw;
-                        try
-                        {
-                            FocusInfo focus;
-                            raw = ImeDetector.TryGetFocus(out focus) ? ImeDetector.SampleLegacy(focus) : ImeObservation.Empty;
-                        }
-                        catch (Exception ex) { raw = ImeObservation.Empty; PluginLog.Error("状态采样异常：" + ex.Message); }
-                        ImeObservation obs = tracker.Feed(raw);
-                        bool changed = false;
-                        lock (_gate)
-                        {
-                            if (_enabled && !_shutdown && !SameObservation(_latest, obs))
-                            {
-                                _latest = obs;
-                                changed = true;
-                            }
-                        }
-                        if (changed) PostOverlay(OverlayMessages.Ime);
+                        FocusInfo focus;
+                        raw = ImeDetector.TryGetFocus(out focus) ? ImeDetector.SampleLegacy(focus) : ImeObservation.Empty;
                     }
+                    catch (Exception ex) { raw = ImeObservation.Empty; PluginLog.Error("状态采样异常：" + ex.Message); }
+                    ImeObservation obs = tracker.Feed(raw);
+                    bool changed = false;
+                    lock (_gate)
+                    {
+                        if (_enabled && !_shutdown && !SameObservation(_latest, obs))
+                        {
+                            _latest = obs;
+                            changed = true;
+                        }
+                    }
+                    if (changed) PostOverlay(OverlayMessages.Ime);
                     WaitHandle.WaitAny(new WaitHandle[] { _wakeEvent, _shutdownEvent }, 45);
                 }
             }

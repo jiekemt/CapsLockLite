@@ -115,9 +115,6 @@ namespace CapsLockLite
         private Label _configPath;
         private int _settingsSection;
 
-        // about page
-        private MCard _cardAbout;
-
         private NotifyIcon _tray;
         private ContextMenuStrip _trayMenu;
         private ToolStripMenuItem _trayToggleItem;
@@ -249,10 +246,7 @@ namespace CapsLockLite
                 Theme.S(71), Theme.S(64), Theme.S(160), Theme.S(20));
             _sidebar.Controls.Add(_statusLabel);
 
-            Label version = Theme.MakeLabel(AppInfo.VersionText, Theme.Caption, Theme.TextTertiary,
-                Theme.S(24), 0, Theme.S(160), Theme.S(18));
-            _sidebar.Controls.Add(version);
-            version.Name = "versionLabel";
+            BuildUpdateSidebarControls();
 
             _enableLabel = Theme.MakeLabel("快捷键已启用", Theme.Caption, Theme.TextSecondary,
                 Theme.S(24), 0, Theme.S(110), Theme.S(20));
@@ -407,19 +401,33 @@ namespace CapsLockLite
                     }
                 }
                 SnapNavIndicator();
-                Control control = null;
-                foreach (Control control2 in _sidebar.Controls)
+                if (_versionLabel != null)
                 {
-                    if (control2.Name == "versionLabel")
+                    // One 24px footer row for both the version text and the update pill.
+                    // Both paint their text with the same TextRenderer flags and
+                    // vertical centre inside an equal-height rectangle, so their ink
+                    // centres match at every DPI (previously the pill straddled a
+                    // 20px Label's baseline and looked visibly off-centre).
+                    int footerRowH = Theme.S(24);
+                    int footerRowTop = num16 - Theme.S(2);
+                    int versionW = _versionLabel.PreferredTextWidth + Theme.S(2);
+                    _versionLabel.SetBounds(num4, footerRowTop, versionW, footerRowH);
+                    if (_updateBadge != null && _updateBadge.Visible)
                     {
-                        control = control2;
+                        int badgeLeft = _versionLabel.Right + Theme.S(8);
+                        int maxWidth = num3 - num4 - badgeLeft;
+                        if (maxWidth <= 0)
+                        {
+                            _updateBadge.Visible = false;
+                        }
+                        else
+                        {
+                            _updateBadge.FitToWidth(maxWidth);
+                            int badgeWidth = Math.Min(_updateBadge.PreferredBadgeWidth, maxWidth);
+                            _updateBadge.SetBounds(badgeLeft, footerRowTop,
+                                Math.Max(Theme.S(1), badgeWidth), footerRowH);
+                        }
                     }
-                }
-                if (control != null)
-                {
-                    control.Location = new Point(num4, num16);
-                    Size size = TextRenderer.MeasureText(control.Text, control.Font, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
-                    control.Size = new Size(size.Width + Theme.S(2), Math.Max(control.Height, size.Height));
                 }
             }
 
@@ -572,10 +580,10 @@ namespace CapsLockLite
                     int num4 = Math.Max(Theme.S(120), num - num3 * 2 - Theme.S(150) - ((_currentPage == "keys") ? Theme.S(330) : 0));
                     int num5 = Theme.S(22);
                     int num6 = Math.Max(Theme.S(38), Theme.BlockHeight(_titleLabel.Text, Theme.Display, num4));
-                    _titleLabel.SetBounds(num3, num5, num4, num6);
+                    Theme.SetOpticalBounds(_titleLabel, num3, num5, num4, num6);
                     int num7 = num5 + num6 + Theme.S(2);
                     int num8 = Math.Max(Theme.S(18), Theme.BlockHeight(_subtitleLabel.Text, Theme.Caption, num4));
-                    _subtitleLabel.SetBounds(num3, num7, num4, num8);
+                    Theme.SetOpticalBounds(_subtitleLabel, num3, num7, num4, num8);
                     LayoutPresetBar(num, num3);
                     int num9 = Math.Max(Theme.S(96), num7 + num8 + Theme.S(12));
                     Rectangle bounds = new Rectangle(num3, num9, Math.Max(Theme.S(200), num - num3 * 2), Math.Max(Theme.S(120), num2 - num9 - Theme.S(46)));
@@ -1325,7 +1333,7 @@ namespace CapsLockLite
             else
             {
                 _titleLabel.Text = "关于";
-                _subtitleLabel.Text = "版本信息与功能说明。";
+                _subtitleLabel.Text = "版本信息、软件更新与支持作者。";
             }
 
             // The header selector belongs to the shortcuts page only; the title
@@ -2431,6 +2439,7 @@ namespace CapsLockLite
                     base.WindowState = FormWindowState.Maximized;
                 }
                 HandleDemo();
+                ScheduleStartupUpdateCheck();
                 _windowSizeReady = string.IsNullOrEmpty(_demo);
             }
 
@@ -2632,6 +2641,63 @@ namespace CapsLockLite
             else if (_demo == "settings2")
                 BeginInvoke(new Action(delegate { SwitchPage("settings"); _segments.SelectedIndex = 2; }));
             else if (_demo == "about") BeginInvoke(new Action(delegate { SwitchPage("about"); }));
+            else if (_demo == "update") BeginInvoke(new Action(delegate { SwitchPage("keys"); DemoUpdateState(); }));
+            else if (_demo == "update-settings") BeginInvoke(new Action(delegate
+            {
+                SwitchPage("settings");
+                _segments.SelectedIndex = 1;
+                DemoUpdateState();
+            }));
+            else if (_demo == "update-narrow") BeginInvoke(new Action(delegate
+            {
+                ClientSize = new Size(Theme.S(960), Theme.S(680));
+                SwitchPage("keys");
+                DemoUpdateState();
+            }));
+            else if (_demo == "update-check")
+            {
+                // Developer-only: runs the real manual check from the About page.
+                _autoUpdateCheckAttempted = true;
+                BeginInvoke(new Action(delegate
+                {
+                    SwitchPage("about");
+                    StartUpdateCheck(true);
+                }));
+            }
+            else if (_demo == "about-update")
+                BeginInvoke(new Action(delegate { SwitchPage("about"); DemoUpdateState(); }));
+            else if (_demo == "about-narrow")
+            {
+                BeginInvoke(new Action(delegate
+                {
+                    ClientSize = new Size(Theme.S(960), Theme.S(680));
+                    SwitchPage("about");
+                    DemoUpdateState();
+                }));
+            }
+            else if (_demo == "about-dark")
+            {
+                // Developer-only screenshot hook: apply a dark palette in memory
+                // without saving it to the user's configuration.
+                BeginInvoke(new Action(delegate
+                {
+                    // In-memory only: never SaveQuiet(), so the real config keeps its theme.
+                    _settings.ThemeId = ThemeIds.Graphite;
+                    _settings.DarkMode = true;
+                    RebuildUi();
+                    SwitchPage("about");
+                    DemoUpdateState();
+                }));
+            }
+            else if (_demo == "about-dpi150")
+            {
+                BeginInvoke(new Action(delegate
+                {
+                    DemoDpi(144);
+                    SwitchPage("about");
+                    DemoUpdateState();
+                }));
+            }
         }
 
         /// <summary>
@@ -2830,6 +2896,7 @@ namespace CapsLockLite
             {
                 if (disposing)
                 {
+                    DisposeUpdateResources();
                     if (_navIndicatorAnim != null)
                     {
                         _navIndicatorAnim.Cancel();

@@ -1,12 +1,33 @@
 param(
-    [string]$Version = 'v1.31.0',
+    [string]$Version = 'v1.32.0',
     [string]$Suffix = '',
     [switch]$SkipBuild,
-    [string]$OutputDir = 'dist'
+    [string]$OutputDir = 'dist',
+    [string]$UpdateManifest = 'update.json'
 )
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
+
+# Hand-authored update summary shipped as the update.json Release asset.
+# It is never derived from the Release body; package.ps1 validates it and
+# copies it to the output directory. See PACKAGING.md.
+$manifestPath = Join-Path $root $UpdateManifest
+if (-not (Test-Path -LiteralPath $manifestPath)) {
+    throw ("Missing release update manifest: " + $manifestPath + " (copy update.example.json to update.json and edit it; see PACKAGING.md)")
+}
+try {
+    $manifest = [IO.File]::ReadAllText($manifestPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
+}
+catch { throw ("Invalid update manifest JSON: " + $manifestPath) }
+$manifestSummary = [string]$manifest.summary
+if ([string]::IsNullOrWhiteSpace($manifestSummary)) { throw ("update manifest summary must not be empty: " + $manifestPath) }
+$manifestVersion = ([string]$manifest.version).Trim() -replace '^[vV]', ''
+$packageVersion = $Version.Trim() -replace '^[vV]', ''
+if ($manifestVersion -ne $packageVersion) {
+    throw ("update manifest version " + $manifestVersion + " does not match package version " + $packageVersion)
+}
+
 if (-not $SkipBuild) {
     & (Join-Path $root 'build.ps1')
     if ($LASTEXITCODE -ne 0) { throw "build.ps1 failed with exit code $LASTEXITCODE" }
@@ -32,6 +53,7 @@ $sourceZip = Join-Path $dist ("CapsLockLite-$Version-source$Suffix.zip")
 $pluginZip = Join-Path $dist ("CapsLockLite-$Version-plugin-ime-tools$Suffix.zip")
 $exeSums = Join-Path $dist 'CapsLockLite-SHA256.txt'
 $zipSums = Join-Path $dist 'SHA256SUMS.txt'
+$manifestOut = Join-Path $dist 'update.json'
 
 # Older packages are archived, never deleted: dist\archive\vX.Y.Z\ keeps every
 # build reproducible (the exe in dist root is overwritten by each build, but the
@@ -52,7 +74,7 @@ if ($oldZips.Count -gt 0) {
         Move-Item -LiteralPath $old.FullName -Destination (Join-Path $target $old.Name) -Force
     }
     # The checksum files belong to the build that was just archived.
-    foreach ($name in @('CapsLockLite-SHA256.txt', 'SHA256SUMS.txt')) {
+    foreach ($name in @('CapsLockLite-SHA256.txt', 'SHA256SUMS.txt', 'update.json')) {
         $sumPath = Join-Path $dist $name
         if (Test-Path -LiteralPath $sumPath) {
             $sumTarget = Join-Path $archiveRoot $newestVersion
@@ -84,11 +106,13 @@ Remove-Item -LiteralPath $sourceZip -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath $pluginZip -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath $exeSums -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath $zipSums -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $manifestOut -Force -ErrorAction SilentlyContinue
 
 # Hash the executable before it is archived. Users can compare this value with
 # a separately published SHA-256 or with the signed file's digest.
 $exeHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
 ("$exeHash  CapsLockLite.exe") | Set-Content -LiteralPath $exeSums -Encoding ASCII
+Copy-Item -LiteralPath $manifestPath -Destination $manifestOut -Force
 
 # Release package intentionally contains no preview screenshots.
 # It ships PLUGIN.md plus a ready-to-import sample plugin so users can try the
@@ -108,7 +132,7 @@ try {
     foreach ($name in @('app.ico', 'app-dark.ico', 'logo.png', 'logo-dark.png', 'logo-option-1.png', 'make_final_icon.py')) {
         Copy-Item (Join-Path $root ('assets\' + $name)) (Join-Path $stage ('assets\' + $name))
     }
-    foreach ($name in @('app.manifest', 'build.ps1', 'package.ps1', 'sign.ps1', 'PACKAGING.md', 'LICENSE', 'README.md', 'README.en.md', 'SOURCE.md', 'PLUGIN.md', 'CONTRIBUTING.md', 'CHANGELOG.md', 'SECURITY.md', 'CODE_OF_CONDUCT.md', 'ROLLBACK.md', 'REAPPLIED-CHANGES.md', '.gitignore')) {
+    foreach ($name in @('app.manifest', 'build.ps1', 'package.ps1', 'sign.ps1', 'PACKAGING.md', 'LICENSE', 'README.md', 'README.en.md', 'SOURCE.md', 'PLUGIN.md', 'CONTRIBUTING.md', 'CHANGELOG.md', 'SECURITY.md', 'CODE_OF_CONDUCT.md', 'ROLLBACK.md', 'REAPPLIED-CHANGES.md', 'update.example.json', '.gitignore')) {
         $path = Join-Path $root $name
         if (Test-Path $path) { Copy-Item $path $stage }
     }
@@ -166,6 +190,6 @@ foreach ($zip in @($releaseZip, $sourceZip, $pluginZip)) {
 }
 $sumLines | Set-Content -LiteralPath $zipSums -Encoding ASCII
 
-Get-Item $releaseZip, $sourceZip, $pluginZip, $zipSums | ForEach-Object {
+Get-Item $releaseZip, $sourceZip, $pluginZip, $zipSums, $manifestOut | ForEach-Object {
     Write-Output ("{0}  {1:N0} bytes" -f $_.FullName, $_.Length)
 }
