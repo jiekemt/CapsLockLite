@@ -11,6 +11,7 @@
 - 市场仓库新增 `tools/sync_registry.py`：`--sync` 每日定时按名单统一爬取 Star 与最新 Release，只自动更新 Star 等非版本字段；发现新版本时只写入待审查 issue，不改变已审核版本。`--approve` 由维护者在人工审查后手动运行 `approve-plugin` 工作流，重新校验指定 tag 的 `plugin.json`、`plugin.cs` 与哈希后才写入审核版本。`--add` 用于新插件上架条目生成。
 - 市场仓库新增 `sync-registry.yml`（每日 UTC 03:17 自动同步并维护 `plugin-review` issue）与 `approve-plugin.yml`（仅手动触发、需要写权限的审批工作流），调整 JSON Schema、离线校验器（默认不再访问 GitHub API）、图标同步工具及全部提交/审查/更新文档。当前 6 个插件名单已迁移为 schema v2。
 - 主窗口插件市场副标题更新为「官方定时同步的已审核插件」，介绍文案同步说明新版本需重新审查后分发。
+- 后续市场修订：矢量图标改为写在插件发行版的 `plugin.json` 中，随 Release 一起审查；市场仓库移除 `icons/` 与 `sync_icons.py`，官方同步只自动更新 Star，清单与图标均来自 `plugin.json`。6 个插件已发布包含 `icon` 的新版本并审批进入名单，图标修改从此与普通版本更新走同一条重新审查流程。
 
 ### 页面切换残影修复
 
