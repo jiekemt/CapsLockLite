@@ -57,7 +57,7 @@ namespace CapsLockLite
         {
             if (!_pluginMarketOpen || _pluginSettingsScroll == null) return;
             _pluginSettingsTitle.Text = "插件市场";
-            _pluginSettingsSubtitle.Text = "来自 GitHub 的已审核插件";
+            _pluginSettingsSubtitle.Text = "官方定时同步的已审核插件";
             AttachPluginMarketView();
             SetPluginListVisible(false);
             _pluginSettingsHost.Visible = true;
@@ -66,16 +66,25 @@ namespace CapsLockLite
         private void OpenPluginMarket()
         {
             if (_pluginMarketOpen) return;
-            if (_pluginSettingsOpen) ClosePluginSettings();
+            if (_pluginSettingsOpen) ClosePluginSettings(false);
             if (_pluginSettingsScroll == null) return;
-            _pluginMarketOpen = true;
-            _pluginSettingsTitle.Text = "插件市场";
-            _pluginSettingsSubtitle.Text = "来自 GitHub 的已审核插件";
-            AttachPluginMarketView();
-            SetPluginListVisible(false);
-            _pluginSettingsHost.Visible = true;
-            _pluginSettingsHost.BringToFront();
-            LayoutPluginSettingsView();
+            if (_pagePlugins != null) _pagePlugins.SuspendLayout();
+            try
+            {
+                _pluginMarketOpen = true;
+                _pluginSettingsTitle.Text = "插件市场";
+                _pluginSettingsSubtitle.Text = "官方定时同步的已审核插件";
+                AttachPluginMarketView();
+                SetPluginListVisible(false);
+                _pluginSettingsHost.Visible = true;
+                _pluginSettingsHost.BringToFront();
+                LayoutPluginSettingsView();
+            }
+            finally
+            {
+                if (_pagePlugins != null) _pagePlugins.ResumeLayout(false);
+                RefreshPluginPageFrame();
+            }
             if (_pluginSettingsBack != null) _pluginSettingsBack.Focus();
             if (!_pluginMarketLoading && !_pluginMarketBusy && !_marketAutoUpdateRunning)
                 RequestMarketCatalog(false);
@@ -84,15 +93,24 @@ namespace CapsLockLite
         private void ClosePluginMarket()
         {
             if (!_pluginMarketOpen) return;
-            _pluginMarketOpen = false;
-            if (_pluginMarketView != null)
+            if (_pagePlugins != null) _pagePlugins.SuspendLayout();
+            try
             {
-                if (_pluginSettingsScroll != null) _pluginSettingsScroll.SetView(null);
-                _pluginMarketView.Dispose();
-                _pluginMarketView = null;
+                _pluginMarketOpen = false;
+                if (_pluginMarketView != null)
+                {
+                    if (_pluginSettingsScroll != null) _pluginSettingsScroll.SetView(null);
+                    _pluginMarketView.Dispose();
+                    _pluginMarketView = null;
+                }
+                if (_pluginSettingsHost != null) _pluginSettingsHost.Visible = false;
+                SetPluginListVisible(true);
             }
-            if (_pluginSettingsHost != null) _pluginSettingsHost.Visible = false;
-            SetPluginListVisible(true);
+            finally
+            {
+                if (_pagePlugins != null) _pagePlugins.ResumeLayout(false);
+                RefreshPluginPageFrame();
+            }
             if (_pluginList != null) _pluginList.Focus();
         }
 
@@ -156,18 +174,6 @@ namespace CapsLockLite
                     _pluginMarketCatalog = cached;
                     _pluginMarketView.SetCatalog(cached);
                     _pluginMarketView.SetLoading(true);
-                    // An old cache written before inline vector icons has no icon data.
-                    // Bypass the short registry TTL once so fallback letters do not linger
-                    // for five minutes after upgrading the client.
-                    for (int i = 0; i < cached.Plugins.Count; i++)
-                    {
-                        MarketPluginInfo info = cached.Plugins[i];
-                        if (info != null && info.Entry != null && info.Entry.Icon == null)
-                        {
-                            forceRefresh = true;
-                            break;
-                        }
-                    }
                 }
             }
             Thread worker = new Thread(delegate()

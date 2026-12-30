@@ -114,7 +114,7 @@ namespace CapsLockLite
             _infoCard.Controls.Add(_infoTitle);
 
             _infoDesc = Theme.MakeBlock(
-                "按照约定向仓库提交 Pull Request，通过审核后即可上架插件市场。",
+                "市场由官方按名单定时同步；插件新版本重新审查通过后才会分发。",
                 Theme.Body, Theme.TextSecondary, 0, 0, Theme.S(300));
             _infoCard.Controls.Add(_infoDesc);
 
@@ -277,6 +277,14 @@ namespace CapsLockLite
             RefreshButtonState();
             UpdateEmptyState();
             LayoutNow();
+            CommitViewFrame();
+        }
+
+        private void CommitViewFrame()
+        {
+            if (IsDisposed) return;
+            PerformLayout();
+            if (IsHandleCreated) Native.RedrawWindowNow(Handle);
         }
 
         private void RefreshButtonState()
@@ -470,6 +478,7 @@ namespace CapsLockLite
             UpdatePager(pages);
             UpdateEmptyState();
             LayoutNow();
+            CommitViewFrame();
         }
 
         private void UpdatePager(int pages)

@@ -1161,9 +1161,10 @@ namespace CapsLockLite
                         BeginInvoke((MethodInvoker)delegate
                         {
                             if (IsDisposed || !_pluginSettingsOpen || _pluginSettingsPluginId != refreshId) return;
-                            ClosePluginSettings();
+                            ClosePluginSettings(false);
                             PluginStatus refreshed = SelectedPlugin;
                             if (refreshed != null && refreshed.Id == refreshId) OpenPluginSettings();
+                            RefreshPluginPageFrame();
                         });
                     }
                     catch (InvalidOperationException) { }
@@ -1181,17 +1182,31 @@ namespace CapsLockLite
 
             _pluginSettingsScroll.SetView(view);
 
-            _pluginSettingsOpen = true;
-            SetPluginListVisible(false);
-            _pluginSettingsHost.Visible = true;
-            _pluginSettingsHost.BringToFront();
-            LayoutPluginSettingsView();
-            UpdatePluginButtons();
+            if (_pagePlugins != null) _pagePlugins.SuspendLayout();
+            try
+            {
+                _pluginSettingsOpen = true;
+                SetPluginListVisible(false);
+                _pluginSettingsHost.Visible = true;
+                _pluginSettingsHost.BringToFront();
+                LayoutPluginSettingsView();
+                UpdatePluginButtons();
+            }
+            finally
+            {
+                if (_pagePlugins != null) _pagePlugins.ResumeLayout(false);
+                RefreshPluginPageFrame();
+            }
             _pluginSettingsBack.Focus();
             ShowStatus("正在编辑「" + plugin.Name + "」的设置", MInfoSeverity.Info);
         }
 
         private void ClosePluginSettings()
+        {
+            ClosePluginSettings(true);
+        }
+
+        private void ClosePluginSettings(bool commitFrame)
         {
             SavePluginSettings();
 
@@ -1214,9 +1229,30 @@ namespace CapsLockLite
             _pluginSettingsPluginId = "";
             _pluginSettingsOpen = false;
 
-            if (_pluginSettingsHost != null) _pluginSettingsHost.Visible = false;
-            SetPluginListVisible(true);
-            UpdatePluginButtons();
+            if (_pagePlugins != null) _pagePlugins.SuspendLayout();
+            try
+            {
+                if (_pluginSettingsHost != null) _pluginSettingsHost.Visible = false;
+                SetPluginListVisible(true);
+                UpdatePluginButtons();
+            }
+            finally
+            {
+                if (_pagePlugins != null) _pagePlugins.ResumeLayout(false);
+                if (commitFrame) RefreshPluginPageFrame();
+            }
+        }
+
+        /// <summary>
+        /// Shows or hides the whole plugin-list surface and its second-level host in
+        /// one synchronous paint transaction. Without forcing every descendant to
+        /// repaint together, the newly shown scroll view can reach the screen before
+        /// the opaque host background and header labels have painted, leaving one
+        /// or more stale frames of the previous list underneath (visible tearing).
+        /// </summary>
+        private void RefreshPluginPageFrame()
+        {
+            CommitSurfaceFrame(_pagePlugins);
         }
 
         private void SavePluginSettings()

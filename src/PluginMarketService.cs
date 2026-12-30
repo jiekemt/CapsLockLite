@@ -19,6 +19,16 @@ namespace CapsLockLite
         public long AddedAtUnix { get; set; }
         public int RegistryIndex { get; set; }
         public MarketIcon Icon { get; set; }
+        public int Stars { get; set; }
+        public string Id { get; set; }
+        public string Version { get; set; }
+        public string Author { get; set; }
+        public string Description { get; set; }
+        public string License { get; set; }
+        public string MinHostVersion { get; set; }
+        public string SourceSha256 { get; set; }
+        public string PublishedAt { get; set; }
+        public long PublishedAtUnix { get; set; }
     }
 
     internal enum MarketSortField
@@ -85,9 +95,6 @@ namespace CapsLockLite
         public string ManifestUrl { get; set; }
         public string SourceUrl { get; set; }
         public string Error { get; set; }
-        public bool MetadataFromCache { get; set; }
-        public bool ReleaseFromCache { get; set; }
-        public bool ManifestFromCache { get; set; }
         public MarketInstallState State { get; set; }
         public bool InstalledLocally { get; set; }
         public string ActionNote { get; set; }
@@ -183,10 +190,11 @@ namespace CapsLockLite
     }
 
     /// <summary>
-    /// Read-only GitHub plugin market data: a tiny reviewed registry (name + repo
-    /// + inline vector icon), GitHub repo/release metadata, the plugin's
-    /// release-pinned manifest and source cache, plus local ownership records for
-    /// market installations.
+    /// Reviewed plugin market data. The official market publishes every field the
+    /// listing needs (approved manifest, stars, release time and vector icon) in
+    /// one plugins.json, so opening or refreshing the market performs a single
+    /// request and never calls the GitHub API per plugin. Installing still fetches
+    /// only the approved release tag's plugin.cs and verifies its embedded hash.
     /// </summary>
     internal sealed class PluginMarketService
     {
@@ -195,18 +203,12 @@ namespace CapsLockLite
         internal const string RegistryUrl = "https://raw.githubusercontent.com/jiekemt/CapsLockLite-Plugins/main/plugins.json";
 
         internal const int MaxPlugins = 500;
-        internal const int MaxRegistryBytes = 1024 * 1024;
-        internal const int MaxManifestBytes = 64 * 1024;
+        internal const int MaxRegistryBytes = 4 * 1024 * 1024;
         internal const int MaxSourceBytes = 512 * 1024;
-        internal const int MaxApiBytes = 1024 * 1024;
 
         private const int RegistryTtlSeconds = 300;
-        private const int RepoMetaTtlSeconds = 6 * 60 * 60;
-        private const int ReleaseTtlSeconds = 30 * 60;
-        private const int ManifestTtlSeconds = 30 * 60;
         private const int MaxCacheEntries = 600;
-        private const int MaxConcurrentPluginFetches = 6;
-        private const int MetadataTimeoutMs = 8000;
+        private const int RegistryTimeoutMs = 10000;
 
         private static readonly Regex NamePattern = new Regex("^[^\\r\\n\\t]+$", RegexOptions.CultureInvariant);
         private static readonly Regex OwnerPattern = new Regex("^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$", RegexOptions.CultureInvariant);
@@ -221,6 +223,11 @@ namespace CapsLockLite
         {
             "schema_version", "id", "name", "version", "author", "description",
             "license", "min_host_version", "source_sha256", "icon_sha256"
+        };
+        private static readonly string[] RegistryEntryFields = new string[]
+        {
+            "name", "repo", "added_at", "icon", "stars", "id", "version", "author",
+            "description", "license", "min_host_version", "source_sha256", "published_at"
         };
 
         private readonly string _dataDir;
@@ -483,7 +490,7 @@ namespace CapsLockLite
             try
             {
                 GitHubHttpResponse response = GitHubHttp.Get(url, accept,
-                    entry != null ? (entry.ETag ?? "") : "", MetadataTimeoutMs, maxBytes);
+                    entry != null ? (entry.ETag ?? "") : "", RegistryTimeoutMs, maxBytes);
                 if (response.StatusCode == 304)
                 {
                     if (entry == null || string.IsNullOrEmpty(entry.Body))
@@ -552,7 +559,7 @@ namespace CapsLockLite
             {
                 List<MarketRegistryEntry> entries = FetchRegistry(forceRefresh, warnings, seenWarnings, result);
                 IList<PluginStatus> runtime = PluginRuntime.SnapshotPlugins();
-                result.Plugins.AddRange(FetchPluginInfos(entries, forceRefresh, warnings, seenWarnings));
+                result.Plugins.AddRange(BuildPluginInfos(entries));
                 RefreshStates(result.Plugins, runtime);
                 result.Success = true;
                 result.Warning = JoinWarnings(warnings);
@@ -580,7 +587,7 @@ namespace CapsLockLite
             {
                 List<MarketRegistryEntry> entries = FetchRegistry(false, warnings, seenWarnings, result, true);
                 IList<PluginStatus> runtime = PluginRuntime.SnapshotPlugins();
-                result.Plugins.AddRange(FetchPluginInfos(entries, false, warnings, seenWarnings, true));
+                result.Plugins.AddRange(BuildPluginInfos(entries));
                 RefreshStates(result.Plugins, runtime);
                 result.Success = true;
                 result.FromCache = true;
@@ -606,21 +613,30 @@ namespace CapsLockLite
             result.FromCache = fromCache;
             RememberWarning(warnings, seenWarnings, notice);
             Dictionary<string, object> root = ParseObject(json, "plugins.json");
-            if (root == null || ReadInt(root, "schema_version") != 1)
-                throw new InvalidDataException("插件市场名单版本不受支持。");
+            if ((root == null || ReadInt(root, "schema_version") != 2) && fromCache && !cacheOnly && !forceRefresh)
+            {
+                // A cache written by a pre-v2 client can still be inside its short TTL
+                // right after upgrading. Bypass it once so the schema upgrade takes
+                // effect immediately instead of showing an error for five minutes.
+                json = FetchCachedText(RegistryUrl, "application/json", MaxRegistryBytes,
+                    RegistryTtlSeconds, true, out fromCache, out notice, false);
+                result.FromCache = fromCache;
+                RememberWarning(warnings, seenWarnings, notice);
+                root = ParseObject(json, "plugins.json");
+            }
+            if (root == null || ReadInt(root, "schema_version") != 2)
+                throw new InvalidDataException("插件市场名单版本不受支持，请升级 CapsLockLite。");
             object[] rawPlugins = ReadArray(root, "plugins");
             if (rawPlugins == null) throw new InvalidDataException("插件市场名单缺少 plugins 列表。");
             if (rawPlugins.Length > MaxPlugins) throw new InvalidDataException("插件市场名单超过数量上限。");
             List<MarketRegistryEntry> entries = new List<MarketRegistryEntry>();
             HashSet<string> seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             HashSet<string> seenRepos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            HashSet<string> seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < rawPlugins.Length; i++)
             {
                 Dictionary<string, object> obj = rawPlugins[i] as Dictionary<string, object>;
-                bool hasIcon = obj != null && obj.ContainsKey("icon");
-                if (obj == null || (obj.Count != 3 && obj.Count != 4)
-                    || !obj.ContainsKey("name") || !obj.ContainsKey("repo") || !obj.ContainsKey("added_at")
-                    || (obj.Count == 4 && !hasIcon))
+                if (obj == null || !HasExactRegistryFields(obj))
                 {
                     RememberWarning(warnings, seenWarnings, "忽略格式错误的插件市场条目。");
                     continue;
@@ -641,14 +657,11 @@ namespace CapsLockLite
                     continue;
                 }
                 MarketIcon icon = null;
-                if (hasIcon)
+                string iconError;
+                if (!MarketIcon.TryParse(obj["icon"], out icon, out iconError))
                 {
-                    string iconError;
-                    if (!MarketIcon.TryParse(obj["icon"], out icon, out iconError))
-                    {
-                        RememberWarning(warnings, seenWarnings, "忽略图标无效的插件市场条目：" + iconError);
-                        continue;
-                    }
+                    RememberWarning(warnings, seenWarnings, "忽略图标无效的插件市场条目：" + iconError);
+                    continue;
                 }
                 string owner = match.Groups[1].Value;
                 string repoName = match.Groups[2].Value;
@@ -657,7 +670,32 @@ namespace CapsLockLite
                     RememberWarning(warnings, seenWarnings, "忽略不符合命名规则的插件市场条目。");
                     continue;
                 }
-                if (!seenNames.Add(name) || !seenRepos.Add(owner + "/" + repoName))
+                int stars;
+                if (!TryReadNonNegativeInt(obj, "stars", out stars))
+                {
+                    RememberWarning(warnings, seenWarnings, "忽略 Star 数量无效的插件市场条目。");
+                    continue;
+                }
+                string id = ReadString(obj, "id");
+                string version = ReadString(obj, "version");
+                string author = ReadString(obj, "author");
+                string description = ReadString(obj, "description");
+                string license = ReadString(obj, "license");
+                string minHost = ReadString(obj, "min_host_version");
+                string sourceSha = ReadString(obj, "source_sha256");
+                long publishedAt = ParseListedAt(ReadString(obj, "published_at"));
+                if (string.IsNullOrEmpty(id) || id.Length > 64 || !IsTrimmedSingleLine(id) || !PluginIdPattern.IsMatch(id)
+                    || string.IsNullOrEmpty(version) || version.Length > 20 || !VersionPattern.IsMatch(version)
+                    || !IsTrimmedSingleLine(author) || author.Length > 60
+                    || !IsTrimmedSingleLine(description) || description.Length > 160
+                    || !IsTrimmedSingleLine(license) || license.Length > 40
+                    || !VersionPattern.IsMatch(minHost ?? "") || minHost.Length > 20
+                    || !ShaPattern.IsMatch(sourceSha ?? "") || publishedAt <= 0)
+                {
+                    RememberWarning(warnings, seenWarnings, "忽略版本或清单信息无效的插件市场条目。");
+                    continue;
+                }
+                if (!seenNames.Add(name) || !seenRepos.Add(owner + "/" + repoName) || !seenIds.Add(id))
                 {
                     RememberWarning(warnings, seenWarnings, "忽略重复的插件市场条目。");
                     continue;
@@ -670,194 +708,89 @@ namespace CapsLockLite
                 entry.AddedAtUnix = addedAt;
                 entry.RegistryIndex = entries.Count;
                 entry.Icon = icon;
+                entry.Stars = stars;
+                entry.Id = id;
+                entry.Version = version;
+                entry.Author = author;
+                entry.Description = description;
+                entry.License = license;
+                entry.MinHostVersion = minHost;
+                entry.SourceSha256 = sourceSha;
+                entry.PublishedAt = ReadString(obj, "published_at");
+                entry.PublishedAtUnix = publishedAt;
                 entries.Add(entry);
             }
             return entries;
         }
 
+        private static bool HasExactRegistryFields(Dictionary<string, object> obj)
+        {
+            if (obj == null || obj.Count != RegistryEntryFields.Length) return false;
+            for (int i = 0; i < RegistryEntryFields.Length; i++)
+                if (!obj.ContainsKey(RegistryEntryFields[i])) return false;
+            return true;
+        }
+
+        private static bool IsTrimmedSingleLine(string value)
+        {
+            return value != null && value.Length > 0 && value == value.Trim()
+                && value.IndexOf('\r') < 0 && value.IndexOf('\n') < 0 && value.IndexOf('\t') < 0;
+        }
+
+        private static bool TryReadNonNegativeInt(Dictionary<string, object> obj, string key, out int value)
+        {
+            value = 0;
+            object raw;
+            if (obj == null || !obj.TryGetValue(key, out raw) || raw == null) return false;
+            try
+            {
+                long parsed = Convert.ToInt64(raw, CultureInfo.InvariantCulture);
+                if (parsed < 0 || parsed > 1000000000L) return false;
+                value = (int)parsed;
+                return true;
+            }
+            catch { return false; }
+        }
+
         /// <summary>
-        /// Fetches independent plugin entries with bounded concurrency while keeping
-        /// the registry order and per-entry warning order deterministic. Each lane still
-        /// performs its own repo -> release -> manifest chain; no single slow plugin
-        /// blocks the rest of the market.
+        /// Builds every row from fields already embedded in the reviewed registry.
+        /// This method performs no network access and creates no background threads.
         /// </summary>
-        private List<MarketPluginInfo> FetchPluginInfos(IList<MarketRegistryEntry> entries, bool forceRefresh,
-            List<string> warnings, HashSet<string> seenWarnings, bool cacheOnly = false)
+        private List<MarketPluginInfo> BuildPluginInfos(IList<MarketRegistryEntry> entries)
         {
             List<MarketPluginInfo> results = new List<MarketPluginInfo>();
             if (entries == null || entries.Count == 0) return results;
-
-            int count = entries.Count;
-            MarketPluginInfo[] infos = new MarketPluginInfo[count];
-            List<string>[] laneWarnings = new List<string>[count];
-            HashSet<string>[] laneSeen = new HashSet<string>[count];
-            int nextIndex = -1;
-            object gate = new object();
-            int workerCount = Math.Min(MaxConcurrentPluginFetches, count);
-            Thread[] workers = new Thread[workerCount];
-            for (int w = 0; w < workerCount; w++)
+            for (int i = 0; i < entries.Count; i++)
             {
-                Thread worker = new Thread(delegate()
-                {
-                    while (true)
-                    {
-                        int index;
-                        lock (gate)
-                        {
-                            nextIndex++;
-                            index = nextIndex;
-                        }
-                        if (index >= count) return;
-                        List<string> localWarnings = new List<string>();
-                        HashSet<string> localSeen = new HashSet<string>(StringComparer.Ordinal);
-                        try
-                        {
-                            infos[index] = FetchPluginInfo(entries[index], forceRefresh, localWarnings, localSeen, cacheOnly);
-                        }
-                        catch (OutOfMemoryException) { throw; }
-                        catch (Exception ex)
-                        {
-                            MarketPluginInfo failed = new MarketPluginInfo();
-                            failed.Entry = entries[index];
-                            failed.State = MarketInstallState.Unavailable;
-                            failed.Error = ex.Message;
-                            infos[index] = failed;
-                        }
-                        laneWarnings[index] = localWarnings;
-                        laneSeen[index] = localSeen;
-                    }
-                });
-                worker.IsBackground = true;
-                worker.Name = "CapsLockLite.MarketFetch." + w.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                workers[w] = worker;
-                worker.Start();
-            }
-            for (int w = 0; w < workers.Length; w++) workers[w].Join();
-
-            for (int i = 0; i < count; i++)
-            {
-                if (infos[i] == null)
-                {
-                    MarketPluginInfo missing = new MarketPluginInfo();
-                    missing.Entry = entries[i];
-                    missing.State = MarketInstallState.Unavailable;
-                    missing.Error = "插件信息读取未完成。";
-                    infos[i] = missing;
-                }
-                results.Add(infos[i]);
-                List<string> local = laneWarnings[i];
-                if (local == null) continue;
-                for (int j = 0; j < local.Count; j++) RememberWarning(warnings, seenWarnings, local[j]);
-            }
-            return results;
-        }
-
-        private MarketPluginInfo FetchPluginInfo(MarketRegistryEntry entry, bool forceRefresh,
-            List<string> warnings, HashSet<string> seenWarnings, bool cacheOnly = false)
-        {
-            MarketPluginInfo info = new MarketPluginInfo();
-            info.Entry = entry;
-            info.State = MarketInstallState.Unavailable;
-            bool releaseStage = false;
-            try
-            {
-                bool fromCache;
-                string notice;
-                string repoUrl = "https://api.github.com/repos/" + entry.Owner + "/" + entry.RepoName;
-                string metaJson = FetchCachedText(repoUrl, "application/vnd.github+json", MaxApiBytes,
-                    RepoMetaTtlSeconds, forceRefresh, out fromCache, out notice, cacheOnly);
-                info.MetadataFromCache = fromCache;
-                RememberWarning(warnings, seenWarnings, notice);
-                Dictionary<string, object> meta = ParseObject(metaJson, entry.FullName);
-                if (meta == null) throw new InvalidDataException("GitHub 仓库信息格式无效。");
-                if (ReadBool(meta, "private") || ReadBool(meta, "archived") || ReadBool(meta, "disabled"))
-                    throw new InvalidDataException("插件仓库已归档或不可用。");
-                info.Stars = ReadNullableInt(meta, "stargazers_count");
-                info.RepoDescription = ReadString(meta, "description") ?? "";
-                releaseStage = true;
-
-                string releaseUrl = repoUrl + "/releases/latest";
-                string releaseJson = FetchCachedText(releaseUrl, "application/vnd.github+json", MaxApiBytes,
-                    ReleaseTtlSeconds, forceRefresh, out fromCache, out notice, cacheOnly);
-                info.ReleaseFromCache = fromCache;
-                RememberWarning(warnings, seenWarnings, notice);
-                Dictionary<string, object> release = ParseObject(releaseJson, entry.FullName + " release");
-                if (release == null) throw new InvalidDataException("GitHub Release 信息格式无效。");
-                string tag = ReadString(release, "tag_name") ?? "";
-                Match tagMatch = TagPattern.Match(tag);
-                if (ReadBool(release, "draft") || ReadBool(release, "prerelease") || !tagMatch.Success)
-                    throw new InvalidDataException("最新 Release 不是正式 vX.Y.Z 版本。");
-                info.ReleaseTag = tag;
-                info.ReleaseHtmlUrl = ReadString(release, "html_url") ?? "";
-                info.ReleasePublishedUnix = ParseUnixTime(ReadString(release, "published_at"));
-
-                string encodedTag = Uri.EscapeDataString(tag);
-                string baseUrl = "https://raw.githubusercontent.com/" + entry.Owner + "/" + entry.RepoName + "/" + encodedTag + "/";
+                MarketRegistryEntry entry = entries[i];
+                MarketPluginInfo info = new MarketPluginInfo();
+                info.Entry = entry;
+                info.Stars = entry.Stars;
+                info.ReleaseTag = "v" + entry.Version;
+                info.ReleasePublishedUnix = entry.PublishedAtUnix;
+                info.ReleaseHtmlUrl = "https://github.com/" + entry.FullName + "/releases/tag/"
+                    + Uri.EscapeDataString(info.ReleaseTag);
+                info.RepoDescription = entry.Description;
+                MarketPluginManifest manifest = new MarketPluginManifest();
+                manifest.SchemaVersion = 1;
+                manifest.Id = entry.Id;
+                manifest.Name = entry.Name;
+                manifest.Version = entry.Version;
+                manifest.Author = entry.Author;
+                manifest.Description = entry.Description;
+                manifest.License = entry.License;
+                manifest.MinHostVersion = entry.MinHostVersion;
+                manifest.SourceSha256 = entry.SourceSha256;
+                manifest.IconSha256 = "";
+                info.Manifest = manifest;
+                string baseUrl = "https://raw.githubusercontent.com/" + entry.Owner + "/" + entry.RepoName
+                    + "/" + Uri.EscapeDataString(info.ReleaseTag) + "/";
                 info.ManifestUrl = baseUrl + "plugin.json";
                 info.SourceUrl = baseUrl + "plugin.cs";
-                // Release tags are immutable: the manifest URL includes the tag, so a valid
-                // cached manifest for this exact tag can be reused even on a forced refresh.
-                // This removes one raw.githubusercontent request per unchanged plugin.
-                bool manifestReused = false;
-                if (!cacheOnly)
-                {
-                    string cachedManifest;
-                    if (TryGetCachedText(info.ManifestUrl, out cachedManifest))
-                    {
-                        try
-                        {
-                            info.Manifest = ParseManifest(cachedManifest, entry.Name, tagMatch.Groups[1].Value, entry.FullName);
-                            info.ManifestFromCache = true;
-                            manifestReused = true;
-                        }
-                        catch
-                        {
-                            info.Manifest = null;
-                        }
-                    }
-                }
-                if (!manifestReused)
-                {
-                    string manifestJson = FetchCachedText(info.ManifestUrl, "application/json", MaxManifestBytes,
-                        ManifestTtlSeconds, forceRefresh, out fromCache, out notice, cacheOnly);
-                    info.ManifestFromCache = fromCache;
-                    RememberWarning(warnings, seenWarnings, notice);
-                    info.Manifest = ParseManifest(manifestJson, entry.Name, tagMatch.Groups[1].Value, entry.FullName);
-                }
                 info.Error = "";
+                results.Add(info);
             }
-            catch (GitHubHttpException ex)
-            {
-                if (ex.StatusCode == 404)
-                {
-                    if (!releaseStage)
-                    {
-                        info.Error = "插件仓库不存在或无法访问";
-                        info.State = MarketInstallState.Unavailable;
-                    }
-                    else if (info.ReleaseTag.Length == 0 && info.Manifest == null)
-                    {
-                        info.Error = "暂无正式 Release";
-                        info.State = MarketInstallState.NoRelease;
-                    }
-                    else
-                    {
-                        info.Error = ex.Message;
-                        info.State = MarketInstallState.Unavailable;
-                    }
-                }
-                else
-                {
-                    info.Error = ex.Message;
-                    info.State = MarketInstallState.Unavailable;
-                }
-            }
-            catch (Exception ex)
-            {
-                info.Error = ex.Message;
-                info.State = MarketInstallState.Unavailable;
-            }
-            return info;
+            return results;
         }
 
         /// <summary>Checks only market-managed repositories, used by auto-update.</summary>
@@ -881,7 +814,7 @@ namespace CapsLockLite
                     if (!byRepo.TryGetValue(records[i].Repo ?? "", out entry)) continue;
                     targets.Add(entry);
                 }
-                List<MarketPluginInfo> fetched = FetchPluginInfos(targets, forceRefresh, warnings, seenWarnings);
+                List<MarketPluginInfo> fetched = BuildPluginInfos(targets);
                 for (int i = 0; i < fetched.Count; i++)
                 {
                     MarketPluginInfo info = fetched[i];

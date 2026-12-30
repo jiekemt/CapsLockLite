@@ -1294,8 +1294,27 @@ namespace CapsLockLite
         }
 
         // ---- pages ---------------------------------------------------------
+        /// <summary>
+        /// Forces one surface and all of its visible descendants through a full
+        /// invalidate/erase/paint cycle synchronously. Page and tab switches change
+        /// several native child windows at once; without this commit the compositor
+        /// can present a frame where the new view is only partly painted and stale
+        /// controls from the previous view remain visible.
+        /// </summary>
+        private static void CommitSurfaceFrame(Control surface)
+        {
+            if (surface == null || surface.IsDisposed) return;
+            surface.PerformLayout();
+            if (surface.IsHandleCreated) Native.RedrawWindowNow(surface.Handle);
+        }
+
         private void SwitchPage(string page)
         {
+            if (page != "settings" && page != "about" && page != "plugins" && page != "macros") page = "keys";
+            bool batch = _content != null && !_content.IsDisposed;
+            if (batch) _content.SuspendLayout();
+            try
+            {
             if (page != "settings" && page != "about" && page != "plugins" && page != "macros") page = "keys";
             _currentPage = page;
             _pageKeys.Visible = page == "keys";
@@ -1344,9 +1363,18 @@ namespace CapsLockLite
             // The header selector belongs to the shortcuts page only; the title
             // width reserve depends on it, so re-run the content layout once the
             // shell has real dimensions.
-            UpdatePresetBarVisibility();
-            if (_shellReady) LayoutContent();
-            if (_shellReady) AnimateNavIndicator(NavForPage(page));
+                UpdatePresetBarVisibility();
+                if (_shellReady) LayoutContent();
+                if (_shellReady) AnimateNavIndicator(NavForPage(page));
+            }
+            finally
+            {
+                if (batch)
+                {
+                    _content.ResumeLayout(false);
+                    if (_shellReady) CommitSurfaceFrame(_content);
+                }
+            }
         }
 
         // ---- engine / config plumbing --------------------------------------

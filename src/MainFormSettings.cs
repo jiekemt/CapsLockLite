@@ -665,10 +665,19 @@ namespace CapsLockLite
         private void RebuildSettingsSection()
         {
             if (_settingsHost == null) return;
-            _cardAppearance.Visible = _settingsSection == 0;
-            _cardBehavior.Visible = _settingsSection == 1;
-            _cardData.Visible = _settingsSection == 2;
-            LayoutSettingsPage();
+            _settingsHost.SuspendLayout();
+            try
+            {
+                _cardAppearance.Visible = _settingsSection == 0;
+                _cardBehavior.Visible = _settingsSection == 1;
+                _cardData.Visible = _settingsSection == 2;
+                LayoutSettingsPage();
+            }
+            finally
+            {
+                _settingsHost.ResumeLayout(false);
+                CommitSurfaceFrame(_settingsHost);
+            }
         }
 
         /// <summary>Switches the card under the segment tabs.</summary>

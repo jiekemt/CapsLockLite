@@ -162,12 +162,12 @@ namespace CapsLockLite
             Func<string, string> previous = UpdateService.TestFetcher;
             try
             {
-                string giteeLatest = "[" + GiteeFixture("v1.34.0", "Gitee notes", false, true) + "]";
-                string githubLatest = GithubFixture("v1.34.0", "GitHub notes");
-                string giteeManifestUrl = "https://gitee.com/jiekemt/CapsLockLite/releases/download/v1.34.0/update.json";
-                string githubManifestUrl = "https://github.com/jiekemt/CapsLockLite/releases/download/v1.34.0/update.json";
-                string giteeManifest = "{\"version\":\"1.34.0\",\"summary\":\"自动更新与新版关于页\"}";
-                string githubManifest = "{\"version\":\"v1.34.0\",\"summary\":\"GitHub summary\"}";
+                string giteeLatest = "[" + GiteeFixture("v1.35.0", "Gitee notes", false, true) + "]";
+                string githubLatest = GithubFixture("v1.35.0", "GitHub notes");
+                string giteeManifestUrl = "https://gitee.com/jiekemt/CapsLockLite/releases/download/v1.35.0/update.json";
+                string githubManifestUrl = "https://github.com/jiekemt/CapsLockLite/releases/download/v1.35.0/update.json";
+                string giteeManifest = "{\"version\":\"1.35.0\",\"summary\":\"自动更新与新版关于页\"}";
+                string githubManifest = "{\"version\":\"v1.35.0\",\"summary\":\"GitHub summary\"}";
                 UpdateService.TestFetcher = delegate(string url)
                 {
                     if (url == UpdateService.GiteeReleasesApi) return giteeLatest;
@@ -177,7 +177,7 @@ namespace CapsLockLite
                     throw new InvalidOperationException("unexpected url " + url);
                 };
                 UpdateCheckResult result = UpdateService.CheckLatest();
-                Check("update check: both sources report a newer release", result.Success && result.UpdateAvailable && result.Release != null && result.Release.VersionText == "1.34.0", result == null ? "" : result.Error);
+                Check("update check: both sources report a newer release", result.Success && result.UpdateAvailable && result.Release != null && result.Release.VersionText == "1.35.0", result == null ? "" : result.Error);
                 Check("update check: Gitee is the preferred source", result.Release != null && result.Release.Sources.Count == 2 && result.Release.Sources[0].Id == UpdateSourceIds.Gitee, "");
                 Check("update check: summary is read from update.json", result.Release != null && result.Release.Summary == "自动更新与新版关于页", result.Release == null ? "" : result.Release.Summary);
                 Check("update check: Gitee manifest is preferred", result.Release != null && result.Release.Summary != "GitHub summary", result.Release == null ? "" : result.Release.Summary);
@@ -196,7 +196,7 @@ namespace CapsLockLite
                 Check("update check: bad update.json is mentioned in partial error", fallback.PartialError != null && fallback.PartialError.Contains("Gitee") && fallback.PartialError.Contains("update.json"), fallback.PartialError ?? "");
 
                 // A newer release without update.json still updates, with the neutral fallback text in the UI.
-                string giteeNoManifest = "[" + GiteeFixture("v1.34.0", "no manifest", false, true, false) + "]";
+                string giteeNoManifest = "[" + GiteeFixture("v1.35.0", "no manifest", false, true, false) + "]";
                 UpdateService.TestFetcher = delegate(string url)
                 {
                     if (url == UpdateService.GiteeReleasesApi) return giteeNoManifest;
@@ -208,7 +208,7 @@ namespace CapsLockLite
 
                 UpdateService.TestFetcher = delegate(string url)
                 {
-                    if (url == UpdateService.GiteeReleasesApi) return "[" + GiteeFixture("v1.33.5", "current", false, true) + "]";
+                    if (url == UpdateService.GiteeReleasesApi) return "[" + GiteeFixture("v1.34.0", "current", false, true) + "]";
                     throw new InvalidOperationException("GitHub unavailable");
                 };
                 UpdateCheckResult current = UpdateService.CheckLatest();
@@ -404,17 +404,6 @@ namespace CapsLockLite
             return path;
         }
 
-        private static string MarketTestManifest(string id, string name, string version, string sourceSha,
-            string iconSha, string minHost)
-        {
-            string json = "{\"schema_version\":1,\"id\":\"" + id + "\",\"name\":\"" + name + "\","
-                + "\"version\":\"" + version + "\",\"author\":\"Acme\",\"description\":\"Demo plugin\","
-                + "\"license\":\"MIT\",\"min_host_version\":\"" + minHost + "\","
-                + "\"source_sha256\":\"" + sourceSha + "\"";
-            if (!string.IsNullOrEmpty(iconSha)) json += ",\"icon_sha256\":\"" + iconSha + "\"";
-            return json + "}";
-        }
-
         private static MarketPluginInfo MarketTestInfo(MarketRegistryEntry entry, string id, string version,
             string sourceSha, string minHost, string iconSha)
         {
@@ -447,6 +436,17 @@ namespace CapsLockLite
             return null;
         }
 
+        private static string MarketTestRegistryEntry(string name, string slug, string id, string version,
+            string sourceSha, string publishedAt, string starsJson, string iconJson)
+        {
+            return "{\"name\":\"" + name + "\",\"repo\":\"https://github.com/acme/capslocklite-plugin-" + slug
+                + "\",\"added_at\":\"2026-12-29T12:00:00Z\",\"stars\":" + starsJson
+                + ",\"id\":\"" + id + "\",\"version\":\"" + version
+                + "\",\"author\":\"Acme\",\"description\":\"Demo plugin\",\"license\":\"MIT\","
+                + "\"min_host_version\":\"1.0.0\",\"source_sha256\":\"" + sourceSha
+                + "\",\"published_at\":\"" + publishedAt + "\",\"icon\":" + iconJson + "}";
+        }
+
         private static void TestPluginMarketService()
         {
             string root = Path.Combine(Path.GetTempPath(), "CapsLockLite-selftest-market-" + Guid.NewGuid().ToString("N"));
@@ -463,76 +463,74 @@ namespace CapsLockLite
                     + "{\"type\":\"rect\",\"x\":14,\"y\":8,\"w\":36,\"h\":48,\"r\":9,\"paint\":\"stroke\"},"
                     + "{\"type\":\"circle\",\"cx\":24,\"cy\":20,\"r\":2.4,\"paint\":\"solid\"},"
                     + "{\"type\":\"line\",\"points\":[[27,51],[37,51]],\"paint\":\"stroke\"}]}";
-
-                string repoApi = "https://api.github.com/repos/acme/capslocklite-plugin-demo";
-                string releaseApi = repoApi + "/releases/latest";
-                string rawBase = "https://raw.githubusercontent.com/acme/capslocklite-plugin-demo/v1.2.3/";
-                string manifestUrl = rawBase + "plugin.json";
-                string sourceUrl = rawBase + "plugin.cs";
-
-                string registryJson = "{\"schema_version\":1,\"plugins\":["
-                    + "{\"name\":\"Demo Plugin\",\"repo\":\"https://github.com/acme/capslocklite-plugin-demo\",\"added_at\":\"2026-12-29T12:00:00Z\",\"icon\":" + testIcon + "},"
-                    + "{\"name\":\"Extra\",\"repo\":\"https://github.com/acme/capslocklite-plugin-extra\",\"added_at\":\"2026-12-29T12:00:00Z\",\"version\":\"1.0.0\"},"
-                    + "{\"name\":\"Bad Icon\",\"repo\":\"https://github.com/acme/capslocklite-plugin-badicon\",\"added_at\":\"2026-12-29T12:00:00Z\",\"icon\":{\"viewBox\":64,\"stroke\":4.2,\"shapes\":[]}},"
-                    + "{\"name\":\"Bad Repo\",\"repo\":\"https://github.com/acme/not-a-market-plugin\",\"added_at\":\"2026-12-29T12:00:00Z\"},"
-                    + "{\"name\":\"No Time\",\"repo\":\"https://github.com/acme/capslocklite-plugin-notime\"},"
-                    + "{\"name\":\"Bad Time\",\"repo\":\"https://github.com/acme/capslocklite-plugin-badtime\",\"added_at\":\"2026-12-29 12:00\"},"
-                    + "{\"name\":\"Demo Plugin\",\"repo\":\"https://github.com/acme/capslocklite-plugin-demo\",\"added_at\":\"2026-12-29T12:00:00Z\",\"icon\":" + testIcon + "}"
-                    + "]}";
-                string metaJson = "{\"full_name\":\"acme/capslocklite-plugin-demo\",\"stargazers_count\":42,"
-                    + "\"description\":\"Demo repository\",\"private\":false,\"archived\":false,\"disabled\":false}";
-                string releaseJson = "{\"tag_name\":\"v1.2.3\",\"draft\":false,\"prerelease\":false,"
-                    + "\"html_url\":\"https://github.com/acme/capslocklite-plugin-demo/releases/tag/v1.2.3\","
-                    + "\"published_at\":\"2026-12-29T00:00:00Z\"}";
-                string manifestJson = MarketTestManifest(id, name, "1.2.3", sourceHash, "", "1.0.0");
-
+                string valid = MarketTestRegistryEntry(name, "demo", id, "1.2.3", sourceHash,
+                    "2026-12-29T01:02:03Z", "42", testIcon);
+                string badStars = MarketTestRegistryEntry("Bad Stars", "badstars", "com.selftest.badstars", "1.0.0",
+                    TestShaA, "2026-12-29T01:02:03Z", "-1", testIcon);
+                string badSha = MarketTestRegistryEntry("Bad Sha", "badsha", "com.selftest.badsha", "1.0.0",
+                    "not-a-hash", "2026-12-29T01:02:03Z", "1", testIcon);
+                string badVersion = MarketTestRegistryEntry("Bad Version", "badversion", "com.selftest.badversion", "1.0",
+                    TestShaA, "2026-12-29T01:02:03Z", "1", testIcon);
+                string duplicateId = MarketTestRegistryEntry("Duplicate Id", "dupid", id, "2.0.0",
+                    TestShaA, "2026-12-29T01:02:03Z", "1", testIcon);
+                string badIcon = MarketTestRegistryEntry("Bad Icon", "badicon", "com.selftest.badicon", "1.0.0",
+                    TestShaA, "2026-12-29T01:02:03Z", "1", "{\"viewBox\":64,\"stroke\":4.2,\"shapes\":[]}");
+                string registryJson = "{\"schema_version\":2,\"plugins\":[" + valid + "," + badStars + "," + badSha
+                    + "," + badVersion + "," + duplicateId + "," + badIcon + "," + valid + "]}";
+                string sourceUrl = "https://raw.githubusercontent.com/acme/capslocklite-plugin-demo/v1.2.3/plugin.cs";
                 Dictionary<string, GitHubHttpResponse> responses = new Dictionary<string, GitHubHttpResponse>(StringComparer.OrdinalIgnoreCase);
                 responses[PluginMarketService.RegistryUrl] = MarketTestText(registryJson);
-                responses[repoApi] = MarketTestText(metaJson);
-                responses[releaseApi] = MarketTestText(releaseJson);
-                responses[manifestUrl] = MarketTestText(manifestJson);
                 responses[sourceUrl] = MarketTestText(source);
                 int calls = 0;
                 GitHubHttp.TestFetcher = delegate(string url, Dictionary<string, string> headers)
                 {
                     calls++;
                     GitHubHttpResponse found;
-                    if (!responses.TryGetValue(url, out found)) throw new GitHubHttpException(404, "missing fixture " + url);
+                    if (!responses.TryGetValue(url, out found)) throw new GitHubHttpException(404, "unexpected request " + url);
                     return found;
                 };
 
                 PluginMarketService service = new PluginMarketService(Path.Combine(root, "svc1"));
                 MarketCatalogResult first = service.LoadCatalog(false);
-                Check("market: catalog loads reviewed name+repo entry and skips invalid rows",
+                Check("market: catalog loads complete embedded entries and skips invalid rows",
                     first.Success && first.Plugins.Count == 1 && !string.IsNullOrEmpty(first.Warning),
                     first.Error + " " + first.Warning + " count=" + first.Plugins.Count);
                 MarketPluginInfo info = first.Plugins.Count > 0 ? first.Plugins[0] : null;
-                Check("market: GitHub stars and release-pinned manifest are read",
+                Check("market: version, stars and manifest are read from plugins.json alone",
                     info != null && info.Stars.HasValue && info.Stars.Value == 42 && info.ReleaseTag == "v1.2.3"
-                    && info.Manifest != null && info.Manifest.Version == "1.2.3"
-                    && info.State == MarketInstallState.Available,
+                    && info.ReleasePublishedUnix == DateTimeOffset.Parse("2026-12-29T01:02:03Z").ToUnixTimeSeconds()
+                    && info.Manifest != null && info.Manifest.Id == id && info.Manifest.Version == "1.2.3"
+                    && info.Manifest.Author == "Acme" && info.Manifest.Description == "Demo plugin"
+                    && info.Manifest.License == "MIT" && info.Manifest.MinHostVersion == "1.0.0"
+                    && info.Manifest.SourceSha256 == sourceHash && info.State == MarketInstallState.Available,
                     info == null ? "null" : (info.Error + " stars=" + info.Stars + " state=" + info.State));
-                Check("market: added_at is parsed as UTC listing time and missing/invalid entries are skipped",
-                    info != null && info.Entry != null && info.Entry.AddedAtUnix == DateTimeOffset.Parse("2026-12-29T12:00:00Z").ToUnixTimeSeconds()
-                    && first.Plugins.Count == 1, info == null ? "null" : info.Entry.AddedAtUnix.ToString());
-                Check("market: first load uses four GitHub requests", calls == 4, calls.ToString());
-                Check("market: inline vector icon arrives with the registry without an icon request",
+                Check("market: added_at is parsed as UTC listing time",
+                    info != null && info.Entry != null && info.Entry.AddedAtUnix == DateTimeOffset.Parse("2026-12-29T12:00:00Z").ToUnixTimeSeconds(),
+                    info == null || info.Entry == null ? "null" : info.Entry.AddedAtUnix.ToString());
+                Check("market: first load uses exactly one plugins.json request", calls == 1, calls.ToString());
+                Check("market: inline vector icon is available without another request",
                     info != null && info.Entry != null && info.Entry.Icon != null
                     && info.Entry.Icon.ViewBox == 64 && info.Entry.Icon.Shapes.Count == 4
                     && info.Entry.Icon.Shapes[0].Paint == "tint" && info.Entry.Icon.Shapes[1].Paint == "stroke"
                     && info.Entry.Icon.Shapes[2].Type == "circle" && info.Entry.Icon.Shapes[3].Points.Count == 2,
                     info == null || info.Entry == null || info.Entry.Icon == null ? "missing icon" : info.Entry.Icon.Shapes.Count.ToString());
+                Check("market: install source URL is pinned to the approved version tag",
+                    info != null && info.SourceUrl == sourceUrl, info == null ? "null" : info.SourceUrl);
                 MarketCatalogResult second = service.LoadCatalog(false);
                 Check("market: second load is served from cache without requests",
-                    second.Success && second.FromCache && calls == 4 && second.Plugins.Count == 1,
+                    second.Success && second.FromCache && calls == 1 && second.Plugins.Count == 1,
                     "calls=" + calls + " fromCache=" + second.FromCache);
+                MarketCatalogResult cachedOnly = new PluginMarketService(Path.Combine(root, "svc1")).LoadCatalogCached();
+                Check("market: cached-only catalog also needs no request",
+                    cachedOnly.Success && cachedOnly.FromCache && cachedOnly.Plugins.Count == 1 && calls == 1,
+                    "calls=" + calls + " count=" + cachedOnly.Plugins.Count + " " + cachedOnly.Error);
 
                 string downloadError = null;
                 string downloaded = info == null ? null : service.DownloadSource(info, out downloadError);
-                Check("market: source download verifies manifest SHA-256",
+                Check("market: source download verifies the registry SHA-256",
                     downloaded != null && File.Exists(downloaded) && Path.GetFileName(downloaded) == "plugin.cs"
-                    && PluginMarketService.HashBytes(File.ReadAllBytes(downloaded)) == sourceHash,
-                    downloadError ?? "");
+                    && PluginMarketService.HashBytes(File.ReadAllBytes(downloaded)) == sourceHash && calls == 2,
+                    downloadError ?? ("calls=" + calls));
                 if (downloaded != null)
                 {
                     string downloadDir = Path.GetDirectoryName(downloaded);
@@ -564,14 +562,17 @@ namespace CapsLockLite
                     tamperError ?? "");
                 responses[sourceUrl] = MarketTestText(source);
 
-                string oldManifest = manifestJson;
-                responses[manifestUrl] = MarketTestText(MarketTestManifest(id, name, "9.9.9", sourceHash, "", "1.0.0"));
-                MarketCatalogResult badManifest = new PluginMarketService(Path.Combine(root, "svc-badmanifest")).LoadCatalog(false);
-                Check("market: manifest version must match the release tag",
-                    badManifest.Success && badManifest.Plugins.Count == 1 && badManifest.Plugins[0].Manifest == null
-                    && badManifest.Plugins[0].Error.Contains("版本"),
-                    badManifest.Plugins.Count == 0 ? badManifest.Error : badManifest.Plugins[0].Error);
-                responses[manifestUrl] = MarketTestText(oldManifest);
+                responses[PluginMarketService.RegistryUrl] = MarketTestText("{\"schema_version\":1,\"plugins\":[]}");
+                MarketCatalogResult legacy = new PluginMarketService(Path.Combine(root, "svc-legacy")).LoadCatalog(false);
+                Check("market: old schema v1 registry is rejected with an upgrade hint",
+                    !legacy.Success && !string.IsNullOrEmpty(legacy.Error) && legacy.Error.Contains("升级"),
+                    legacy.Error);
+                responses[PluginMarketService.RegistryUrl] = MarketTestText(registryJson);
+                int beforeUpgrade = calls;
+                MarketCatalogResult upgraded = new PluginMarketService(Path.Combine(root, "svc-legacy")).LoadCatalog(false);
+                Check("market: stale cached v1 registry is bypassed once after client upgrade",
+                    upgraded.Success && upgraded.Plugins.Count == 1 && !upgraded.FromCache && calls - beforeUpgrade == 1,
+                    upgraded.Error + " calls=" + (calls - beforeUpgrade) + " fromCache=" + upgraded.FromCache);
 
                 long reset = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 3600;
                 GitHubHttp.TestFetcher = delegate(string url, Dictionary<string, string> headers)
@@ -665,125 +666,70 @@ namespace CapsLockLite
             return text.ToString();
         }
 
-        private static void TestMarketParallelFetch()
+        private static void TestMarketSingleRequestCatalog()
         {
-            string root = Path.Combine(Path.GetTempPath(), "CapsLockLite-selftest-market-parallel-" + Guid.NewGuid().ToString("N"));
+            string root = Path.Combine(Path.GetTempPath(), "CapsLockLite-selftest-market-catalog-" + Guid.NewGuid().ToString("N"));
             Func<string, Dictionary<string, string>, GitHubHttpResponse> previous = GitHubHttp.TestFetcher;
             try
             {
                 Directory.CreateDirectory(root);
-                const int pluginCount = 6;
-                Dictionary<string, GitHubHttpResponse> responses =
-                    new Dictionary<string, GitHubHttpResponse>(StringComparer.OrdinalIgnoreCase);
-                StringBuilder registry = new StringBuilder("{\"schema_version\":1,\"plugins\":[");
+                const int pluginCount = 40;
+                string testIcon = "{\"viewBox\":64,\"stroke\":4.2,\"shapes\":[{\"type\":\"line\",\"points\":[[12,12],[52,52]],\"paint\":\"stroke\"}]}";
+                StringBuilder registry = new StringBuilder("{\"schema_version\":2,\"plugins\":[");
                 for (int i = 0; i < pluginCount; i++)
                 {
-                    string slug = "capslocklite-plugin-parallel-" + i.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                    string name = "Parallel " + i.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                    string id = "com.selftest.parallel" + i.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                    string repoApi = "https://api.github.com/repos/acme/" + slug;
-                    string rawBase = "https://raw.githubusercontent.com/acme/" + slug + "/v1.0.0/";
                     if (i > 0) registry.Append(",");
-                    registry.Append("{\"name\":\"" + name + "\",\"repo\":\"https://github.com/acme/" + slug
-                        + "\",\"added_at\":\"2026-12-29T12:00:00Z\"}");
-                    string meta = "{\"full_name\":\"acme/" + slug + "\",\"stargazers_count\":"
-                        + i.ToString(System.Globalization.CultureInfo.InvariantCulture)
-                        + ",\"description\":\"Demo repository\",\"private\":false,\"archived\":false,\"disabled\":false}";
-                    string release = "{\"tag_name\":\"v1.0.0\",\"draft\":false,\"prerelease\":false,"
-                        + "\"html_url\":\"https://github.com/acme/" + slug + "/releases/tag/v1.0.0\","
-                        + "\"published_at\":\"2026-12-29T00:00:00Z\"}";
-                    responses[repoApi] = MarketTestText(meta);
-                    responses[repoApi + "/releases/latest"] = MarketTestText(release);
-                    responses[rawBase + "plugin.json"] = MarketTestText(MarketTestManifest(id, name, "1.0.0", TestShaA, "", "1.0.0"));
+                    string n = i.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    registry.Append(MarketTestRegistryEntry("Catalog " + n, "catalog-" + n, "com.selftest.catalog" + n,
+                        "1.2." + n, TestShaA, "2026-12-29T00:00:00Z", n, testIcon));
                 }
                 registry.Append("]}");
+                Dictionary<string, GitHubHttpResponse> responses = new Dictionary<string, GitHubHttpResponse>(StringComparer.OrdinalIgnoreCase);
                 responses[PluginMarketService.RegistryUrl] = MarketTestText(registry.ToString());
                 int calls = 0;
                 int active = 0;
                 int maxActive = 0;
-                string failOnceUrl = null;
-                int failOnceHits = 0;
                 object gate = new object();
                 GitHubHttp.TestFetcher = delegate(string url, Dictionary<string, string> headers)
                 {
-                    lock (gate)
-                    {
-                        calls++;
-                        active++;
-                        if (active > maxActive) maxActive = active;
-                    }
+                    lock (gate) { calls++; active++; if (active > maxActive) maxActive = active; }
                     try
                     {
-                        Thread.Sleep(60);
-                        if (url == failOnceUrl && Interlocked.Exchange(ref failOnceHits, 1) == 0)
-                            throw new GitHubHttpException(0, "模拟临时网络失败");
                         GitHubHttpResponse found;
-                        if (!responses.TryGetValue(url, out found)) throw new GitHubHttpException(404, "missing fixture " + url);
+                        if (!responses.TryGetValue(url, out found)) throw new GitHubHttpException(404, "unexpected request " + url);
                         return found;
                     }
-                    finally
-                    {
-                        lock (gate) active--;
-                    }
+                    finally { lock (gate) active--; }
                 };
-
-                string dataDir = Path.Combine(root, "svc");
-                Stopwatch watch = Stopwatch.StartNew();
-                MarketCatalogResult result = new PluginMarketService(dataDir).LoadCatalog(false);
-                watch.Stop();
+                PluginMarketService service = new PluginMarketService(Path.Combine(root, "svc"));
+                MarketCatalogResult result = service.LoadCatalog(false);
                 bool ordered = result.Success && result.Plugins.Count == pluginCount;
                 if (ordered)
                 {
                     for (int i = 0; i < pluginCount; i++)
                     {
                         MarketPluginInfo item = result.Plugins[i];
-                        ordered = item.Entry.Name == "Parallel " + i.ToString(System.Globalization.CultureInfo.InvariantCulture)
-                            && item.Manifest != null && item.Manifest.Id == "com.selftest.parallel" + i.ToString(System.Globalization.CultureInfo.InvariantCulture)
-                            && item.Stars.HasValue && item.Stars.Value == i && item.State == MarketInstallState.Available;
+                        string n = i.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                        ordered = item.Entry.Name == "Catalog " + n
+                            && item.Manifest != null && item.Manifest.Id == "com.selftest.catalog" + n
+                            && item.Manifest.Version == "1.2." + n
+                            && item.Stars.HasValue && item.Stars.Value == i
+                            && item.State == MarketInstallState.Available;
                         if (!ordered) break;
                     }
                 }
-                Check("market: six independent plugins are fetched concurrently in bounded lanes",
-                    result.Success && calls == 19 && maxActive >= 3 && maxActive <= 6 && watch.ElapsedMilliseconds < 700,
-                    "success=" + result.Success + " calls=" + calls + " maxActive=" + maxActive + " ms=" + watch.ElapsedMilliseconds + " error=" + result.Error);
-                Check("market: parallel fetch preserves registry order and per-plugin metadata",
-                    ordered, result.Plugins.Count == 0 ? result.Error : (result.Plugins[0].Error ?? ""));
-
-                int callsAfterFirst = calls;
-                MarketCatalogResult cached = new PluginMarketService(dataDir).LoadCatalog(false);
-                Check("market: parallel fetch cache round-trips a complete snapshot",
-                    cached.Success && cached.FromCache && cached.Plugins.Count == pluginCount && calls == callsAfterFirst,
-                    "calls=" + calls + " cached=" + cached.Plugins.Count + " fromCache=" + cached.FromCache);
-
-                int callsBeforeOffline = calls;
-                MarketCatalogResult offline = new PluginMarketService(dataDir).LoadCatalogCached();
-                Check("market: cached-only snapshot is shown without network requests",
-                    offline.Success && offline.FromCache && offline.Plugins.Count == pluginCount && calls == callsBeforeOffline,
-                    "offline=" + offline.Success + " plugins=" + offline.Plugins.Count + " calls=" + calls + " error=" + offline.Error);
-
-                int callsBeforeForced = calls;
-                MarketCatalogResult forced = new PluginMarketService(dataDir).LoadCatalog(true);
-                int forcedDelta = calls - callsBeforeForced;
-                bool allManifestsReused = forced.Success && forced.Plugins.Count == pluginCount;
-                if (allManifestsReused)
-                {
-                    for (int i = 0; i < pluginCount; i++)
-                    {
-                        if (forced.Plugins[i].Manifest == null || !forced.Plugins[i].ManifestFromCache) { allManifestsReused = false; break; }
-                    }
-                }
-                Check("market: forced refresh reuses cached manifest when release tag is unchanged",
-                    allManifestsReused && forcedDelta == 13,
-                    "reused=" + allManifestsReused + " delta=" + forcedDelta + " plugins=" + forced.Plugins.Count + " error=" + forced.Error);
-
-                failOnceUrl = "https://api.github.com/repos/acme/capslocklite-plugin-parallel-0/releases/latest";
-                failOnceHits = 0;
-                calls = 0;
-                maxActive = 0;
-                MarketCatalogResult retried = new PluginMarketService(Path.Combine(root, "svc-retry")).LoadCatalog(false);
-                Check("market: one transport failure is retried once and refresh succeeds",
-                    retried.Success && retried.Plugins.Count == pluginCount && failOnceHits == 1 && calls == 20,
-                    "success=" + retried.Success + " plugins=" + retried.Plugins.Count + " retries=" + failOnceHits + " calls=" + calls + " error=" + retried.Error);
+                Check("market: a 40-plugin catalog is rendered from a single plugins.json request",
+                    result.Success && calls == 1 && maxActive == 1 && ordered,
+                    "success=" + result.Success + " calls=" + calls + " maxActive=" + maxActive + " plugins=" + result.Plugins.Count + " error=" + result.Error);
+                Check("market: cached snapshot round-trips all embedded entries",
+                    new PluginMarketService(Path.Combine(root, "svc")).LoadCatalogCached().Plugins.Count == pluginCount && calls == 1,
+                    "calls=" + calls);
+                service.RecordInstalled(result.Plugins[0]);
+                int before = calls;
+                MarketCatalogResult updates = service.CheckInstalledUpdates(true);
+                Check("market: installed-update check also reads only plugins.json",
+                    updates.Success && calls - before == 1,
+                    "success=" + updates.Success + " delta=" + (calls - before) + " error=" + updates.Error);
             }
             finally
             {
@@ -1066,7 +1012,7 @@ namespace CapsLockLite
             TestUpdaterHelpers();
             TestUpdateManifest();
             TestPluginMarketService();
-            TestMarketParallelFetch();
+            TestMarketSingleRequestCatalog();
             TestMarketSorting();
             TestMarketTransactions();
             TestPluginIdentityOrdering();

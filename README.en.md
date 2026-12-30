@@ -9,7 +9,7 @@
 
 CapsLock Lite is an open-source Caps Lock enhancement tool for Windows 10/11, written in C# with Windows Forms on .NET Framework 4.8. Low-level keyboard and mouse hooks provide a Caps Lock prefix layer for custom actions, macros, C# plugins, per-application presets, a theme-aware custom-drawn UI, local JSON configuration, and integrity-checked self-updates with rollback.
 
-Version **1.33.5**. This is an independent implementation, not affiliated with the Capslock+ author, and it contains none of their code or icon assets.
+Version **1.34.0**. This is an independent implementation, not affiliated with the Capslock+ author, and it contains none of their code or icon assets.
 
 ## Technical overview
 
@@ -42,7 +42,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\package.ps1
 ```
 
-The default is `-Version v1.33.5`; `version` in the root `update.json` must match it and `summary` must be non-empty. Outputs include the win64 release zip, source zip, IME-tools plugin zip, standalone exe, `SHA256SUMS.txt`, `CapsLockLite-SHA256.txt` and `dist\update.json`. See [PACKAGING.md](PACKAGING.md) for the complete rules.
+The default is `-Version v1.34.0`; `version` in the root `update.json` must match it and `summary` must be non-empty. Outputs include the win64 release zip, source zip, IME-tools plugin zip, standalone exe, `SHA256SUMS.txt`, `CapsLockLite-SHA256.txt` and `dist\update.json`. See [PACKAGING.md](PACKAGING.md) for the complete rules.
 
 ## Project layout
 
@@ -73,7 +73,7 @@ update.example.json          template for update.json
 | Presets, favorites and history | `ShortcutPresets.cs`, `PresetRenameForm.cs`, `FavoriteKeys.cs`, `FavoriteLinks.cs`, `FavoriteVisual.cs` | Foreground-app preset resolution, favorite rules, cross-list sync and favorite rendering; editing logic lives in `MainFormPresets.cs`, `MainFormFavoriteSync.cs` and `MainFormHistory.cs`. |
 | Macros | `Macros.cs`, `HighOrderMacroSession.cs`, `MacroRunner.cs`, `MacroEditorFormNew.cs`, `MacroEditorForm.cs` | `.clmacro` v1/v2 persistence and validation, high-order macro phase state machine, execution scheduling and macro editors; `MacroEditorForm.cs` is the retained legacy standard-macro editor. |
 | Main window (partials) | `MainForm.cs`, `MainFormKeyboard.cs`, `MainFormSettings.cs`, `MainFormPlugins.cs`, `MainFormMacros.cs`, `MainFormPresets.cs`, `MainFormAbout.cs`, `MainFormUpdate.cs`, `MainFormFavoriteSync.cs`, `MainFormHistory.cs`, `MainFormPluginMarket.cs` | Main shell, tray, config import/export, plus shortcuts, settings, plugins, macros, presets, about, update and plugin-market page logic. |
-| Plugin marketplace | `GitHubHttp.cs`, `PluginMarketService.cs`, `PluginMarketView.cs` | GitHub transport with rate-limit/ETag handling, reviewed registry and Release/manifest validation, caching and icon fallback, install records and update state; market secondary page and inline row controls. |
+| Plugin marketplace | `GitHubHttp.cs`, `PluginMarketService.cs`, `PluginMarketView.cs`, `MarketIcon.cs` | ETag/cached reading of the single self-contained `plugins.json` (schema v2) with embedded manifest, stars, release time and vector icon; no per-plugin GitHub API calls; approved-tag source download with hash verification, install records and update state; secondary market page and row controls. |
 | Shared UI and themes | `Theme.cs`, `ThemeCatalog.cs`, `ModernControls.cs`, `ModernInputs.cs`, `ModernDialog.cs`, `ModernList.cs`, `ListItems.cs`, `ListSelection.cs`, `MPopupMenu.cs`, `MScrollPanel.cs`, `ChipToggle.cs`, `Motion.cs`, `BlankClickFocus.cs`, `PathDisplay.cs` | Theme tokens and switching, owner-drawn controls, inputs and dialogs, virtual lists, menus, scroll host and animation scheduler. |
 | Keyboard/mouse views | `KeyboardPreview.cs`, `KeyText.cs`, `KeyVisual.cs`, `MousePad.cs`, `MousePoint.cs`, `CardFoldMotion.cs`, `FoldCaptureSurface.cs`, `GhostPlacement.cs` | Key layout and key-text parsing, keycap/mouse-zone painting, drag ghost, fold animation and mouse-click coordinate control. |
 | Auxiliary forms and host interface | `AboutControls.cs`, `BrandIcons.cs`, `ConfigDialogs.cs`, `ProgramPickerForm.cs`, `TextReportForm.cs`, `UiHost.cs` | About-page controls and brand icons, config/program-picker/text-report windows and the `IAppHost` adapter. |
@@ -87,7 +87,7 @@ update.example.json          template for update.json
 - Runtime data defaults to `%APPDATA%\CapsLockLite\`; when `%APPDATA%` is not writable it falls back to `%LOCALAPPDATA%\CapsLockLite` and then the current user's temp directory. `settings.json` stores configuration, `error.log` stores logs, and `plugins\` stores imported plugins plus `trusted.txt`.
 - CLI: `--selftest` runs the self-tests; `--minimized` starts minimized; `--apply-update=<manifest>` and `--startup-task=<...>` are internal helper modes. DEBUG builds additionally accept `--demo=<name>` developer demo modes, which release builds ignore.
 - See [PLUGIN.md](PLUGIN.md) for the plugin contract and authoring rules, and [samples/plugins/CapsLockLiteImeTools.cs](samples/plugins/CapsLockLiteImeTools.cs) for a complete sample. Update the documentation whenever the public plugin contract changes.
-- Marketplace registry: [jiekemt/CapsLockLite-Plugins](https://github.com/jiekemt/CapsLockLite-Plugins). The registry stores each reviewed plugin's `name`, GitHub `repo` link and UTC listing time `added_at`; stars, icons and update data are read from the plugin's own GitHub repository. Market cache and install records live under `ConfigDirectory\plugin-market\`.
+- Marketplace registry: [jiekemt/CapsLockLite-Plugins](https://github.com/jiekemt/CapsLockLite-Plugins). `plugins.json` (schema v2) embeds each reviewed plugin's `name`, `repo`, `added_at`, `stars`, full approved `plugin.json` metadata, `published_at` and vector icon. Refreshing the market fetches only this one file; installing fetches only the approved tag's `plugin.cs` and verifies its hash. The official daily workflow syncs stars, while new releases require manual re-review and the `approve-plugin` workflow before they are listed or distributed. Market cache and install records live under `ConfigDirectory\plugin-market\`.
 - Self-tests are build smoke checks and never run during normal startup; invoke them separately with `--selftest`.
 
 ## Documentation
