@@ -54,6 +54,7 @@ namespace CapsLockLite
                 TestRoundTrip();
                 TestKeyText();
                 TestInputs();
+                TestDialogs();
                 TestMatching();
                 TestPointerPin();
                 TestModifierGuard();
@@ -208,6 +209,52 @@ namespace CapsLockLite
                 box.Value = 15;
                 Check("number box clamps to its range", high && low && box.Value == 15,
                     "high=" + high + " low=" + low + " value=" + box.Value);
+            }
+        }
+
+        private static void TestDialogs()
+        {
+            const string installMessage = "插件：屏幕准心\r\n"
+                + "仓库：https://github.com/jiekemt/capslocklite-plugin-crosshair\r\n"
+                + "版本：v2.3.0\r\n"
+                + "插件 Id：com.capslocklite.crosshair\r\n"
+                + "源码 SHA-256：ba0d90610509ec4098ebddb0bc375bff56c29523b0537978c9e53f284283314e\r\n"
+                + "最低宿主版本：1.32.1\r\n\r\n"
+                + "插件会与 CapsLock Lite 同进程、以当前用户权限运行，没有沙箱。"
+                + "只应安装你信任的插件。是否安装并信任此版本？";
+            BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            using (MDialogForm form = new MDialogForm("安装市场插件", installMessage,
+                MDialogKind.Warning, true, "安装并信任", "取消"))
+            {
+                string[] lines = (string[])typeof(MDialogForm).GetField("_lines", flags).GetValue(form);
+                string flattened = string.Join("", lines).Replace(" ", "");
+                string expected = installMessage.Replace("\r", "").Replace("\n", "").Replace(" ", "");
+                Check("dialog keeps every line of the install message", flattened == expected,
+                    "lines=" + lines.Length + " tail=" + (lines.Length > 0 ? lines[lines.Length - 1] : ""));
+                bool labelStaysWithValue = false;
+                foreach (string line in lines)
+                    if (line.StartsWith("源码 SHA-256：", StringComparison.Ordinal)) labelStaysWithValue = true;
+                Check("dialog does not orphan a label before a long hash", labelStaysWithValue, "");
+            }
+
+            StringBuilder longMessage = new StringBuilder();
+            for (int i = 1; i <= 60; i++)
+                longMessage.Append("第 ").Append(i).Append(" 行：这是一条很长的弹窗通知内容。\r\n");
+            using (MDialogForm form = new MDialogForm("长通知", longMessage.ToString(),
+                MDialogKind.Info, true, "继续", "取消"))
+            {
+                string[] lines = (string[])typeof(MDialogForm).GetField("_lines", flags).GetValue(form);
+                MethodInfo apply = typeof(MDialogForm).GetMethod("ApplyLayout", flags);
+                apply.Invoke(form, new object[] { 3 });
+                bool scrollable = (bool)typeof(MDialogForm).GetField("_scrollable", flags).GetValue(form);
+                int visible = (int)typeof(MDialogForm).GetField("_visibleLines", flags).GetValue(form);
+                MethodInfo setFirst = typeof(MDialogForm).GetMethod("SetFirstLine", flags);
+                setFirst.Invoke(form, new object[] { int.MaxValue });
+                int first = (int)typeof(MDialogForm).GetField("_firstLine", flags).GetValue(form);
+                Check("dialog keeps long messages complete", lines.Length >= 60, "lines=" + lines.Length);
+                Check("dialog becomes scrollable when taller than the limit",
+                    scrollable && visible == 3 && first + visible == lines.Length,
+                    "scrollable=" + scrollable + " visible=" + visible + " first=" + first + " total=" + lines.Length);
             }
         }
 

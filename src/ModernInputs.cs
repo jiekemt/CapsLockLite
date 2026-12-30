@@ -48,12 +48,26 @@ namespace CapsLockLite
                 if (fit < line.Length)
                 {
                     int space = line.LastIndexOf(' ', fit - 1, fit - start);
-                    if (space > start) fit = space + 1;
+                    if (space > start && NextTokenFits(line, space, font, limit)) fit = space + 1;
                 }
                 output.Add(line.Substring(start, fit - start).TrimEnd());
                 start = fit;
             }
             if (output.Count == 0) output.Add(string.Empty);
+        }
+
+        // Greedy word wrapping should not move a word to the next line when that
+        // word is already wider than a whole line: doing so only wastes the rest
+        // of the current line (a lone label above a SHA-256 or URL). In that case
+        // let the long token break at the line edge instead.
+        private static bool NextTokenFits(string line, int space, Font font, int limit)
+        {
+            int next = space + 1;
+            while (next < line.Length && line[next] == ' ') next++;
+            if (next >= line.Length) return true;
+            int end = line.IndexOf(' ', next);
+            if (end < 0) end = line.Length;
+            return Theme.Measure(line.Substring(next, end - next), font).Width <= limit;
         }
 
         private static int Fit(string line, int start, Font font, int limit)
@@ -63,7 +77,7 @@ namespace CapsLockLite
             while (low < high)
             {
                 int mid = (low + high + 1) / 2;
-                Size size = TextRenderer.MeasureText(line.Substring(start, mid - start), font);
+                Size size = Theme.Measure(line.Substring(start, mid - start), font);
                 if (size.Width <= limit) low = mid;
                 else high = mid - 1;
             }
