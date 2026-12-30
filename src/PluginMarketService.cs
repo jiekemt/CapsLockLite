@@ -630,9 +630,9 @@ namespace CapsLockLite
             if (rawPlugins == null) throw new InvalidDataException("插件市场名单缺少 plugins 列表。");
             if (rawPlugins.Length > MaxPlugins) throw new InvalidDataException("插件市场名单超过数量上限。");
             List<MarketRegistryEntry> entries = new List<MarketRegistryEntry>();
-            HashSet<string> seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            HashSet<string> seenRepos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            HashSet<string> seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, string> seenNames = new Dictionary<string, string>(StringComparer.Ordinal);
+            Dictionary<string, string> seenRepos = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, string> seenIds = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < rawPlugins.Length; i++)
             {
                 Dictionary<string, object> obj = rawPlugins[i] as Dictionary<string, object>;
@@ -695,11 +695,30 @@ namespace CapsLockLite
                     RememberWarning(warnings, seenWarnings, "忽略版本或清单信息无效的插件市场条目。");
                     continue;
                 }
-                if (!seenNames.Add(name) || !seenRepos.Add(owner + "/" + repoName) || !seenIds.Add(id))
+                string fullName = owner + "/" + repoName;
+                string nameKey = PluginNameRules.NormalizeKey(name);
+                string existingName;
+                if (seenNames.TryGetValue(nameKey, out existingName))
                 {
-                    RememberWarning(warnings, seenWarnings, "忽略重复的插件市场条目。");
+                    RememberWarning(warnings, seenWarnings, "忽略重复的插件市场条目：名称「" + name
+                        + "」与「" + existingName + "」重名（仓库 " + fullName + "）。");
                     continue;
                 }
+                string existingRepo;
+                if (seenRepos.TryGetValue(fullName, out existingRepo))
+                {
+                    RememberWarning(warnings, seenWarnings, "忽略重复的插件市场条目：仓库 " + fullName + " 重复。");
+                    continue;
+                }
+                string existingId;
+                if (seenIds.TryGetValue(id, out existingId))
+                {
+                    RememberWarning(warnings, seenWarnings, "忽略重复的插件市场条目：插件 Id " + id + " 重复。");
+                    continue;
+                }
+                seenNames[nameKey] = name;
+                seenRepos[fullName] = fullName;
+                seenIds[id] = id;
                 MarketRegistryEntry entry = new MarketRegistryEntry();
                 entry.Name = name;
                 entry.Repo = repo;

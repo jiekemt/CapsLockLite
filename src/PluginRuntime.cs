@@ -166,6 +166,12 @@ namespace CapsLockLite
             lock (_sync) return _plugins.ToArray();
         }
 
+        /// <summary>Other loaded plugins whose display name matches after normalization.</summary>
+        internal static List<PluginStatus> FindSameNamePlugins(PluginStatus target)
+        {
+            return PluginNameRules.FindSameNamePlugins(SnapshotPlugins(), target);
+        }
+
         public static string PluginDirectory
         {
             get { return Path.Combine(ConfigStore.ConfigDirectory, "plugins"); }

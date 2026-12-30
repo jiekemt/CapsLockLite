@@ -387,7 +387,30 @@ namespace CapsLockLite
                 if (query.Length == 0 || PluginMatchesQuery(ordered[i], query)) visible.Add(ordered[i]);
             }
             List<MListItem> rows = new List<MListItem>();
-            for (int i = 0; i < visible.Count; i++) rows.Add(new PluginListItem(visible[i]));
+            Dictionary<string, int> loadedNameCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+            for (int i = 0; i < visible.Count; i++)
+            {
+                PluginStatus plugin = visible[i];
+                if (plugin == null || !plugin.IsLoaded) continue;
+                string nameKey = PluginNameRules.NormalizeKey(plugin.Name);
+                if (nameKey.Length == 0) continue;
+                int count;
+                loadedNameCounts.TryGetValue(nameKey, out count);
+                loadedNameCounts[nameKey] = count + 1;
+            }
+            for (int i = 0; i < visible.Count; i++)
+            {
+                PluginStatus plugin = visible[i];
+                bool sameName = false;
+                if (plugin != null && plugin.IsLoaded)
+                {
+                    string nameKey = PluginNameRules.NormalizeKey(plugin.Name);
+                    int count;
+                    sameName = nameKey.Length > 0
+                        && loadedNameCounts.TryGetValue(nameKey, out count) && count > 1;
+                }
+                rows.Add(new PluginListItem(plugin, sameName));
+            }
             _pluginList.SetItems(rows);
 
             List<int> restore = new List<int>();
@@ -407,6 +430,19 @@ namespace CapsLockLite
 
             UpdatePluginCount();
             UpdatePluginButtons();
+        }
+
+        private static bool HasSameNameLoadedPlugins()
+        {
+            HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (PluginStatus plugin in PluginRuntime.SnapshotPlugins())
+            {
+                if (plugin == null || !plugin.IsLoaded) continue;
+                string key = PluginNameRules.NormalizeKey(plugin.Name);
+                if (key.Length == 0) continue;
+                if (!seen.Add(key)) return true;
+            }
+            return false;
         }
 
         private static bool PluginMatchesQuery(PluginStatus plugin, string query)
@@ -629,10 +665,12 @@ namespace CapsLockLite
             }
             RefreshPlugins();
             RefreshList();
+            bool sameName = HasSameNameLoadedPlugins();
             string message = targets.Count == 1
                 ? (allLoaded ? "插件已信任并重新加载。" : (all ? "插件已信任但未能加载，请查看插件列表中的错误原因。" : "插件信任失败，请查看日志。"))
                 : (allLoaded ? "已信任并加载 " + targets.Count + " 个插件。" : "部分插件信任或加载失败，请查看插件列表中的错误原因。");
-            ShowStatus(message, allLoaded ? MInfoSeverity.Success : (all ? MInfoSeverity.Warning : MInfoSeverity.Error));
+            if (sameName && allLoaded) message += " 存在同名插件，请按插件 Id 区分。";
+            ShowStatus(message, allLoaded && !sameName ? MInfoSeverity.Success : (all ? MInfoSeverity.Warning : MInfoSeverity.Error));
         }
 
         /// <summary>
@@ -795,8 +833,10 @@ namespace CapsLockLite
 
             if (loaded == staged && failed == 0)
             {
-                ShowStatus("已信任并加载 " + loaded + " 个插件，现在可以在快捷键里绑定",
-                    MInfoSeverity.Success);
+                bool sameName = HasSameNameLoadedPlugins();
+                string message = "已信任并加载 " + loaded + " 个插件，现在可以在快捷键里绑定";
+                if (sameName) message += "；存在同名插件，请按插件 Id 区分";
+                ShowStatus(message, sameName ? MInfoSeverity.Warning : MInfoSeverity.Success);
             }
             else if (loaded > 0)
             {
@@ -1310,6 +1350,15 @@ namespace CapsLockLite
             body.AppendLine("说明：");
             body.AppendLine(plugin.Description.Length > 0 ? plugin.Description : "（未填写）");
             body.AppendLine("设置页：" + (plugin.HasSettings ? "由插件提供（双击此插件，或右键选择“插件设置…”进入）" : "无"));
+            List<PluginStatus> sameName = PluginRuntime.FindSameNamePlugins(plugin);
+            if (sameName.Count > 0)
+            {
+                body.AppendLine();
+                body.AppendLine("同名插件（名称相同、插件 Id 不同，可共存）：");
+                for (int i = 0; i < sameName.Count; i++)
+                    body.AppendLine("  · " + sameName[i].Name + "    [" + sameName[i].Id + "]");
+                body.AppendLine("动作和数据目录按插件 Id 区分，重名插件不会互相覆盖。");
+            }
 
             if (!plugin.Trusted)
             {

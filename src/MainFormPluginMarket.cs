@@ -249,6 +249,15 @@ namespace CapsLockLite
                 + "插件 Id：" + info.Manifest.Id + "\r\n"
                 + "源码 SHA-256：" + info.Manifest.SourceSha256 + "\r\n"
                 + "最低宿主版本：" + info.Manifest.MinHostVersion + "\r\n\r\n";
+            foreach (PluginStatus local in PluginRuntime.SnapshotPlugins())
+            {
+                if (local == null || !local.IsLoaded) continue;
+                if (string.Equals(local.Id, info.Manifest.Id, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!PluginNameRules.SameName(local.Name, info.Entry.Name)) continue;
+                question += "注意：本机已有同名插件「" + local.Name + "」（插件 Id：" + local.Id
+                    + "）。安装后将共存，请按插件 Id 区分。\r\n\r\n";
+                break;
+            }
             if (info.State == MarketInstallState.LocalConflict)
                 question += "本机已经存在同 Id 的手动安装插件。继续会替换它的源文件，但保留插件数据目录和设置。\r\n\r\n";
             else if (isUpdate)

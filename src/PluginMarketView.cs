@@ -109,12 +109,12 @@ namespace CapsLockLite
             _infoCard.Padding = new Padding(1);
             Controls.Add(_infoCard);
 
-            _infoTitle = Theme.MakeLine("为市场开发并贡献插件", Theme.Subtitle, Theme.TextPrimary,
+            _infoTitle = Theme.MakeLine("感谢所有插件贡献者！", Theme.Subtitle, Theme.TextPrimary,
                 0, 0, Theme.S(300));
             _infoCard.Controls.Add(_infoTitle);
 
             _infoDesc = Theme.MakeBlock(
-                "市场由官方按名单定时同步；插件新版本重新审查通过后才会分发。",
+                "前往仓库，按照规范提交PR，通过审核后即可上架；已收录的插件更新会自动复审，通过后再推送给用户。",
                 Theme.Body, Theme.TextSecondary, 0, 0, Theme.S(300));
             _infoCard.Controls.Add(_infoDesc);
 
@@ -781,6 +781,14 @@ namespace CapsLockLite
         private readonly Action<MarketPluginInfo> _install;
         private readonly MButton _githubButton;
         private readonly MButton _actionButton;
+        // Every label the action button can ever show. Its width is measured
+        // once from this complete set so the button never changes size between
+        // states (install / downloading / installed / reinstall ...).
+        private static readonly string[] ActionButtonLabels = new string[]
+        {
+            "安装", "更新", "重新安装", "替换安装", "已安装", "保持本地",
+            "需要新版", "暂无发布", "冲突", "下载中…", "安装中…", "不可用"
+        };
         private bool _hover;
         private bool _interactionEnabled = true;
         private Rectangle _starRect;
@@ -867,8 +875,7 @@ namespace CapsLockLite
         {
             if (_actionButton == null || _githubButton == null) return;
             int ctrlH = Theme.S(Theme.CtrlHeight);
-            string actionText = _actionButton.Text ?? "";
-            int actionW = Math.Max(Theme.S(78), Theme.Measure(actionText, Theme.BodyStrong).Width + Theme.S(28));
+            int actionW = FixedActionButtonWidth();
             int githubW = Math.Max(Theme.S(68), Theme.Measure("GitHub", Theme.BodyStrong).Width + Theme.S(24));
             int gap = Theme.S(8);
             int right = Width - Theme.S(16);
@@ -877,6 +884,17 @@ namespace CapsLockLite
             _githubButton.SetBounds(_actionButton.Left - gap - githubW, y, githubW, ctrlH);
             int starW = Theme.S(76);
             _starRect = new Rectangle(_githubButton.Left - gap - starW, y, starW, ctrlH);
+        }
+
+        private int FixedActionButtonWidth()
+        {
+            int width = Theme.S(96);
+            for (int i = 0; i < ActionButtonLabels.Length; i++)
+            {
+                int measured = Theme.Measure(ActionButtonLabels[i], _actionButton.Font).Width + Theme.S(28);
+                if (measured > width) width = measured;
+            }
+            return width;
         }
 
         protected override void OnResize(EventArgs e)

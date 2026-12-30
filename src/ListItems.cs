@@ -343,10 +343,12 @@ namespace CapsLockLite
     internal sealed class PluginListItem : MListItem
     {
         private readonly PluginStatus _plugin;
+        private readonly bool _sameName;
 
-        public PluginListItem(PluginStatus plugin)
+        public PluginListItem(PluginStatus plugin, bool sameName)
         {
             _plugin = plugin;
+            _sameName = sameName;
         }
 
         public PluginStatus Plugin { get { return _plugin; } }
@@ -377,21 +379,29 @@ namespace CapsLockLite
             bool configurable = _plugin.IsLoaded && _plugin.HasSettings;
             const string capability = "设置";
             int tagWidth = Theme.Measure(capability, Theme.Caption).Width + Theme.S(18);
+            int sameNameWidth = _sameName ? Theme.Measure("同名", Theme.Caption).Width + Theme.S(18) : 0;
             int tagGap = Theme.S(8);
-            int titleWidth = configurable
-                ? Math.Max(Theme.S(24), textWidth - tagWidth - tagGap) : textWidth;
+            int reserved = (configurable ? tagWidth + tagGap : 0) + (_sameName ? sameNameWidth + tagGap : 0);
+            int titleWidth = Math.Max(Theme.S(24), textWidth - reserved);
 
             Theme.DrawText(g, _plugin.Name, Theme.BodyStrong,
                 new Rectangle(textX, bounds.Y + Theme.S(6), titleWidth, Theme.S(22)),
                 Theme.TextPrimary,
                 TextFormatFlags.EndEllipsis | TextFormatFlags.PreserveGraphicsClipping);
+            int chipX = textX + Math.Min(titleWidth, Theme.Measure(_plugin.Name, Theme.BodyStrong).Width) + tagGap;
             if (configurable)
             {
-                int shownName = Math.Min(titleWidth, Theme.Measure(_plugin.Name, Theme.BodyStrong).Width);
-                Rectangle tagRect = new Rectangle(textX + shownName + tagGap,
+                Rectangle tagRect = new Rectangle(chipX,
                     bounds.Y + Theme.S(7), tagWidth, Theme.S(20));
                 RowPaint.Chip(g, tagRect, capability, Theme.Caption,
                     Theme.AccentSoft, Theme.Alpha(Theme.Accent, 90), Theme.Accent);
+                chipX += tagWidth + tagGap;
+            }
+            if (_sameName)
+            {
+                Rectangle sameRect = new Rectangle(chipX, bounds.Y + Theme.S(7), sameNameWidth, Theme.S(20));
+                RowPaint.Chip(g, sameRect, "同名", Theme.Caption,
+                    Theme.WarningSoft, Theme.Alpha(Theme.Warning, 90), Theme.Warning);
             }
 
             string meta = _plugin.IsLoaded

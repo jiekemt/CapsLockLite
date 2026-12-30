@@ -9,7 +9,7 @@
 
 CapsLock Lite 是一个面向 Windows 10/11 的开源 Caps Lock 增强工具，使用 C# 与 Windows Forms 开发，运行于 .NET Framework 4.8。程序通过低层键盘/鼠标钩子实现 Caps Lock 前缀组合层，支持自定义动作、宏、C# 插件、程序预设、主题化自绘界面、本地 JSON 配置，以及带完整性校验和回滚的自动更新。
 
-当前版本 **1.34.1**。本项目是独立实现，与 Capslock+ 作者无关联，不包含其代码或图标资源。
+当前版本 **1.34.2**。本项目是独立实现，与 Capslock+ 作者无关联，不包含其代码或图标资源。
 
 ## 技术概览
 
@@ -42,7 +42,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\package.ps1
 ```
 
-默认 `-Version v1.34.1`，要求根目录 `update.json` 的 `version` 与之匹配且 `summary` 非空。输出包括 win64 发行包、源码包、输入法工具插件包、单文件 exe、`SHA256SUMS.txt`、`CapsLockLite-SHA256.txt` 与 `dist\update.json`。完整规则见 [PACKAGING.md](PACKAGING.md)。
+默认 `-Version v1.34.2`，要求根目录 `update.json` 的 `version` 与之匹配且 `summary` 非空。输出包括 win64 发行包、源码包、输入法工具插件包、单文件 exe、`SHA256SUMS.txt`、`CapsLockLite-SHA256.txt` 与 `dist\update.json`。完整规则见 [PACKAGING.md](PACKAGING.md)。
 
 ## 项目结构
 

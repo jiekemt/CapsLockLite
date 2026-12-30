@@ -1,5 +1,5 @@
 param(
-    [string]$Version = 'v1.34.1',
+    [string]$Version = 'v1.34.2',
     [string]$Suffix = '',
     [switch]$SkipBuild,
     [string]$OutputDir = 'dist',

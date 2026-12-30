@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Reflection;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
@@ -473,9 +474,11 @@ namespace CapsLockLite
                     TestShaA, "2026-12-29T01:02:03Z", "1", testIcon);
                 string duplicateId = MarketTestRegistryEntry("Duplicate Id", "dupid", id, "2.0.0",
                     TestShaA, "2026-12-29T01:02:03Z", "1", testIcon);
+                string duplicateName = MarketTestRegistryEntry(name, "demo2", "com.selftest.duplicatename", "1.0.0",
+                    TestShaA, "2026-12-29T01:02:03Z", "1", testIcon);
                 string badIcon = MarketTestRegistryEntry("Bad Icon", "badicon", "com.selftest.badicon", "1.0.0",
                     TestShaA, "2026-12-29T01:02:03Z", "1", "{\"viewBox\":64,\"stroke\":4.2,\"shapes\":[]}");
-                string registryJson = "{\"schema_version\":2,\"plugins\":[" + valid + "," + badStars + "," + badSha
+                string registryJson = "{\"schema_version\":2,\"plugins\":[" + valid + "," + duplicateName + "," + badStars + "," + badSha
                     + "," + badVersion + "," + duplicateId + "," + badIcon + "," + valid + "]}";
                 string sourceUrl = "https://raw.githubusercontent.com/acme/capslocklite-plugin-demo/v1.2.3/plugin.cs";
                 Dictionary<string, GitHubHttpResponse> responses = new Dictionary<string, GitHubHttpResponse>(StringComparer.OrdinalIgnoreCase);
@@ -495,6 +498,9 @@ namespace CapsLockLite
                 Check("market: catalog loads complete embedded entries and skips invalid rows",
                     first.Success && first.Plugins.Count == 1 && !string.IsNullOrEmpty(first.Warning),
                     first.Error + " " + first.Warning + " count=" + first.Plugins.Count);
+                Check("market: duplicate display names are skipped with the conflicting name in the warning",
+                    first.Success && first.Warning != null && first.Warning.IndexOf("Demo Plugin", StringComparison.Ordinal) >= 0
+                    && first.Warning.IndexOf("重名", StringComparison.Ordinal) >= 0, first.Warning);
                 MarketPluginInfo info = first.Plugins.Count > 0 ? first.Plugins[0] : null;
                 Check("market: version, stars and manifest are read from plugins.json alone",
                     info != null && info.Stars.HasValue && info.Stars.Value == 42 && info.ReleaseTag == "v1.2.3"
@@ -1003,6 +1009,57 @@ namespace CapsLockLite
             }
         }
 
+        private static void TestMarketActionButtonsAndNameRules()
+        {
+            MarketRegistryEntry entry = new MarketRegistryEntry();
+            entry.Name = "Demo";
+            entry.Id = "com.selftest.buttons";
+            entry.Repo = "https://github.com/acme/capslocklite-plugin-demo";
+            entry.Owner = "acme";
+            entry.RepoName = "capslocklite-plugin-demo";
+            MarketPluginInfo info = MarketTestInfo(entry, entry.Id, "1.0.0", TestShaA, "1.0.0", null);
+            using (MarketRowView row = new MarketRowView(info, delegate(string url) { }, delegate(MarketPluginInfo plugin) { }))
+            {
+                row.SetBounds(0, 0, Theme.S(600), Theme.S(86));
+                FieldInfo actionField = typeof(MarketRowView).GetField("_actionButton", BindingFlags.Instance | BindingFlags.NonPublic);
+                MButton action = actionField == null ? null : actionField.GetValue(row) as MButton;
+                int firstWidth = -1;
+                int firstHeight = -1;
+                bool sameSize = action != null;
+                if (action != null)
+                {
+                    foreach (MarketInstallState state in Enum.GetValues(typeof(MarketInstallState)))
+                    {
+                        info.State = state;
+                        row.RefreshState();
+                        if (firstWidth < 0) { firstWidth = action.Width; firstHeight = action.Height; }
+                        else if (action.Width != firstWidth || action.Height != firstHeight) sameSize = false;
+                    }
+                }
+                Check("market: action button keeps one size in every install state",
+                    sameSize && firstWidth > 0 && firstHeight > 0,
+                    "width=" + firstWidth + " height=" + firstHeight);
+            }
+
+            Check("plugin name: full-width and half-width names collide",
+                PluginNameRules.SameName("ＡＢＣ", "ABC"), "");
+            Check("plugin name: case and extra spaces collide",
+                PluginNameRules.SameName("  Demo   Plugin ", "demo plugin"), "");
+            Check("plugin name: different names do not collide",
+                !PluginNameRules.SameName("屏幕准心", "屏幕放大镜"), "");
+
+            PluginStatus first = new PluginStatus();
+            first.Id = "com.selftest.samename.a"; first.Name = "屏幕准心";
+            PluginStatus second = new PluginStatus();
+            second.Id = "com.selftest.samename.b"; second.Name = "屏幕准心";
+            PluginStatus other = new PluginStatus();
+            other.Id = "com.selftest.samename.c"; other.Name = "屏幕放大镜";
+            List<PluginStatus> sameName = PluginNameRules.FindSameNamePlugins(
+                new List<PluginStatus> { first, second, other }, first);
+            Check("plugin name: same-name local plugins are matched by id",
+                sameName.Count == 1 && sameName[0].Id == second.Id, "count=" + sameName.Count);
+        }
+
         private static void TestUpdateFeature()
         {
             TestUpdateScheduleAndParsing();
@@ -1019,6 +1076,7 @@ namespace CapsLockLite
             TestMarketInstalledFilter();
             TestMarketPagination();
             TestMarketIconData();
+            TestMarketActionButtonsAndNameRules();
         }
 
         private static void TestUpdateManifest()
