@@ -85,6 +85,7 @@ namespace CapsLockLite
 
             Check("update url: github release asset allowed", UpdateService.IsAllowedAssetUrl("https://github.com/jiekemt/CapsLockLite/releases/download/v1.31.0/SHA256SUMS.txt"), "");
             Check("update url: gitee release asset allowed", UpdateService.IsAllowedAssetUrl("https://gitee.com/jiekemt/CapsLockLite/releases/download/v1.31.0/CapsLockLite-v1.31.0-win64.zip"), "");
+            Check("update url: gitee listing asks newest releases first", UpdateService.GiteeReleasesApi.Contains("direction=desc") && UpdateService.GiteeReleasesApi.Contains("per_page=5"), UpdateService.GiteeReleasesApi);
             Check("update url: plain http rejected", !UpdateService.IsAllowedAssetUrl("http://github.com/jiekemt/CapsLockLite"), "");
             Check("update url: foreign host rejected", !UpdateService.IsAllowedAssetUrl("https://evil.example/CapsLockLite.exe"), "");
             Check("update url: relative url rejected", !UpdateService.IsAllowedAssetUrl("/releases/download/x.zip"), "");
@@ -207,7 +208,7 @@ namespace CapsLockLite
 
                 UpdateService.TestFetcher = delegate(string url)
                 {
-                    if (url == UpdateService.GiteeReleasesApi) return "[" + GiteeFixture("v1.33.4", "current", false, true) + "]";
+                    if (url == UpdateService.GiteeReleasesApi) return "[" + GiteeFixture("v1.33.5", "current", false, true) + "]";
                     throw new InvalidOperationException("GitHub unavailable");
                 };
                 UpdateCheckResult current = UpdateService.CheckLatest();

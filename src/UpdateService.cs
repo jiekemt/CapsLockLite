@@ -79,7 +79,9 @@ namespace CapsLockLite
     internal static class UpdateService
     {
         internal const string GitHubLatestApi = "https://api.github.com/repos/jiekemt/CapsLockLite/releases/latest";
-        internal const string GiteeReleasesApi = "https://gitee.com/api/v5/repos/jiekemt/CapsLockLite/releases?per_page=5";
+        // Gitee lists releases oldest-first unless direction=desc is explicit; without it
+        // per_page=5 only returns the five oldest versions and newer releases are missed.
+        internal const string GiteeReleasesApi = "https://gitee.com/api/v5/repos/jiekemt/CapsLockLite/releases?per_page=5&direction=desc";
         internal const string GitHubReleasePage = "https://github.com/jiekemt/CapsLockLite/releases/tag/";
         internal const string GiteeReleasePage = "https://gitee.com/jiekemt/CapsLockLite/releases/tag/";
         internal const string WindowsAssetSuffix = "-win64.zip";
