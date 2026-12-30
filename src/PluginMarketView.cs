@@ -2,9 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
-using System.Drawing.Imaging;
 using System.Globalization;
-using System.IO;
 using System.Windows.Forms;
 
 namespace CapsLockLite
@@ -37,8 +35,6 @@ namespace CapsLockLite
         private readonly List<MButton> _pageButtons = new List<MButton>();
         private readonly List<Label> _pageGaps = new List<Label>();
         private readonly List<Control> _pagerLayoutItems = new List<Control>();
-        private readonly Dictionary<string, Image> _iconImages =
-            new Dictionary<string, Image>(StringComparer.OrdinalIgnoreCase);
         private List<MarketPluginInfo> _plugins = new List<MarketPluginInfo>();
         private bool _pagerVisible;
         private int _page = 1;
@@ -340,13 +336,6 @@ namespace CapsLockLite
             RefreshButtonState();
         }
 
-        private Image IconFor(MarketPluginInfo info)
-        {
-            if (info == null || info.Manifest == null || !info.Manifest.HasIcon) return null;
-            Image image;
-            return _iconImages.TryGetValue(info.Manifest.IconSha256, out image) ? image : null;
-        }
-
         internal static int PageCount(int itemCount, int pageSize)
         {
             if (itemCount <= 0) return 1;
@@ -439,7 +428,7 @@ namespace CapsLockLite
                         delegate(MarketPluginInfo item) { RaiseInstallRequested(item); });
                     row.SetInteractionEnabled(!_busy);
                     row.MatchesFilter = true;
-                    row.IconImage = IconFor(info);
+                    row.Icon = info.Entry == null ? null : info.Entry.Icon;
                     _listCard.Controls.Add(row);
                     _rows.Add(row);
                 }
@@ -624,46 +613,6 @@ namespace CapsLockLite
             Invalidate(true);
         }
 
-        public void SetIcon(string iconSha256, byte[] bytes)
-        {
-            if (string.IsNullOrEmpty(iconSha256) || bytes == null || bytes.Length == 0) return;
-            Image image = null;
-            lock (_iconImages)
-            {
-                if (_iconImages.ContainsKey(iconSha256)) return;
-                try
-                {
-                    using (MemoryStream stream = new MemoryStream(bytes))
-                    using (Image source = Image.FromStream(stream))
-                    {
-                        Bitmap bitmap = new Bitmap(source.Width, source.Height, PixelFormat.Format32bppArgb);
-                        using (Graphics graphics = Graphics.FromImage(bitmap))
-                        {
-                            graphics.Clear(Color.Transparent);
-                            graphics.DrawImage(source, 0, 0, source.Width, source.Height);
-                        }
-                        image = bitmap;
-                    }
-                }
-                catch (Exception ex)
-                {
-                    ConfigStore.Log("插件市场图标解码失败：" + iconSha256 + " - " + ex.Message);
-                    return;
-                }
-                _iconImages[iconSha256] = image;
-            }
-            for (int i = 0; i < _rows.Count; i++)
-            {
-                MarketPluginInfo info = _rows[i].Info;
-                if (info != null && info.Manifest != null
-                    && string.Equals(info.Manifest.IconSha256, iconSha256, StringComparison.OrdinalIgnoreCase))
-                {
-                    _rows[i].IconImage = image;
-                    _rows[i].Invalidate();
-                }
-            }
-        }
-
         public void ApplyPalette()
         {
             BackColor = Theme.Background;
@@ -814,21 +763,6 @@ namespace CapsLockLite
             finally { _layingOut = false; }
         }
 
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing)
-            {
-                lock (_iconImages)
-                {
-                    foreach (Image image in _iconImages.Values)
-                    {
-                        try { image.Dispose(); } catch { }
-                    }
-                    _iconImages.Clear();
-                }
-            }
-            base.Dispose(disposing);
-        }
     }
 
     /// <summary>One self-painted marketplace row with real focusable action buttons.</summary>
@@ -841,15 +775,16 @@ namespace CapsLockLite
         private bool _hover;
         private bool _interactionEnabled = true;
         private Rectangle _starRect;
-        private Image _roundedIcon;
-        private Image _roundedIconSource;
-        private int _roundedIconSize;
-        private float _roundedIconRadius;
-        private float _roundedIconBorderWidth;
-        private Color _roundedIconBorderColor;
-
+        private Image _renderedIcon;
+        private MarketIcon _renderedIconSource;
+        private int _renderedIconSize;
+        private float _renderedIconRadius;
+        private float _renderedIconBorderWidth;
+        private Color _renderedIconTile;
+        private Color _renderedIconInk;
+        private Color _renderedIconBorder;
         public MarketPluginInfo Info { get; private set; }
-        public Image IconImage { get; set; }
+        public MarketIcon Icon { get; set; }
         public bool MatchesFilter { get; set; }
 
         public MarketRowView(MarketPluginInfo info, Action<string> openUrl, Action<MarketPluginInfo> install)
@@ -1024,19 +959,19 @@ namespace CapsLockLite
         private void DrawIcon(Graphics g, Rectangle rect)
         {
             float radius = Theme.SF(Theme.RadiusControl);
-            // Match the UI stroke to the display DPI and keep it thick enough that a
-            // 1-pixel curved ring cannot dissolve into isolated blended pixels at 45°.
+            // Keep the tile stroke readable at every DPI, exactly like the old
+            // raster icon frame; fill, stroke and glyph render together at 4x.
             float borderWidth = Math.Max(1.5f, Theme.SF(1f));
+            Color tileFill = Theme.AccentSoft;
+            Color ink = Theme.Accent;
+            Color tileBorder = Theme.Alpha(Theme.Accent, 70);
             RectangleF r = new RectangleF(rect.X, rect.Y, rect.Width, rect.Height);
-            if (IconImage != null)
+            if (Icon != null)
             {
-                Image rounded = GetRoundedIcon(Math.Min(rect.Width, rect.Height), radius, borderWidth, Theme.Stroke);
-                if (rounded != null)
+                Image rendered = GetRenderedIcon(Math.Min(rect.Width, rect.Height), radius,
+                    borderWidth, tileFill, ink, tileBorder);
+                if (rendered != null)
                 {
-                    // The rounded icon AND its border are rendered together at 4x and
-                    // downsampled into one bitmap. Blit it 1:1 with no interpolation,
-                    // pixel offset or runtime path clip, so straight edges and corners
-                    // share exactly the same antialiased outline.
                     GraphicsState state = g.Save();
                     try
                     {
@@ -1044,133 +979,75 @@ namespace CapsLockLite
                         g.InterpolationMode = InterpolationMode.NearestNeighbor;
                         g.PixelOffsetMode = PixelOffsetMode.None;
                         g.SmoothingMode = SmoothingMode.None;
-                        g.DrawImage(rounded, new Rectangle(rect.X, rect.Y, rounded.Width, rounded.Height),
-                            0, 0, rounded.Width, rounded.Height, GraphicsUnit.Pixel);
+                        g.DrawImage(rendered, new Rectangle(rect.X, rect.Y, rendered.Width, rendered.Height),
+                            0, 0, rendered.Width, rendered.Height, GraphicsUnit.Pixel);
                     }
                     finally { g.Restore(state); }
                     return;
                 }
             }
-            Theme.FillRound(g, r, radius, Theme.AccentSoft);
-            Theme.StrokeRound(g, r, radius, Theme.Alpha(Theme.Accent, 80), borderWidth);
+            Theme.FillRound(g, r, radius, tileFill);
+            Theme.StrokeRound(g, r, radius, tileBorder, borderWidth);
             string text = PluginMarketService.FallbackIconText(
                 Info != null && Info.Entry != null ? Info.Entry.Name : "",
                 Info != null && Info.Manifest != null ? Info.Manifest.Id : "");
-            Theme.DrawText(g, text, Theme.Title, rect, Theme.Accent,
+            Theme.DrawText(g, text, Theme.Title, rect, ink,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding
                 | TextFormatFlags.PreserveGraphicsClipping);
         }
 
         /// <summary>
-        /// Renders the source icon with its rounded alpha mask AND the border stroke
-        /// together on a 4x supersampled canvas, then downsamples that single canvas
-        /// to the exact physical pixel size. The result is cached per row until image,
-        /// size, radius, border color or border width change.
+        /// Renders the inline vector icon (tile, border and glyph) at 4x and caches
+        /// the downsampled physical-pixel bitmap per row until the icon, size or
+        /// active palette changes.
         /// </summary>
-        private Image GetRoundedIcon(int size, float radius, float borderWidth, Color borderColor)
+        private Image GetRenderedIcon(int size, float radius, float borderWidth,
+            Color tileFill, Color ink, Color tileBorder)
         {
-            Image source = IconImage;
-            if (source == null || size <= 0) return null;
-            if (_roundedIcon != null && object.ReferenceEquals(_roundedIconSource, source)
-                && _roundedIconSize == size && Math.Abs(_roundedIconRadius - radius) < 0.01f
-                && Math.Abs(_roundedIconBorderWidth - borderWidth) < 0.01f
-                && _roundedIconBorderColor.ToArgb() == borderColor.ToArgb())
-                return _roundedIcon;
+            if (Icon == null || size <= 0) return null;
+            if (_renderedIcon != null && object.ReferenceEquals(_renderedIconSource, Icon)
+                && _renderedIconSize == size
+                && Math.Abs(_renderedIconRadius - radius) < 0.01f
+                && Math.Abs(_renderedIconBorderWidth - borderWidth) < 0.01f
+                && _renderedIconTile.ToArgb() == tileFill.ToArgb()
+                && _renderedIconInk.ToArgb() == ink.ToArgb()
+                && _renderedIconBorder.ToArgb() == tileBorder.ToArgb())
+                return _renderedIcon;
 
-            DisposeRoundedIcon();
-            const int Scale = 4;
-            int hi = size * Scale;
-            float hiRadius = Math.Max(0f, Math.Min(hi / 2f, radius * Scale));
-            float borderHi = Math.Max(0f, borderWidth * Scale);
-            try
+            DisposeRenderedIcon();
+            Image rendered = MarketIconRenderer.Render(Icon, size, tileFill, ink, tileBorder, radius, borderWidth);
+            if (rendered != null)
             {
-                using (Bitmap high = new Bitmap(hi, hi, PixelFormat.Format32bppPArgb))
-                {
-                    using (Graphics hg = Graphics.FromImage(high))
-                    using (GraphicsPath outer = Theme.Rounded(new RectangleF(0, 0, hi, hi), hiRadius))
-                    {
-                        hg.Clear(Color.Transparent);
-                        hg.SetClip(outer, CombineMode.Intersect);
-                        hg.CompositingMode = CompositingMode.SourceCopy;
-                        hg.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                        hg.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                        hg.SmoothingMode = SmoothingMode.AntiAlias;
-                        using (ImageAttributes attributes = new ImageAttributes())
-                        {
-                            attributes.SetWrapMode(WrapMode.TileFlipXY);
-                            hg.DrawImage(source, new Rectangle(0, 0, hi, hi), 0, 0,
-                                source.Width, source.Height, GraphicsUnit.Pixel, attributes);
-                        }
-                        if (borderHi > 0.01f && borderColor.A > 0)
-                        {
-                            // SourceOver so the translucent theme stroke blends over the
-                            // icon inside the same supersampled canvas. Clipped to the outer
-                            // shape so the ring never spills outside the rounded corner.
-                            hg.CompositingMode = CompositingMode.SourceOver;
-                            hg.CompositingQuality = CompositingQuality.HighQuality;
-                            hg.SmoothingMode = SmoothingMode.AntiAlias;
-                            hg.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                            float inset = borderHi / 2f;
-                            RectangleF ringRect = new RectangleF(inset, inset, hi - borderHi, hi - borderHi);
-                            float ringRadius = Math.Max(1f, hiRadius - inset);
-                            using (GraphicsPath ring = Theme.Rounded(ringRect, ringRadius))
-                            using (Pen pen = new Pen(borderColor, borderHi))
-                            {
-                                pen.Alignment = PenAlignment.Center;
-                                pen.LineJoin = LineJoin.Round;
-                                hg.DrawPath(pen, ring);
-                            }
-                        }
-                    }
-                    Bitmap rounded = new Bitmap(size, size, PixelFormat.Format32bppPArgb);
-                    using (Graphics rg = Graphics.FromImage(rounded))
-                    {
-                        rg.Clear(Color.Transparent);
-                        rg.CompositingMode = CompositingMode.SourceCopy;
-                        rg.CompositingQuality = CompositingQuality.HighQuality;
-                        rg.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                        rg.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                        rg.SmoothingMode = SmoothingMode.HighQuality;
-                        using (ImageAttributes attributes = new ImageAttributes())
-                        {
-                            attributes.SetWrapMode(WrapMode.TileFlipXY);
-                            rg.DrawImage(high, new Rectangle(0, 0, size, size), 0, 0, hi, hi,
-                                GraphicsUnit.Pixel, attributes);
-                        }
-                    }
-                    _roundedIcon = rounded;
-                    _roundedIconSource = source;
-                    _roundedIconSize = size;
-                    _roundedIconRadius = radius;
-                    _roundedIconBorderWidth = borderWidth;
-                    _roundedIconBorderColor = borderColor;
-                    return _roundedIcon;
-                }
+                _renderedIcon = rendered;
+                _renderedIconSource = Icon;
+                _renderedIconSize = size;
+                _renderedIconRadius = radius;
+                _renderedIconBorderWidth = borderWidth;
+                _renderedIconTile = tileFill;
+                _renderedIconInk = ink;
+                _renderedIconBorder = tileBorder;
             }
-            catch (Exception ex)
-            {
-                ConfigStore.Log("插件市场图标圆角渲染失败：" + ex.Message);
-                return null;
-            }
+            return rendered;
         }
 
-        private void DisposeRoundedIcon()
+        private void DisposeRenderedIcon()
         {
-            if (_roundedIcon != null)
+            if (_renderedIcon != null)
             {
-                try { _roundedIcon.Dispose(); } catch { }
-                _roundedIcon = null;
+                try { _renderedIcon.Dispose(); } catch { }
+                _renderedIcon = null;
             }
-            _roundedIconSource = null;
-            _roundedIconSize = 0;
-            _roundedIconRadius = 0f;
-            _roundedIconBorderWidth = 0f;
-            _roundedIconBorderColor = Color.Empty;
+            _renderedIconSource = null;
+            _renderedIconSize = 0;
+            _renderedIconRadius = 0f;
+            _renderedIconBorderWidth = 0f;
+            _renderedIconTile = Color.Empty;
+            _renderedIconInk = Color.Empty;
+            _renderedIconBorder = Color.Empty;
         }
-
         protected override void Dispose(bool disposing)
         {
-            if (disposing) DisposeRoundedIcon();
+            if (disposing) DisposeRenderedIcon();
             base.Dispose(disposing);
         }
     }

@@ -18,6 +18,7 @@ namespace CapsLockLite
         public string FullName { get { return Owner + "/" + RepoName; } }
         public long AddedAtUnix { get; set; }
         public int RegistryIndex { get; set; }
+        public MarketIcon Icon { get; set; }
     }
 
     internal enum MarketSortField
@@ -83,7 +84,6 @@ namespace CapsLockLite
         public MarketPluginManifest Manifest { get; set; }
         public string ManifestUrl { get; set; }
         public string SourceUrl { get; set; }
-        public string IconUrl { get; set; }
         public string Error { get; set; }
         public bool MetadataFromCache { get; set; }
         public bool ReleaseFromCache { get; set; }
@@ -100,7 +100,6 @@ namespace CapsLockLite
             ReleaseHtmlUrl = "";
             ManifestUrl = "";
             SourceUrl = "";
-            IconUrl = "";
             Error = "";
             ActionNote = "";
             State = MarketInstallState.Unavailable;
@@ -184,9 +183,10 @@ namespace CapsLockLite
     }
 
     /// <summary>
-    /// Read-only GitHub plugin market data: a tiny reviewed registry (name + repo),
-    /// GitHub repo/release metadata, the plugin's release-pinned manifest, icon and
-    /// source cache, plus local ownership records for market installations.
+    /// Read-only GitHub plugin market data: a tiny reviewed registry (name + repo
+    /// + inline vector icon), GitHub repo/release metadata, the plugin's
+    /// release-pinned manifest and source cache, plus local ownership records for
+    /// market installations.
     /// </summary>
     internal sealed class PluginMarketService
     {
@@ -195,10 +195,9 @@ namespace CapsLockLite
         internal const string RegistryUrl = "https://raw.githubusercontent.com/jiekemt/CapsLockLite-Plugins/main/plugins.json";
 
         internal const int MaxPlugins = 500;
-        internal const int MaxRegistryBytes = 512 * 1024;
+        internal const int MaxRegistryBytes = 1024 * 1024;
         internal const int MaxManifestBytes = 64 * 1024;
         internal const int MaxSourceBytes = 512 * 1024;
-        internal const int MaxIconBytes = 256 * 1024;
         internal const int MaxApiBytes = 1024 * 1024;
 
         private const int RegistryTtlSeconds = 300;
@@ -227,16 +226,12 @@ namespace CapsLockLite
         private readonly string _dataDir;
         private readonly string _cachePath;
         private readonly string _installsPath;
-        private readonly string _iconsDir;
         private readonly string _downloadsDir;
         private readonly object _sync = new object();
         private readonly object _cachePersistLock = new object();
         private readonly MarketCacheStore _cache = new MarketCacheStore();
         private readonly Dictionary<string, MarketInstallRecord> _installs =
             new Dictionary<string, MarketInstallRecord>(StringComparer.OrdinalIgnoreCase);
-        private readonly Dictionary<string, byte[]> _iconMemory =
-            new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
-        private readonly HashSet<string> _iconFailures = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private long _rateLimitedUntilUnix;
 
         internal static string DefaultDataDirectory
@@ -249,12 +244,10 @@ namespace CapsLockLite
             _dataDir = string.IsNullOrEmpty(dataDirectory) ? DefaultDataDirectory : dataDirectory;
             _cachePath = Path.Combine(_dataDir, "github-cache.json");
             _installsPath = Path.Combine(_dataDir, "installed.json");
-            _iconsDir = Path.Combine(_dataDir, "icons");
             _downloadsDir = Path.Combine(_dataDir, "downloads");
             try
             {
                 Directory.CreateDirectory(_dataDir);
-                Directory.CreateDirectory(_iconsDir);
                 Directory.CreateDirectory(_downloadsDir);
             }
             catch (Exception ex) { ConfigStore.Log("创建插件市场缓存目录失败：" + ex.Message); }
@@ -624,8 +617,10 @@ namespace CapsLockLite
             for (int i = 0; i < rawPlugins.Length; i++)
             {
                 Dictionary<string, object> obj = rawPlugins[i] as Dictionary<string, object>;
-                if (obj == null || obj.Count != 3 || !obj.ContainsKey("name") || !obj.ContainsKey("repo")
-                    || !obj.ContainsKey("added_at"))
+                bool hasIcon = obj != null && obj.ContainsKey("icon");
+                if (obj == null || (obj.Count != 3 && obj.Count != 4)
+                    || !obj.ContainsKey("name") || !obj.ContainsKey("repo") || !obj.ContainsKey("added_at")
+                    || (obj.Count == 4 && !hasIcon))
                 {
                     RememberWarning(warnings, seenWarnings, "忽略格式错误的插件市场条目。");
                     continue;
@@ -644,6 +639,16 @@ namespace CapsLockLite
                 {
                     RememberWarning(warnings, seenWarnings, "忽略收录时间无效的插件市场条目。");
                     continue;
+                }
+                MarketIcon icon = null;
+                if (hasIcon)
+                {
+                    string iconError;
+                    if (!MarketIcon.TryParse(obj["icon"], out icon, out iconError))
+                    {
+                        RememberWarning(warnings, seenWarnings, "忽略图标无效的插件市场条目：" + iconError);
+                        continue;
+                    }
                 }
                 string owner = match.Groups[1].Value;
                 string repoName = match.Groups[2].Value;
@@ -664,6 +669,7 @@ namespace CapsLockLite
                 entry.RepoName = repoName;
                 entry.AddedAtUnix = addedAt;
                 entry.RegistryIndex = entries.Count;
+                entry.Icon = icon;
                 entries.Add(entry);
             }
             return entries;
@@ -789,7 +795,6 @@ namespace CapsLockLite
                 string baseUrl = "https://raw.githubusercontent.com/" + entry.Owner + "/" + entry.RepoName + "/" + encodedTag + "/";
                 info.ManifestUrl = baseUrl + "plugin.json";
                 info.SourceUrl = baseUrl + "plugin.cs";
-                info.IconUrl = baseUrl + "icon.png";
                 // Release tags are immutable: the manifest URL includes the tag, so a valid
                 // cached manifest for this exact tag can be reused even on a forced refresh.
                 // This removes one raw.githubusercontent request per unchanged plugin.
@@ -1100,75 +1105,6 @@ namespace CapsLockLite
                     Directory.Delete(path);
             }
             catch { }
-        }
-
-        internal byte[] GetIconBytes(MarketPluginInfo info, out string error)
-        {
-            error = "";
-            if (info == null || info.Manifest == null || !info.Manifest.HasIcon || string.IsNullOrEmpty(info.IconUrl))
-                return null;
-            string hash = info.Manifest.IconSha256;
-            lock (_sync)
-            {
-                byte[] cached;
-                if (_iconMemory.TryGetValue(hash, out cached)) return cached;
-                if (_iconFailures.Contains(hash))
-                {
-                    error = "图标此前校验失败，使用首字符回退。";
-                    return null;
-                }
-            }
-            string iconPath = Path.Combine(_iconsDir, hash + ".png");
-            try
-            {
-                if (File.Exists(iconPath))
-                {
-                    byte[] disk = File.ReadAllBytes(iconPath);
-                    if (disk.Length <= MaxIconBytes && string.Equals(HashBytes(disk), hash, StringComparison.OrdinalIgnoreCase)
-                        && IsValidIcon(disk))
-                    {
-                        lock (_sync) _iconMemory[hash] = disk;
-                        return disk;
-                    }
-                    TryDelete(iconPath);
-                }
-                GitHubHttpResponse response = GitHubHttp.Get(info.IconUrl, "image/png", "", 20000, MaxIconBytes);
-                byte[] bytes = response.Bytes ?? new byte[0];
-                if (!string.Equals(HashBytes(bytes), hash, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("icon.png 的 SHA-256 与 plugin.json 不一致。");
-                if (!IsValidIcon(bytes)) throw new InvalidDataException("icon.png 不是有效的 1:1 PNG 图标。");
-                Directory.CreateDirectory(_iconsDir);
-                string temp = iconPath + ".tmp-" + Guid.NewGuid().ToString("N");
-                File.WriteAllBytes(temp, bytes);
-                try
-                {
-                    if (File.Exists(iconPath)) TryDelete(iconPath);
-                    File.Move(temp, iconPath);
-                    try { ConfigStore.EnsurePrivateFileAcl(iconPath); } catch { }
-                }
-                finally { TryDelete(temp); }
-                lock (_sync) _iconMemory[hash] = bytes;
-                return bytes;
-            }
-            catch (Exception ex)
-            {
-                error = ex.Message;
-                lock (_sync) _iconFailures.Add(hash);
-                ConfigStore.Log("插件市场图标加载失败：" + info.Entry.FullName + " - " + ex.Message);
-                return null;
-            }
-        }
-
-        internal static bool IsValidIcon(byte[] bytes)
-        {
-            if (bytes == null || bytes.Length < 33) return false;
-            byte[] signature = { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A };
-            for (int i = 0; i < signature.Length; i++) if (bytes[i] != signature[i]) return false;
-            if (bytes[8] != 0 || bytes[9] != 0 || bytes[10] != 0 || bytes[11] != 13) return false;
-            if (bytes[12] != (byte)'I' || bytes[13] != (byte)'H' || bytes[14] != (byte)'D' || bytes[15] != (byte)'R') return false;
-            int width = (bytes[16] << 24) | (bytes[17] << 16) | (bytes[18] << 8) | bytes[19];
-            int height = (bytes[20] << 24) | (bytes[21] << 16) | (bytes[22] << 8) | bytes[23];
-            return width == height && width >= 48 && width <= 512;
         }
 
         internal static string FallbackIconText(string name, string fallbackId)

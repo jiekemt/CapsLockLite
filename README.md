@@ -9,7 +9,7 @@
 
 CapsLock Lite 是一个面向 Windows 10/11 的开源 Caps Lock 增强工具，使用 C# 与 Windows Forms 开发，运行于 .NET Framework 4.8。程序通过低层键盘/鼠标钩子实现 Caps Lock 前缀组合层，支持自定义动作、宏、C# 插件、程序预设、主题化自绘界面、本地 JSON 配置，以及带完整性校验和回滚的自动更新。
 
-当前版本 **1.33.3**。本项目是独立实现，与 Capslock+ 作者无关联，不包含其代码或图标资源。
+当前版本 **1.33.4**。本项目是独立实现，与 Capslock+ 作者无关联，不包含其代码或图标资源。
 
 ## 技术概览
 
@@ -42,7 +42,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\package.ps1
 ```
 
-默认 `-Version v1.33.3`，要求根目录 `update.json` 的 `version` 与之匹配且 `summary` 非空。输出包括 win64 发行包、源码包、输入法工具插件包、单文件 exe、`SHA256SUMS.txt`、`CapsLockLite-SHA256.txt` 与 `dist\update.json`。完整规则见 [PACKAGING.md](PACKAGING.md)。
+默认 `-Version v1.33.4`，要求根目录 `update.json` 的 `version` 与之匹配且 `summary` 非空。输出包括 win64 发行包、源码包、输入法工具插件包、单文件 exe、`SHA256SUMS.txt`、`CapsLockLite-SHA256.txt` 与 `dist\update.json`。完整规则见 [PACKAGING.md](PACKAGING.md)。
 
 ## 项目结构
 
@@ -73,7 +73,7 @@ update.example.json          update.json 模板
 | 预设、收藏与历史 | `ShortcutPresets.cs`、`PresetRenameForm.cs`、`FavoriteKeys.cs`、`FavoriteLinks.cs`、`FavoriteVisual.cs` | 前台程序预设解析、收藏规则、跨列表同步与收藏绘制；对应编辑逻辑位于 `MainFormPresets.cs`、`MainFormFavoriteSync.cs`、`MainFormHistory.cs`。 |
 | 宏 | `Macros.cs`、`HighOrderMacroSession.cs`、`MacroRunner.cs`、`MacroEditorFormNew.cs`、`MacroEditorForm.cs` | `.clmacro` v1/v2 读写校验、高阶宏阶段状态机、执行调度和宏编辑器；`MacroEditorForm.cs` 为保留的旧版标准宏编辑器。 |
 | 主窗口（partial） | `MainForm.cs`、`MainFormKeyboard.cs`、`MainFormSettings.cs`、`MainFormPlugins.cs`、`MainFormMacros.cs`、`MainFormPresets.cs`、`MainFormAbout.cs`、`MainFormUpdate.cs`、`MainFormFavoriteSync.cs`、`MainFormHistory.cs`、`MainFormPluginMarket.cs` | 主界面外壳、托盘、配置导入导出，以及快捷键、设置、插件、宏、预设、关于、更新、插件市场页面逻辑。 |
-| 插件市场 | `GitHubHttp.cs`、`PluginMarketService.cs`、`PluginMarketView.cs` | GitHub 限流/ETag 传输、并行抓取、缓存优先显示与失败重试、市场名单与 Release/manifest 校验、缓存与图标回退、安装记录和更新状态；市场二级页、抗锯齿圆角图标、排序筛选、分页与安装/更新行控件。 |
+| 插件市场 | `GitHubHttp.cs`、`PluginMarketService.cs`、`PluginMarketView.cs`、`MarketIcon.cs` | GitHub 限流/ETag 传输、并行抓取、缓存优先显示与失败重试、市场名单（内嵌几何矢量图标）与 Release/manifest 校验、安装记录和更新状态；市场二级页、主题化矢量图标绘制、排序筛选、分页与安装/更新行控件。 |
 | 通用 UI 与主题 | `Theme.cs`、`ThemeCatalog.cs`、`ModernControls.cs`、`ModernInputs.cs`、`ModernDialog.cs`、`ModernList.cs`、`ListItems.cs`、`ListSelection.cs`、`MPopupMenu.cs`、`MScrollPanel.cs`、`ChipToggle.cs`、`Motion.cs`、`BlankClickFocus.cs`、`PathDisplay.cs` | 主题令牌与切换、自绘控件、输入与对话框、虚拟列表、菜单、滚动面板和动效调度。 |
 | 键盘/鼠标视图 | `KeyboardPreview.cs`、`KeyText.cs`、`KeyVisual.cs`、`MousePad.cs`、`MousePoint.cs`、`CardFoldMotion.cs`、`FoldCaptureSurface.cs`、`GhostPlacement.cs` | 键位布局与键名解析、键帽/鼠标热区绘制、拖动浮层、折叠动画与鼠标点击坐标控件。 |
 | 辅助窗体与宿主接口 | `AboutControls.cs`、`BrandIcons.cs`、`ConfigDialogs.cs`、`ProgramPickerForm.cs`、`TextReportForm.cs`、`UiHost.cs` | 关于页控件与品牌图标、配置/程序选择/文本报告窗口，以及 `IAppHost` 适配。 |
@@ -87,7 +87,7 @@ update.example.json          update.json 模板
 - 运行数据目录默认是 `%APPDATA%\CapsLockLite\`；`%APPDATA%` 不可写时依次回退到 `%LOCALAPPDATA%\CapsLockLite` 和当前用户临时目录。`settings.json` 保存配置，`error.log` 保存日志，`plugins\` 保存已导入插件与 `trusted.txt`。
 - CLI：`--selftest` 运行自检；`--minimized` 最小化启动；`--apply-update=<manifest>` 与 `--startup-task=<...>` 是内部辅助模式。DEBUG 构建额外支持 `--demo=<name>` 开发演示参数，发布构建会忽略它。
 - 插件契约与编写规范见 [PLUGIN.md](PLUGIN.md)，完整示例见 [samples/plugins/CapsLockLiteImeTools.cs](samples/plugins/CapsLockLiteImeTools.cs)。修改插件对外契约时需同步更新文档。
-- 插件市场名单仓库：[jiekemt/CapsLockLite-Plugins](https://github.com/jiekemt/CapsLockLite-Plugins)；名单保存过审插件的 `name`、GitHub `repo` 链接与 UTC 收录时间 `added_at`，Star、图标与更新信息从插件自己的 GitHub 仓库读取。市场缓存与安装记录位于 `ConfigDirectory\plugin-market\`。
+- 插件市场名单仓库：[jiekemt/CapsLockLite-Plugins](https://github.com/jiekemt/CapsLockLite-Plugins)；名单保存过审插件的 `name`、GitHub `repo` 链接、UTC 收录时间 `added_at` 与内嵌的几何矢量图标 `icon`，一次名单请求即可取得全部图标；Star 与更新信息从插件自己的 GitHub 仓库读取。插件仓库的 `icon.png` 仅作为旧版客户端兼容保留。市场缓存与安装记录位于 `ConfigDirectory\plugin-market\`。
 - 自检是构建冒烟检查，正常启动不会执行；可通过 `--selftest` 单独运行。
 
 ## 文档

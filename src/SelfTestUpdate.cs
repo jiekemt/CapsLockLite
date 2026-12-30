@@ -207,7 +207,7 @@ namespace CapsLockLite
 
                 UpdateService.TestFetcher = delegate(string url)
                 {
-                    if (url == UpdateService.GiteeReleasesApi) return "[" + GiteeFixture("v1.33.3", "current", false, true) + "]";
+                    if (url == UpdateService.GiteeReleasesApi) return "[" + GiteeFixture("v1.33.4", "current", false, true) + "]";
                     throw new InvalidOperationException("GitHub unavailable");
                 };
                 UpdateCheckResult current = UpdateService.CheckLatest();
@@ -348,15 +348,6 @@ namespace CapsLockLite
             return response;
         }
 
-        private static GitHubHttpResponse MarketTestBytes(byte[] bytes)
-        {
-            GitHubHttpResponse response = new GitHubHttpResponse();
-            response.StatusCode = 200;
-            response.Bytes = bytes ?? new byte[0];
-            response.ETag = "\"market-test\"";
-            return response;
-        }
-
         private static GitHubHttpResponse MarketTestStatus(int status, long reset)
         {
             GitHubHttpResponse response = new GitHubHttpResponse();
@@ -412,17 +403,6 @@ namespace CapsLockLite
             return path;
         }
 
-        private static byte[] MarketTestPng(int width, int height)
-        {
-            using (Bitmap bitmap = new Bitmap(width, height))
-            using (MemoryStream stream = new MemoryStream())
-            {
-                using (Graphics g = Graphics.FromImage(bitmap)) g.Clear(Color.FromArgb(40, 120, 180));
-                bitmap.Save(stream, ImageFormat.Png);
-                return stream.ToArray();
-            }
-        }
-
         private static string MarketTestManifest(string id, string name, string version, string sourceSha,
             string iconSha, string minHost)
         {
@@ -454,7 +434,6 @@ namespace CapsLockLite
             string baseUrl = "https://raw.githubusercontent.com/" + entry.Owner + "/" + entry.RepoName + "/v" + version + "/";
             info.ManifestUrl = baseUrl + "plugin.json";
             info.SourceUrl = baseUrl + "plugin.cs";
-            info.IconUrl = baseUrl + "icon.png";
             return info;
         }
 
@@ -478,33 +457,33 @@ namespace CapsLockLite
                 const string name = "Demo Plugin";
                 string source = MarketTestPluginSource(id, name, "1.2.3", false);
                 string sourceHash = PluginMarketService.HashBytes(Encoding.UTF8.GetBytes(source));
-                byte[] png = MarketTestPng(64, 64);
-                string iconHash = PluginMarketService.HashBytes(png);
-                byte[] badPng = MarketTestPng(64, 32);
-                string badPngHash = PluginMarketService.HashBytes(badPng);
+                string testIcon = "{\"viewBox\":64,\"stroke\":4.2,\"shapes\":["
+                    + "{\"type\":\"rect\",\"x\":14,\"y\":8,\"w\":36,\"h\":48,\"r\":9,\"paint\":\"tint\"},"
+                    + "{\"type\":\"rect\",\"x\":14,\"y\":8,\"w\":36,\"h\":48,\"r\":9,\"paint\":\"stroke\"},"
+                    + "{\"type\":\"circle\",\"cx\":24,\"cy\":20,\"r\":2.4,\"paint\":\"solid\"},"
+                    + "{\"type\":\"line\",\"points\":[[27,51],[37,51]],\"paint\":\"stroke\"}]}";
 
                 string repoApi = "https://api.github.com/repos/acme/capslocklite-plugin-demo";
                 string releaseApi = repoApi + "/releases/latest";
                 string rawBase = "https://raw.githubusercontent.com/acme/capslocklite-plugin-demo/v1.2.3/";
                 string manifestUrl = rawBase + "plugin.json";
                 string sourceUrl = rawBase + "plugin.cs";
-                string iconUrl = rawBase + "icon.png";
-                string badIconUrl = rawBase + "bad.png";
 
                 string registryJson = "{\"schema_version\":1,\"plugins\":["
-                    + "{\"name\":\"Demo Plugin\",\"repo\":\"https://github.com/acme/capslocklite-plugin-demo\",\"added_at\":\"2026-12-29T12:00:00Z\"},"
+                    + "{\"name\":\"Demo Plugin\",\"repo\":\"https://github.com/acme/capslocklite-plugin-demo\",\"added_at\":\"2026-12-29T12:00:00Z\",\"icon\":" + testIcon + "},"
                     + "{\"name\":\"Extra\",\"repo\":\"https://github.com/acme/capslocklite-plugin-extra\",\"added_at\":\"2026-12-29T12:00:00Z\",\"version\":\"1.0.0\"},"
+                    + "{\"name\":\"Bad Icon\",\"repo\":\"https://github.com/acme/capslocklite-plugin-badicon\",\"added_at\":\"2026-12-29T12:00:00Z\",\"icon\":{\"viewBox\":64,\"stroke\":4.2,\"shapes\":[]}},"
                     + "{\"name\":\"Bad Repo\",\"repo\":\"https://github.com/acme/not-a-market-plugin\",\"added_at\":\"2026-12-29T12:00:00Z\"},"
                     + "{\"name\":\"No Time\",\"repo\":\"https://github.com/acme/capslocklite-plugin-notime\"},"
                     + "{\"name\":\"Bad Time\",\"repo\":\"https://github.com/acme/capslocklite-plugin-badtime\",\"added_at\":\"2026-12-29 12:00\"},"
-                    + "{\"name\":\"Demo Plugin\",\"repo\":\"https://github.com/acme/capslocklite-plugin-demo\",\"added_at\":\"2026-12-29T12:00:00Z\"}"
+                    + "{\"name\":\"Demo Plugin\",\"repo\":\"https://github.com/acme/capslocklite-plugin-demo\",\"added_at\":\"2026-12-29T12:00:00Z\",\"icon\":" + testIcon + "}"
                     + "]}";
                 string metaJson = "{\"full_name\":\"acme/capslocklite-plugin-demo\",\"stargazers_count\":42,"
                     + "\"description\":\"Demo repository\",\"private\":false,\"archived\":false,\"disabled\":false}";
                 string releaseJson = "{\"tag_name\":\"v1.2.3\",\"draft\":false,\"prerelease\":false,"
                     + "\"html_url\":\"https://github.com/acme/capslocklite-plugin-demo/releases/tag/v1.2.3\","
                     + "\"published_at\":\"2026-12-29T00:00:00Z\"}";
-                string manifestJson = MarketTestManifest(id, name, "1.2.3", sourceHash, iconHash, "1.0.0");
+                string manifestJson = MarketTestManifest(id, name, "1.2.3", sourceHash, "", "1.0.0");
 
                 Dictionary<string, GitHubHttpResponse> responses = new Dictionary<string, GitHubHttpResponse>(StringComparer.OrdinalIgnoreCase);
                 responses[PluginMarketService.RegistryUrl] = MarketTestText(registryJson);
@@ -512,8 +491,6 @@ namespace CapsLockLite
                 responses[releaseApi] = MarketTestText(releaseJson);
                 responses[manifestUrl] = MarketTestText(manifestJson);
                 responses[sourceUrl] = MarketTestText(source);
-                responses[iconUrl] = MarketTestBytes(png);
-                responses[badIconUrl] = MarketTestBytes(badPng);
                 int calls = 0;
                 GitHubHttp.TestFetcher = delegate(string url, Dictionary<string, string> headers)
                 {
@@ -538,6 +515,12 @@ namespace CapsLockLite
                     info != null && info.Entry != null && info.Entry.AddedAtUnix == DateTimeOffset.Parse("2026-12-29T12:00:00Z").ToUnixTimeSeconds()
                     && first.Plugins.Count == 1, info == null ? "null" : info.Entry.AddedAtUnix.ToString());
                 Check("market: first load uses four GitHub requests", calls == 4, calls.ToString());
+                Check("market: inline vector icon arrives with the registry without an icon request",
+                    info != null && info.Entry != null && info.Entry.Icon != null
+                    && info.Entry.Icon.ViewBox == 64 && info.Entry.Icon.Shapes.Count == 4
+                    && info.Entry.Icon.Shapes[0].Paint == "tint" && info.Entry.Icon.Shapes[1].Paint == "stroke"
+                    && info.Entry.Icon.Shapes[2].Type == "circle" && info.Entry.Icon.Shapes[3].Points.Count == 2,
+                    info == null || info.Entry == null || info.Entry.Icon == null ? "missing icon" : info.Entry.Icon.Shapes.Count.ToString());
                 MarketCatalogResult second = service.LoadCatalog(false);
                 Check("market: second load is served from cache without requests",
                     second.Success && second.FromCache && calls == 4 && second.Plugins.Count == 1,
@@ -555,20 +538,6 @@ namespace CapsLockLite
                     service.DiscardDownload(downloaded);
                     Check("market: discarded download removes its temp directory", !File.Exists(downloaded) && !Directory.Exists(downloadDir), "");
                 }
-
-                string iconError = null;
-                byte[] icon = info == null ? null : service.GetIconBytes(info, out iconError);
-                Check("market: icon download is size, PNG-shape and SHA-256 checked",
-                    icon != null && icon.Length == png.Length
-                    && File.Exists(Path.Combine(root, "svc1", "icons", iconHash + ".png")),
-                    iconError ?? "");
-
-                MarketPluginInfo badIconInfo = MarketTestInfo(info.Entry, "com.selftest.marketicon", "1.2.3", sourceHash, "1.0.0", badPngHash);
-                badIconInfo.IconUrl = badIconUrl;
-                string badIconError = null;
-                byte[] badIcon = service.GetIconBytes(badIconInfo, out badIconError);
-                Check("market: non-square icon is rejected and falls back",
-                    badIcon == null && !string.IsNullOrEmpty(badIconError), badIconError ?? "");
 
                 Check("market: missing icon falls back to first Unicode character",
                     PluginMarketService.FallbackIconText("  中文插件", "") == "中"
@@ -595,7 +564,7 @@ namespace CapsLockLite
                 responses[sourceUrl] = MarketTestText(source);
 
                 string oldManifest = manifestJson;
-                responses[manifestUrl] = MarketTestText(MarketTestManifest(id, name, "9.9.9", sourceHash, iconHash, "1.0.0"));
+                responses[manifestUrl] = MarketTestText(MarketTestManifest(id, name, "9.9.9", sourceHash, "", "1.0.0"));
                 MarketCatalogResult badManifest = new PluginMarketService(Path.Combine(root, "svc-badmanifest")).LoadCatalog(false);
                 Check("market: manifest version must match the release tag",
                     badManifest.Success && badManifest.Plugins.Count == 1 && badManifest.Plugins[0].Manifest == null
@@ -942,6 +911,55 @@ namespace CapsLockLite
             return string.Join(",", parts.ToArray());
         }
 
+        private static void TestMarketIconData()
+        {
+            string good = "{\"viewBox\":64,\"stroke\":4.2,\"shapes\":["
+                + "{\"type\":\"rect\",\"x\":14,\"y\":8,\"w\":36,\"h\":48,\"r\":9,\"paint\":\"tint\"},"
+                + "{\"type\":\"rect\",\"x\":14,\"y\":8,\"w\":36,\"h\":48,\"r\":9,\"paint\":\"stroke\"},"
+                + "{\"type\":\"circle\",\"cx\":24,\"cy\":20,\"r\":2.4,\"paint\":\"solid\"},"
+                + "{\"type\":\"line\",\"points\":[[27,51],[37,51]],\"paint\":\"stroke\"}]}";
+            MarketIcon icon;
+            string error;
+            bool ok = MarketIcon.TryParseJson(good, out icon, out error);
+            Check("market icon: parses geometry-only payload with viewBox and stroke",
+                ok && icon != null && icon.ViewBox == 64 && Math.Abs(icon.Stroke - 4.2f) < 0.001f
+                && icon.Shapes.Count == 4 && icon.Shapes[0].Paint == "tint"
+                && icon.Shapes[2].Type == "circle" && icon.Shapes[3].Points.Count == 2,
+                error + " shapes=" + (icon == null ? 0 : icon.Shapes.Count));
+            ok = MarketIcon.TryParseJson("{\"viewBox\":64,\"stroke\":4.2,\"shapes\":[{\"type\":\"line\",\"points\":[[-1,4],[8,8]],\"paint\":\"stroke\"}]}", out icon, out error);
+            Check("market icon: rejects points outside viewBox", !ok && !string.IsNullOrEmpty(error), error);
+            ok = MarketIcon.TryParseJson("{\"viewBox\":64,\"stroke\":4.2,\"shapes\":[{\"type\":\"line\",\"points\":[[4,4],[20,20]],\"paint\":\"solid\"}]}", out icon, out error);
+            Check("market icon: line only accepts stroke paint", !ok && !string.IsNullOrEmpty(error), error);
+            ok = MarketIcon.TryParseJson("{\"viewBox\":64,\"stroke\":4.2,\"color\":\"#ff0000\",\"shapes\":[{\"type\":\"circle\",\"cx\":32,\"cy\":32,\"r\":8,\"paint\":\"solid\"}]}", out icon, out error);
+            Check("market icon: rejects colours and unknown top-level fields", !ok && !string.IsNullOrEmpty(error), error);
+            MarketIcon parsed;
+            bool parsedOk = MarketIcon.TryParseJson(good, out parsed, out error);
+            Bitmap rendered = parsedOk ? MarketIconRenderer.Render(parsed, 48,
+                Color.FromArgb(231, 235, 216), Color.FromArgb(100, 114, 76), Color.FromArgb(100, 114, 76, 72), 10f, 1.5f) : null;
+            bool hasInk = false;
+            bool cornerTransparent = false;
+            if (rendered != null)
+            {
+                cornerTransparent = rendered.GetPixel(0, 0).A == 0;
+                for (int y = 0; y < rendered.Height && !hasInk; y++)
+                {
+                    for (int x = 0; x < rendered.Width; x++)
+                    {
+                        Color c = rendered.GetPixel(x, y);
+                        if (c.A == 255 && Math.Abs(c.R - 100) + Math.Abs(c.G - 114) + Math.Abs(c.B - 76) <= 15)
+                        {
+                            hasInk = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            Check("market icon: renderer draws a themed 48px tile with opaque ink and transparent corners",
+                rendered != null && rendered.Width == 48 && rendered.Height == 48 && hasInk && cornerTransparent,
+                rendered == null ? "null" : ("ink=" + hasInk + " corner=" + cornerTransparent));
+            if (rendered != null) rendered.Dispose();
+        }
+
         private static void TestMarketPagination()
         {
             Check("market paging: ten rows per page and page count rounds up",
@@ -1053,6 +1071,7 @@ namespace CapsLockLite
             TestPluginIdentityOrdering();
             TestMarketInstalledFilter();
             TestMarketPagination();
+            TestMarketIconData();
         }
 
         private static void TestUpdateManifest()

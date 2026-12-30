@@ -88,16 +88,16 @@ plugins\
 
 ### 3.1.1 插件市场（可选发布渠道）
 
-插件仍可手动导入 `.cs` / `.zip`，也可以发布到 CapsLock Lite 插件市场供用户浏览、安装和更新。市场仓库固定为 [jiekemt/CapsLockLite-Plugins](https://github.com/jiekemt/CapsLockLite-Plugins)，其 `plugins.json` 记录过审插件的名称、GitHub 仓库链接与 UTC 收录时间 `added_at`，不保存插件版本或元数据。
+插件仍可手动导入 `.cs` / `.zip`，也可以发布到 CapsLock Lite 插件市场供用户浏览、安装和更新。市场仓库固定为 [jiekemt/CapsLockLite-Plugins](https://github.com/jiekemt/CapsLockLite-Plugins)，其 `plugins.json` 记录过审插件的名称、GitHub 仓库链接、UTC 收录时间 `added_at` 与内嵌的几何矢量图标 `icon`，不保存插件版本或元数据。
 
 发布到市场的插件仓库需要：
 
 - 仓库名符合 `capslocklite-plugin-<slug>`，并添加 `capslocklite-plugin` / `capslocklite` 主题；
-- 根目录包含 `plugin.cs`（仍是单文件 C# 5 插件）、`plugin.json`、`README.md`、`LICENSE`，可选 `icon.png`；
+- 根目录包含 `plugin.cs`（仍是单文件 C# 5 插件）、`plugin.json`、`README.md`、`LICENSE`，可选旧版兼容 `icon.png`；
 - 每个版本发布与 `plugin.json.version` 一致的 `vX.Y.Z` tag 和正式 GitHub Release；
-- `plugin.json` 记录 `id`、`name`、`version`、`author`、`description`、`license`、`min_host_version`、`source_sha256`，有图标时另记 `icon_sha256`。
+- `plugin.json` 记录 `id`、`name`、`version`、`author`、`description`、`license`、`min_host_version`、`source_sha256`，如保留旧版 `icon.png` 另记匹配的 `icon_sha256`。
 
-客户端会从插件自己的 GitHub 仓库读取 Star 数、最新 Release 与该 tag 下的清单、源码和图标；图标要求 1:1 PNG、48–512px、不超过 256 KiB，缺失或无效时使用审核名称首字符绘制。市场插件与手动导入插件共用同一套信任库、独立 STA 调度和插件目录规则；市场安装/更新默认要求用户确认新哈希，也允许用户在设置中显式开启自动更新。没有沙箱及 C# 5 的限制仍然适用。
+客户端会从插件自己的 GitHub 仓库读取 Star 数、最新 Release 与该 tag 下的 `plugin.json`、`plugin.cs`。**市场图标改由市场仓库提供**：`CapsLockLite-Plugins` 的 `icons/<slug>.json` 保存纯几何矢量数据，并在 `plugins.json` 每个条目的 `icon` 字段内嵌；客户端打开市场时随名单一次取得全部图标，用当前主题的单一强调色绘制，缺失或无效时回退为审核名称首字符。插件仓库的 `icon.png`（1:1 PNG、48–512px、≤256 KiB）仅用于兼容 1.33.3 及更早版本，新版客户端不再请求。市场插件与手动导入插件共用同一套信任库、独立 STA 调度和插件目录规则；市场安装/更新默认要求用户确认新哈希，也允许用户在设置中显式开启自动更新。没有沙箱及 C# 5 的限制仍然适用。
 
 完整约定、命名、申报、审查与更新规则见 [CapsLockLite-Plugins 文档](https://github.com/jiekemt/CapsLockLite-Plugins)；最小模板见 [examples/plugin-template](https://github.com/jiekemt/CapsLockLite-Plugins/tree/main/examples/plugin-template)。市场不逐版本修改名单：插件仓库发布新 Release 后，客户端会直接发现新版本。
 

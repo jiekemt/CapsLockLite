@@ -156,9 +156,18 @@ namespace CapsLockLite
                     _pluginMarketCatalog = cached;
                     _pluginMarketView.SetCatalog(cached);
                     _pluginMarketView.SetLoading(true);
-                    // Icons already cached on disk are applied right away; missing ones
-                    // download in parallel and keep the same list interactive.
-                    RequestMarketIcons(cached.Plugins);
+                    // An old cache written before inline vector icons has no icon data.
+                    // Bypass the short registry TTL once so fallback letters do not linger
+                    // for five minutes after upgrading the client.
+                    for (int i = 0; i < cached.Plugins.Count; i++)
+                    {
+                        MarketPluginInfo info = cached.Plugins[i];
+                        if (info != null && info.Entry != null && info.Entry.Icon == null)
+                        {
+                            forceRefresh = true;
+                            break;
+                        }
+                    }
                 }
             }
             Thread worker = new Thread(delegate()
@@ -205,60 +214,11 @@ namespace CapsLockLite
             {
                 if (!string.IsNullOrEmpty(result.Warning) && _pluginMarketOpen)
                     ShowStatus(result.Warning, MInfoSeverity.Warning);
-                RequestMarketIcons(result.Plugins);
                 QueueAutoUpdatesFromCatalog(result.Plugins);
             }
             else if (!result.Success && !string.IsNullOrEmpty(result.Error))
             {
                 ConfigStore.Log("读取插件市场失败：" + result.Error);
-            }
-        }
-
-        private void RequestMarketIcons(List<MarketPluginInfo> plugins)
-        {
-            if (plugins == null || plugins.Count == 0) return;
-            List<MarketPluginInfo> withIcons = new List<MarketPluginInfo>();
-            HashSet<string> uniqueHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            for (int i = 0; i < plugins.Count; i++)
-            {
-                MarketPluginInfo info = plugins[i];
-                if (info == null || info.Manifest == null || !info.Manifest.HasIcon || string.IsNullOrEmpty(info.IconUrl)) continue;
-                // Download each content-addressed icon once, even if several rows share it.
-                if (uniqueHashes.Add(info.Manifest.IconSha256 ?? "")) withIcons.Add(info);
-            }
-            if (withIcons.Count == 0) return;
-            PluginMarketService service = MarketService;
-            int nextIndex = -1;
-            object gate = new object();
-            int workerCount = Math.Min(4, withIcons.Count);
-            for (int w = 0; w < workerCount; w++)
-            {
-                Thread worker = new Thread(delegate()
-                {
-                    while (true)
-                    {
-                        int index;
-                        lock (gate)
-                        {
-                            nextIndex++;
-                            index = nextIndex;
-                        }
-                        if (index >= withIcons.Count) return;
-                        MarketPluginInfo info = withIcons[index];
-                        string iconError;
-                        byte[] bytes = service.GetIconBytes(info, out iconError);
-                        if (bytes == null || bytes.Length == 0) continue;
-                        string hash = info.Manifest.IconSha256;
-                        byte[] payload = bytes;
-                        PostToUi(delegate
-                        {
-                            if (_pluginMarketOpen && _pluginMarketView != null) _pluginMarketView.SetIcon(hash, payload);
-                        });
-                    }
-                });
-                worker.IsBackground = true;
-                worker.Name = "CapsLockLite.PluginMarketIcons." + w.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                worker.Start();
             }
         }
 
