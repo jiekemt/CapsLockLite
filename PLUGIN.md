@@ -95,9 +95,9 @@ plugins\
 - 仓库名符合 `capslocklite-plugin-<slug>`，并添加 `capslocklite-plugin` / `capslocklite` 主题；
 - 根目录包含 `plugin.cs`（仍是单文件 C# 5 插件）、`plugin.json`、`README.md`、`LICENSE`，可选旧版兼容 `icon.png`；
 - 每个版本发布与 `plugin.json.version` 一致的 `vX.Y.Z` tag 和正式 GitHub Release；
-- `plugin.json` 记录 `id`、`name`、`version`、`author`、`description`、`license`、`min_host_version`、`source_sha256`，如保留旧版 `icon.png` 另记匹配的 `icon_sha256`。
+- `plugin.json` 记录 `id`、`name`、`version`、`author`、`description`、`license`、`min_host_version`、`source_sha256` 与新版市场矢量 `icon`；如保留旧版 `icon.png` 另记匹配的 `icon_sha256`。
 
-**市场页面只需要一次 `plugins.json` 请求**：客户端不再逐插件调用 GitHub API 读取 Star、Release 或 `plugin.json`；官方市场通过定时工作流按名单统一爬取元数据与 Star，并自动更新非版本信息。插件有新版本时，自动同步只生成待审查 issue，不改写名单中的版本；维护者人工重新审查源码与权限后，手动运行 `approve-plugin` 工作流才把审核通过版本写入 `plugins.json`。客户端安装/更新时只按名单里的已审核版本 tag 下载 `plugin.cs` 并校验 `source_sha256`，因此在作者发布新 Release 后，未通过重新审查的版本不会分发。**市场图标由市场仓库提供**：`icons/<slug>.json` 保存纯几何矢量数据并内嵌到 `plugins.json` 的 `icon` 字段，客户端用当前主题的单一强调色绘制，缺失或无效时回退为审核名称首字符。插件仓库的 `icon.png` 仅用于兼容 1.33.4 及更早版本，新版客户端不再请求。市场插件与手动导入插件共用同一套信任库、独立 STA 调度和插件目录规则；市场安装/更新默认要求用户确认新哈希，也允许用户在设置中显式开启自动更新。没有沙箱及 C# 5 的限制仍然适用。
+**市场页面只需要一次 `plugins.json` 请求**：客户端不再逐插件调用 GitHub API 读取 Star、Release 或 `plugin.json`；官方市场通过定时工作流按名单统一爬取元数据与 Star，并自动更新非版本信息。官方同步对每个插件只调用 GitHub API 两次（仓库元数据取 Star、`releases/latest` 取 tag 与 `published_at`），版本号、名称、作者、简介、许可证、最低宿主版本、`source_sha256` 与 `icon` 全部来自该 Release 的一次 `plugin.json` 文件读取。插件有新版本时，自动同步只生成待审查 issue，不改写名单中的版本、哈希、发布时间或图标；维护者人工重新审查源码、权限与图标后，手动运行 `approve-plugin` 工作流才把审核通过版本的清单与 `icon` 一并写入 `plugins.json`。客户端安装/更新时只按名单里的已审核版本 tag 下载 `plugin.cs` 并校验 `source_sha256`，因此在作者发布新 Release 后，未通过重新审查的版本不会分发。**市场图标写在插件发行版的 `plugin.json.icon` 中**，是纯几何矢量数据，由客户端用当前主题的单一强调色绘制；修改图标必须提升插件版本并发布新 Release，与代码更新走同样的重新审查流程，不再向市场仓库单独提交图标文件。插件仓库的 `icon.png` 仅用于兼容 1.33.4 及更早版本，新版客户端不再请求。市场插件与手动导入插件共用同一套信任库、独立 STA 调度和插件目录规则；市场安装/更新默认要求用户确认新哈希，也允许用户在设置中显式开启自动更新。没有沙箱及 C# 5 的限制仍然适用。
 
 完整约定、命名、申报、审查与更新规则见 [CapsLockLite-Plugins 文档](https://github.com/jiekemt/CapsLockLite-Plugins)；最小模板见 [examples/plugin-template](https://github.com/jiekemt/CapsLockLite-Plugins/tree/main/examples/plugin-template)。插件仓库发布新 Release 后需要经过市场官方同步发现与人工重新审查，审批通过写入 `plugins.json` 后客户端才会提供更新。
 

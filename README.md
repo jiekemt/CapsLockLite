@@ -87,7 +87,7 @@ update.example.json          update.json 模板
 - 运行数据目录默认是 `%APPDATA%\CapsLockLite\`；`%APPDATA%` 不可写时依次回退到 `%LOCALAPPDATA%\CapsLockLite` 和当前用户临时目录。`settings.json` 保存配置，`error.log` 保存日志，`plugins\` 保存已导入插件与 `trusted.txt`。
 - CLI：`--selftest` 运行自检；`--minimized` 最小化启动；`--apply-update=<manifest>` 与 `--startup-task=<...>` 是内部辅助模式。DEBUG 构建额外支持 `--demo=<name>` 开发演示参数，发布构建会忽略它。
 - 插件契约与编写规范见 [PLUGIN.md](PLUGIN.md)，完整示例见 [samples/plugins/CapsLockLiteImeTools.cs](samples/plugins/CapsLockLiteImeTools.cs)。修改插件对外契约时需同步更新文档。
-- 插件市场名单仓库：[jiekemt/CapsLockLite-Plugins](https://github.com/jiekemt/CapsLockLite-Plugins)；`plugins.json`（schema v2）内嵌过审插件的 `name`、`repo`、`added_at`、`stars`、完整 `plugin.json` 清单字段、`published_at` 与几何矢量图标 `icon`。客户端刷新市场只请求一次 `plugins.json`，不逐插件调用 GitHub API；安装时只下载名单已审核版本 tag 的 `plugin.cs` 并校验哈希。官方市场每日自动同步 Star，新版本经人工重新审查并通过 `approve-plugin` 工作流后才写入名单、向客户端分发。插件仓库的 `icon.png` 仅作为旧版客户端兼容保留。市场缓存与安装记录位于 `ConfigDirectory\plugin-market\`。
+- 插件市场名单仓库：[jiekemt/CapsLockLite-Plugins](https://github.com/jiekemt/CapsLockLite-Plugins)；`plugins.json`（schema v2）内嵌过审插件的 `name`、`repo`、`added_at`、`stars`、完整 `plugin.json` 清单字段（含来源为 `plugin.json.icon` 的几何矢量图标）、`published_at`。客户端刷新市场只请求一次 `plugins.json`，不逐插件调用 GitHub API；安装时只下载名单已审核版本 tag 的 `plugin.cs` 并校验哈希。官方市场每日自动同步 Star，新版本经人工重新审查并通过 `approve-plugin` 工作流后才写入名单、向客户端分发。插件仓库的 `icon.png` 仅作为旧版客户端兼容保留。市场缓存与安装记录位于 `ConfigDirectory\plugin-market\`。
 - 自检是构建冒烟检查，正常启动不会执行；可通过 `--selftest` 单独运行。
 
 ## 文档
