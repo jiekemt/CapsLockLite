@@ -125,7 +125,7 @@ namespace CapsLockLite
         private const int DefaultClientWidth = 1200;
         private const int DefaultClientHeight = 800;
 
-        public MainForm(bool startMinimized, string initialPage, string demo)
+        public MainForm(bool startMinimized, string initialPage, string demo, bool forceShow = false)
         {
             Theme.SetDpi(DeviceDpi);
             _uiDpi = Theme.Dpi;
@@ -138,7 +138,7 @@ namespace CapsLockLite
             PluginRuntime.Initialize();
             ConfigStore.Normalize(_settings);
 
-            _startMinimized = startMinimized || _settings.StartMinimized;
+            _startMinimized = Program.ShouldStartMinimized(startMinimized, _settings.StartMinimized, forceShow);
             _initialPage = string.IsNullOrEmpty(initialPage) ? "keys" : initialPage;
             _demo = demo ?? "";
 
@@ -2002,17 +2002,6 @@ namespace CapsLockLite
         // ---- shortcuts ------------------------------------------------------
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
-            // Backspace mirrors the "← 返回" button while a plugin settings page is
-            // open. Text editors, number boxes and key-capture fields keep the key
-            // for editing; everywhere else it returns to the plugin list.
-            if (keyData == Keys.Back && _currentPage == "plugins" && (_pluginSettingsOpen || _pluginMarketOpen)
-                && PluginSettingsKeyboard.ShouldReturnFromPluginSettings(
-                    keyData, _currentPage, _pluginSettingsOpen || _pluginMarketOpen,
-                    PluginSettingsKeyboard.FocusedControl()))
-            {
-                ClosePluginSecondary();
-                return true;
-            }
             if ((keyData & Keys.Control) == Keys.Control)
             {
                 Keys key = keyData & Keys.KeyCode;

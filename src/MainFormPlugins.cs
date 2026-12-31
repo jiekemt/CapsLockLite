@@ -1306,46 +1306,4 @@ namespace CapsLockLite
             }
         }
     }
-
-    /// <summary>
-    /// Keyboard rule for the plugin settings sub-page: Backspace acts like its
-    /// "← 返回" button, unless focus is in a field that edits or captures text.
-    /// </summary>
-    internal static class PluginSettingsKeyboard
-    {
-        /// <summary>The WinForms control that currently owns keyboard focus.</summary>
-        public static Control FocusedControl()
-        {
-            IntPtr handle = Native.GetFocus();
-            return handle == IntPtr.Zero ? null : Control.FromHandle(handle);
-        }
-
-        public static bool ShouldReturnFromPluginSettings(Keys keyData, string currentPage, bool settingsOpen, Control focused)
-        {
-            if (keyData != Keys.Back) return false;
-            if (!settingsOpen || !string.Equals(currentPage, "plugins", StringComparison.Ordinal)) return false;
-            return !AcceptsTextInput(focused);
-        }
-
-        /// <summary>
-        /// True when Backspace belongs to the focused control. Besides the native
-        /// editors this covers the host's custom text/number/key-capture controls.
-        /// Read-only text does not consume Backspace because it cannot edit it.
-        /// </summary>
-        public static bool AcceptsTextInput(Control focused)
-        {
-            if (focused == null) return false;
-            TextBoxBase text = focused as TextBoxBase;
-            if (text != null) return !text.ReadOnly;
-            UpDownBase upDown = focused as UpDownBase;
-            if (upDown != null) return !upDown.ReadOnly;
-            ComboBox combo = focused as ComboBox;
-            if (combo != null) return combo.DropDownStyle != ComboBoxStyle.DropDownList;
-            MTextBox box = focused as MTextBox;
-            if (box != null) return !box.ReadOnlyField;
-            MTextArea area = focused as MTextArea;
-            if (area != null) return !area.ReadOnlyField;
-            return focused is MNumberBox || focused is MKeyCapture || focused is MKeyComboField;
-        }
-    }
 }

@@ -651,10 +651,13 @@ namespace CapsLockLite
             try
             {
                 int w = Width;
-                int padX = Theme.S(26);
+                // Cards and the search row span the whole scroll host, exactly like
+                // the plugin settings page: the popup already provides the outer
+                // padding, so there is no extra horizontal inset here.
+                int padX = 0;
                 int top = Theme.S(8);
                 int innerW = Math.Max(Theme.S(120), w - padX * 2);
-                int innerPad = Theme.S(20);
+                int innerPad = Theme.S(26);
                 int ctrlH = Theme.S(Theme.CtrlHeight);
                 int gap = Theme.S(8);
 

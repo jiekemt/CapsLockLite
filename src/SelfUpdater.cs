@@ -324,6 +324,9 @@ namespace CapsLockLite
                 startInfo.FileName = targetExe;
                 startInfo.WorkingDirectory = targetDir;
                 startInfo.UseShellExecute = false;
+                // The user just updated the app: always show the window, even when
+                // "start minimized" is enabled, so the restart is visible.
+                startInfo.Arguments = "--show";
                 Process started = Process.Start(startInfo);
                 if (started == null) throw new InvalidOperationException("无法启动新版本程序。");
                 // A program that dies with an error right after launch counts as a failed update.
@@ -357,6 +360,7 @@ namespace CapsLockLite
                         rollbackInfo.FileName = targetExe;
                         rollbackInfo.WorkingDirectory = Path.GetDirectoryName(targetExe);
                         rollbackInfo.UseShellExecute = false;
+                        rollbackInfo.Arguments = "--show";
                         Process rollback = Process.Start(rollbackInfo);
                         if (rollback != null) { try { rollback.Dispose(); } catch { } }
                     }

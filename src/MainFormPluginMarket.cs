@@ -58,12 +58,6 @@ namespace CapsLockLite
             _pluginMarketService = null;
         }
 
-        private void ClosePluginSecondary()
-        {
-            if (_pluginMarketOpen) ClosePluginMarket();
-            else ClosePluginSettings();
-        }
-
         private void OpenPluginMarket()
         {
             if (_pluginMarketOpen) return;

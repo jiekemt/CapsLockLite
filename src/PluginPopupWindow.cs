@@ -6,13 +6,12 @@ namespace CapsLockLite
 {
     /// <summary>
     /// Generic owned popup window used by the plugin sub-pages (plugin market and
-    /// plugin-provided settings). It hosts a back button, a title/subtitle header and
-    /// a scroll host, and is created/shown fresh while the main window stays untouched,
-    /// so these sub-pages avoid the in-page view swap that produced mixed frames.
+    /// plugin-provided settings). It hosts a title/subtitle header and a scroll host,
+    /// and is created/shown fresh while the main window stays untouched, so these
+    /// sub-pages avoid the in-page view swap that produced mixed frames.
     /// </summary>
     internal sealed class PluginPopupWindow : MotionForm
     {
-        private readonly MButton _backButton;
         private readonly Label _title;
         private readonly Label _subtitle;
         private readonly MScrollPanel _scroll;
@@ -47,13 +46,6 @@ namespace CapsLockLite
                 try { Icon = (Icon)owner.Icon.Clone(); }
                 catch { }
             }
-
-            _backButton = new MButton();
-            _backButton.Text = "← 返回";
-            _backButton.Kind = MButtonKind.Secondary;
-            _backButton.Font = Theme.BodyStrong;
-            _backButton.Click += delegate { Close(); };
-            Controls.Add(_backButton);
 
             _title = Theme.MakeLabel(title ?? "", Theme.Subtitle, Theme.TextPrimary,
                 0, 0, Theme.S(300), Theme.S(24));
@@ -137,20 +129,14 @@ namespace CapsLockLite
         {
             base.OnShown(e);
             RememberNormalSize();
-            if (_backButton != null) _backButton.Focus();
+            if (_scroll != null) _scroll.Focus();
         }
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
-            // Backspace / Esc return to the plugin list, except while a text field
-            // (search box or a plugin settings editor) owns the key.
+            // Esc closes the popup. Backspace is deliberately not a shortcut: it
+            // belongs to the focused text field (market search, plugin editors).
             if (keyData == Keys.Escape)
-            {
-                Close();
-                return true;
-            }
-            if (keyData == Keys.Back
-                && !PluginSettingsKeyboard.AcceptsTextInput(PluginSettingsKeyboard.FocusedControl()))
             {
                 Close();
                 return true;
@@ -160,17 +146,16 @@ namespace CapsLockLite
 
         private void LayoutContent()
         {
-            if (_backButton == null || _scroll == null) return;
+            if (_scroll == null) return;
             int w = ClientSize.Width;
             int h = ClientSize.Height;
             if (w <= 0 || h <= 0) return;
             int pad = Theme.S(24);
-            int ctrl = Theme.S(Theme.CtrlHeight);
-            _backButton.SetBounds(pad, pad + Theme.S(4), Theme.S(88), ctrl);
-            int titleLeft = pad + Theme.S(100);
-            int titleWidth = Math.Max(Theme.S(120), w - titleLeft - pad);
-            Theme.SetOpticalBounds(_title, titleLeft, pad, titleWidth, Theme.S(26));
-            Theme.SetOpticalBounds(_subtitle, titleLeft, pad + Theme.S(28), titleWidth,
+            // The header starts at the same left edge as the hosted page's cards
+            // (both are inset only by this popup padding).
+            int titleWidth = Math.Max(Theme.S(120), w - pad * 2);
+            Theme.SetOpticalBounds(_title, pad, pad, titleWidth, Theme.S(26));
+            Theme.SetOpticalBounds(_subtitle, pad, pad + Theme.S(28), titleWidth,
                 Theme.LineHeight(Theme.Caption));
             int scrollTop = pad + Theme.S(58);
             _scroll.SetBounds(pad, scrollTop,

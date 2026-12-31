@@ -50,6 +50,7 @@ namespace CapsLockLite
                 _log.AppendLine();
                 File.WriteAllText(path, _log.ToString(), new UTF8Encoding(false));
 
+                TestRestartMinimize();
                 TestDefaults();
                 TestRoundTrip();
                 TestKeyText();
@@ -97,6 +98,20 @@ namespace CapsLockLite
                 _failed++;
                 _log.AppendLine("FAIL  " + name + "  " + (detail ?? ""));
             }
+        }
+
+        private static void TestRestartMinimize()
+        {
+            // --show (plugin-removal and update restarts) must override the saved
+            // "start minimized" preference; an explicit --minimized still wins.
+            Check("restart --show suppresses saved start-minimized",
+                !Program.ShouldStartMinimized(false, true, true), "");
+            Check("restart without --show keeps saved start-minimized",
+                Program.ShouldStartMinimized(false, true, false), "");
+            Check("explicit --minimized wins over --show",
+                Program.ShouldStartMinimized(true, false, true), "");
+            Check("normal start honors start-minimized setting",
+                Program.ShouldStartMinimized(false, true, false), "");
         }
 
         private static void TestDefaults()

@@ -67,6 +67,9 @@ namespace CapsLockLite
                 }
 
                 bool minimized = HasArg(args, "--minimized");
+                // Restarts that must bring the window back (plugin removal, update)
+                // pass --show; it suppresses the saved "start minimized" preference.
+                bool forceShow = HasArg(args, "--show");
                 string tab = GetArgValue(args, "--tab=");
                 // Developer screenshot modes are compiled out of release builds.
                 // In particular there is no --demo=import path in the release
@@ -76,7 +79,7 @@ namespace CapsLockLite
 #else
                 string demo = "";
 #endif
-                Application.Run(new MainForm(minimized, tab, demo));
+                Application.Run(new MainForm(minimized, tab, demo, forceShow));
             }
         }
 
@@ -109,6 +112,17 @@ namespace CapsLockLite
         }
 
         /// <summary>
+        /// Whether the main window should stay hidden on startup. An explicit
+        /// --minimized (the scheduled startup task) always wins; a restart that
+        /// asks to show the window (--show) suppresses the saved preference so the
+        /// user does not mistake the restart for the app having exited.
+        /// </summary>
+        internal static bool ShouldStartMinimized(bool minimizedArg, bool startMinimizedSetting, bool forceShow)
+        {
+            return minimizedArg || (!forceShow && startMinimizedSetting);
+        }
+
+        /// <summary>
         /// Drops the single-instance mutex so a freshly spawned copy can start,
         /// then starts that copy with the current pid attached.
         /// </summary>
@@ -128,7 +142,7 @@ namespace CapsLockLite
 
                 ProcessStartInfo info = new ProcessStartInfo();
                 info.FileName = exe;
-                info.Arguments = "--restart-wait=" + Process.GetCurrentProcess().Id.ToString();
+                info.Arguments = "--restart-wait=" + Process.GetCurrentProcess().Id.ToString() + " --show";
                 info.UseShellExecute = false;
                 info.WorkingDirectory = Path.GetDirectoryName(exe);
                 Process.Start(info);
