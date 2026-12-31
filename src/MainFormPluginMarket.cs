@@ -1,4 +1,5 @@
 using System;
+using System.Drawing;
 using System.Collections.Generic;
 using System.Threading;
 using System.Windows.Forms;
@@ -9,6 +10,17 @@ namespace CapsLockLite
     {
         private PluginMarketService _pluginMarketService;
         private PluginMarketView _pluginMarketView;
+        private PluginPopupWindow _pluginMarketWindow;
+
+        /// <summary>Owner for dialogs raised from the market: the popup while it is open.</summary>
+        private Form MarketDialogOwner
+        {
+            get
+            {
+                return _pluginMarketWindow != null && !_pluginMarketWindow.IsDisposed
+                    ? (Form)_pluginMarketWindow : this;
+            }
+        }
         private MarketCatalogResult _pluginMarketCatalog;
         private string _pluginMarketQuery = "";
         private MarketSortField _pluginMarketSortField = MarketSortField.ListedAt;
@@ -52,74 +64,60 @@ namespace CapsLockLite
             else ClosePluginSettings();
         }
 
-        /// <summary>Called by BuildPluginsPage after a theme/DPI rebuild to restore the market view.</summary>
-        private void RestorePluginMarketAfterBuild()
-        {
-            if (!_pluginMarketOpen || _pluginSettingsScroll == null) return;
-            _pluginSettingsTitle.Text = "插件市场";
-            _pluginSettingsSubtitle.Text = "官方定时同步的已审核插件";
-            AttachPluginMarketView();
-            SetPluginListVisible(false);
-            _pluginSettingsHost.Visible = true;
-        }
-
         private void OpenPluginMarket()
         {
             if (_pluginMarketOpen) return;
-            if (_pluginSettingsOpen) ClosePluginSettings(false);
-            if (_pluginSettingsScroll == null) return;
-            if (_pagePlugins != null) _pagePlugins.SuspendLayout();
+            if (_pluginSettingsOpen) ClosePluginSettings();
+            if (_pluginList == null) return;
+            // The market is its own owned popup window: the plugin page (list and
+            // toolbar) is left untouched and the popup is created and shown fresh,
+            // instead of swapping views inside the already visible page.
+            PluginPopupWindow window = new PluginPopupWindow(this, "插件市场", "官方定时同步的已审核插件");
+            ApplyPluginPopupSize(window, _settings.MarketWindowWidth, _settings.MarketWindowHeight);
+            _pluginMarketWindow = window;
+            _pluginMarketOpen = true;
             try
             {
-                _pluginMarketOpen = true;
-                _pluginSettingsTitle.Text = "插件市场";
-                _pluginSettingsSubtitle.Text = "官方定时同步的已审核插件";
-                AttachPluginMarketView();
-                SetPluginListVisible(false);
-                _pluginSettingsHost.Visible = true;
-                _pluginSettingsHost.BringToFront();
-                LayoutPluginSettingsView();
+                AttachPluginMarketView(window.ScrollHost);
+                if (!_pluginMarketLoading && !_pluginMarketBusy && !_marketAutoUpdateRunning)
+                    RequestMarketCatalog(false);
+                window.ShowDialog(this);
             }
             finally
             {
-                if (_pagePlugins != null) _pagePlugins.ResumeLayout(false);
-                RefreshPluginPageFrame();
+                RememberPluginPopupSize(window, true);
+                _pluginMarketOpen = false;
+                _pluginMarketWindow = null;
+                PluginMarketView view = _pluginMarketView;
+                _pluginMarketView = null;
+                if (view != null)
+                {
+                    if (!window.IsDisposed) window.ScrollHost.SetView(null);
+                    view.Dispose();
+                }
+                if (!window.IsDisposed) window.Dispose();
+                if (_pluginList != null && !_pluginList.IsDisposed) _pluginList.Focus();
             }
-            if (_pluginSettingsBack != null) _pluginSettingsBack.Focus();
-            if (!_pluginMarketLoading && !_pluginMarketBusy && !_marketAutoUpdateRunning)
-                RequestMarketCatalog(false);
         }
 
         private void ClosePluginMarket()
         {
             if (!_pluginMarketOpen) return;
-            if (_pagePlugins != null) _pagePlugins.SuspendLayout();
-            try
+            PluginPopupWindow window = _pluginMarketWindow;
+            if (window != null && !window.IsDisposed)
             {
-                _pluginMarketOpen = false;
-                if (_pluginMarketView != null)
-                {
-                    if (_pluginSettingsScroll != null) _pluginSettingsScroll.SetView(null);
-                    _pluginMarketView.Dispose();
-                    _pluginMarketView = null;
-                }
-                if (_pluginSettingsHost != null) _pluginSettingsHost.Visible = false;
-                SetPluginListVisible(true);
+                window.Close();
+                return;
             }
-            finally
-            {
-                if (_pagePlugins != null) _pagePlugins.ResumeLayout(false);
-                RefreshPluginPageFrame();
-            }
-            if (_pluginList != null) _pluginList.Focus();
+            _pluginMarketOpen = false;
         }
 
-        private void AttachPluginMarketView()
+        private void AttachPluginMarketView(MScrollPanel scroll)
         {
-            if (_pluginSettingsScroll == null) return;
+            if (scroll == null) return;
             if (_pluginMarketView != null)
             {
-                _pluginSettingsScroll.SetView(null);
+                scroll.SetView(null);
                 _pluginMarketView.Dispose();
                 _pluginMarketView = null;
             }
@@ -139,7 +137,8 @@ namespace CapsLockLite
             {
                 // Web-style paging returns to the top of the results so a click on
                 // the pager never leaves the user looking at the previous page's tail.
-                if (_pluginSettingsScroll != null) _pluginSettingsScroll.ScrollToTop();
+                if (_pluginMarketWindow != null && !_pluginMarketWindow.IsDisposed)
+                    _pluginMarketWindow.ScrollHost.ScrollToTop();
             };
             view.RefreshRequested += delegate { RequestMarketCatalog(true); };
             view.InstallRequested += delegate(object sender, MarketPluginEventArgs args)
@@ -154,7 +153,7 @@ namespace CapsLockLite
             {
                 view.SetLoading(_pluginMarketLoading);
             }
-            _pluginSettingsScroll.SetView(view);
+            scroll.SetView(view);
         }
 
         private void RequestMarketCatalog(bool forceRefresh)
@@ -264,7 +263,7 @@ namespace CapsLockLite
                 question += "更新会替换现有插件源文件并重新加载，插件数据目录和设置会保留。\r\n\r\n";
             question += "插件会与 CapsLock Lite 同进程、以当前用户权限运行，没有沙箱。"
                 + "只应安装你信任的插件。是否" + (isUpdate ? "更新" : "安装") + "并信任此版本？";
-            if (!MDialog.Confirm(this, title, question, confirmText, "取消", MDialogKind.Warning)) return;
+            if (!MDialog.Confirm(MarketDialogOwner, title, question, confirmText, "取消", MDialogKind.Warning)) return;
             StartMarketInstall(info, false);
         }
 
@@ -373,7 +372,7 @@ namespace CapsLockLite
                 return;
             }
             ShowStatus("插件市场操作失败：" + info.Entry.Name, MInfoSeverity.Error);
-            MDialog.Tell(this, "插件市场",
+            MDialog.Tell(MarketDialogOwner, "插件市场",
                 "未能安装或更新“" + info.Entry.Name + "”。\r\n\r\n"
                 + (string.IsNullOrEmpty(error) ? "未知错误。" : error)
                 + "\r\n\r\n已保留原有插件（如果存在）。", MDialogKind.Warning);
@@ -510,6 +509,53 @@ namespace CapsLockLite
                 if (_marketAutoUpdateFailed > 0) message += "（详见错误日志）";
                 ShowStatus(message, _marketAutoUpdateFailed == 0 ? MInfoSeverity.Success : MInfoSeverity.Warning);
             }
+        }
+        // ---- shared plugin popup sizing -------------------------------------
+        private const int PluginPopupDefaultWidth = 1080;
+        private const int PluginPopupDefaultHeight = 760;
+
+        /// <summary>
+        /// Restores a remembered popup client size (or the larger default on first use),
+        /// clamped to the current monitor's working area so a size saved on a bigger
+        /// desktop can never open a window partially off-screen.
+        /// </summary>
+        private void ApplyPluginPopupSize(PluginPopupWindow window, int savedWidth, int savedHeight)
+        {
+            if (window == null) return;
+            Rectangle area = Screen.FromControl(this).WorkingArea;
+            int width = savedWidth, height = savedHeight;
+            if (width < 480 || height < 320)
+            {
+                width = Theme.S(PluginPopupDefaultWidth);
+                height = Theme.S(PluginPopupDefaultHeight);
+            }
+            int maxWidth = Math.Max(Theme.S(520), area.Width - Theme.S(40));
+            int maxHeight = Math.Max(Theme.S(360), area.Height - Theme.S(110));
+            width = Math.Max(Theme.S(520), Math.Min(width, maxWidth));
+            height = Math.Max(Theme.S(360), Math.Min(height, maxHeight));
+            window.ClientSize = new Size(width, height);
+        }
+
+        /// <summary>Persists the popup's last normal client size when it changed.</summary>
+        private void RememberPluginPopupSize(PluginPopupWindow window, bool market)
+        {
+            if (window == null || window.IsDisposed) return;
+            Size size = window.NormalClientSize;
+            if (size.Width <= 0 || size.Height <= 0) return;
+            bool changed;
+            if (market)
+            {
+                changed = _settings.MarketWindowWidth != size.Width || _settings.MarketWindowHeight != size.Height;
+                _settings.MarketWindowWidth = size.Width;
+                _settings.MarketWindowHeight = size.Height;
+            }
+            else
+            {
+                changed = _settings.PluginSettingsWindowWidth != size.Width || _settings.PluginSettingsWindowHeight != size.Height;
+                _settings.PluginSettingsWindowWidth = size.Width;
+                _settings.PluginSettingsWindowHeight = size.Height;
+            }
+            if (changed) SaveQuiet();
         }
     }
 }

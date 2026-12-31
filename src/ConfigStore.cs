@@ -560,6 +560,10 @@ namespace CapsLockLite
             // window somewhere unreachable.
             if (settings.WindowWidth < 600 || settings.WindowWidth > 8000) settings.WindowWidth = 0;
             if (settings.WindowHeight < 400 || settings.WindowHeight > 8000) settings.WindowHeight = 0;
+            if (settings.MarketWindowWidth < 480 || settings.MarketWindowWidth > 8000) settings.MarketWindowWidth = 0;
+            if (settings.MarketWindowHeight < 320 || settings.MarketWindowHeight > 8000) settings.MarketWindowHeight = 0;
+            if (settings.PluginSettingsWindowWidth < 480 || settings.PluginSettingsWindowWidth > 8000) settings.PluginSettingsWindowWidth = 0;
+            if (settings.PluginSettingsWindowHeight < 320 || settings.PluginSettingsWindowHeight > 8000) settings.PluginSettingsWindowHeight = 0;
 
             settings.Mappings = NormalizeMappings(settings.Mappings);
 

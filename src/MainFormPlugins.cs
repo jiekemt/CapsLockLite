@@ -28,12 +28,8 @@ namespace CapsLockLite
         private MButton _pluginOpenButton;
         private ToolTip _pluginTip;
 
-        // Second-level page provided by one plugin.
-        private Panel _pluginSettingsHost;
-        private MScrollPanel _pluginSettingsScroll;
-        private MButton _pluginSettingsBack;
-        private Label _pluginSettingsTitle;
-        private Label _pluginSettingsSubtitle;
+        // Second-level page provided by one plugin, hosted in its own popup window.
+        private PluginPopupWindow _pluginSettingsWindow;
         private IPluginSettingsPage _pluginSettingsPage;
         private IPluginSettingsContext _pluginSettingsContext;
         private Control _pluginSettingsView;
@@ -44,21 +40,6 @@ namespace CapsLockLite
         {
             Panel page = new Panel();
             page.BackColor = Theme.Background;
-
-            // The page is rebuilt on theme/DPI changes; the previous plugin view
-            // belonged to the old control tree and is gone.
-            IDisposable stalePage = _pluginSettingsPage as IDisposable;
-            if (stalePage != null)
-            {
-                try { stalePage.Dispose(); }
-                catch { }
-            }
-            _pluginSettingsPage = null;
-            _pluginSettingsContext = null;
-            _pluginSettingsView = null;
-            _pluginSettingsPluginId = "";
-            _pluginSettingsOpen = false;
-            _pluginMarketView = null;
 
             if (_pluginTip != null)
             {
@@ -140,29 +121,6 @@ namespace CapsLockLite
             _pluginHintLabel.AutoEllipsis = true;
             page.Controls.Add(_pluginHintLabel);
 
-            // ---- second-level settings page (hidden until a plugin is opened) ----
-            _pluginSettingsHost = new Panel();
-            _pluginSettingsHost.BackColor = Theme.Background;
-            _pluginSettingsHost.Visible = false;
-            page.Controls.Add(_pluginSettingsHost);
-
-            _pluginSettingsBack = MakePluginButton("← 返回", MButtonKind.Secondary,
-                delegate { ClosePluginSecondary(); });
-            _pluginSettingsHost.Controls.Add(_pluginSettingsBack);
-
-            _pluginSettingsTitle = Theme.MakeLabel("", Theme.Subtitle, Theme.TextPrimary,
-                0, 0, Theme.S(300), Theme.S(24));
-            _pluginSettingsHost.Controls.Add(_pluginSettingsTitle);
-
-            _pluginSettingsSubtitle = Theme.MakeLabel("", Theme.Caption, Theme.TextTertiary,
-                0, 0, Theme.S(400), Theme.S(18));
-            _pluginSettingsHost.Controls.Add(_pluginSettingsSubtitle);
-
-            _pluginSettingsScroll = new MScrollPanel();
-            _pluginSettingsHost.Controls.Add(_pluginSettingsScroll);
-
-            if (_pluginMarketOpen) RestorePluginMarketAfterBuild();
-
             return page;
         }
 
@@ -227,37 +185,6 @@ namespace CapsLockLite
             else
                 _pluginHintLabel.Text = PluginHintShort;
 
-            if (_pluginSettingsHost != null)
-            {
-                _pluginSettingsHost.SetBounds(0, 0, w, h);
-                _pluginSettingsBack.SetBounds(0, Theme.S(4), Theme.S(88), ctrl);
-                LayoutPluginSettingsHeader();
-                _pluginSettingsScroll.SetBounds(0, Theme.S(58), w,
-                    Math.Max(Theme.S(80), h - Theme.S(58)));
-                LayoutPluginSettingsView();
-            }
-        }
-
-        private void LayoutPluginSettingsHeader()
-        {
-            if (_pluginSettingsTitle == null || _pluginSettingsSubtitle == null) return;
-            int hostWidth = _pluginSettingsHost != null && _pluginSettingsHost.Width > 0
-                ? _pluginSettingsHost.Width
-                : (_pagePlugins != null ? _pagePlugins.ClientSize.Width : 0);
-            int titleLeft = Theme.S(100);
-            int titleWidth = Math.Max(Theme.S(120), hostWidth - titleLeft);
-            Theme.SetOpticalBounds(_pluginSettingsTitle, titleLeft, Theme.S(0), titleWidth, Theme.S(26));
-            Theme.SetOpticalBounds(_pluginSettingsSubtitle, titleLeft, Theme.S(28), titleWidth,
-                Theme.LineHeight(Theme.Caption));
-        }
-
-        private void LayoutPluginSettingsView()
-        {
-            if (_pluginSettingsView == null || _pluginSettingsScroll == null) return;
-            // Width is owned by the scroll host; only make sure the plugin view has
-            // a usable height when it forgot to set one.
-            if (_pluginSettingsView.Height <= 0)
-                _pluginSettingsView.Height = Theme.S(420);
         }
 
         private PluginStatus SelectedPlugin
@@ -1111,13 +1038,44 @@ namespace CapsLockLite
         {
             PluginStatus plugin = SelectedPlugin;
             if (plugin == null || _pluginSettingsOpen || _pluginMarketOpen) return;
+            string nextPluginId = plugin.Id;
+            while (!string.IsNullOrEmpty(nextPluginId))
+            {
+                nextPluginId = ShowPluginSettingsPopup(nextPluginId);
+            }
+        }
+
+        /// <summary>Finds the listed plugin with the given id (null when it is gone).</summary>
+        private PluginStatus FindListedPlugin(string id)
+        {
+            if (_pluginList == null || string.IsNullOrEmpty(id)) return null;
+            for (int i = 0; i < _pluginList.Items.Count; i++)
+            {
+                PluginListItem item = _pluginList.Items[i] as PluginListItem;
+                if (item != null && item.Plugin != null
+                    && string.Equals(item.Plugin.Id, id, StringComparison.OrdinalIgnoreCase))
+                    return item.Plugin;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Shows one plugin's settings page in its own owned popup window. The
+        /// plugin page (list/toolbar) is left untouched, exactly like the market
+        /// popup. Returns the plugin id to reopen when the page requested a refresh,
+        /// otherwise null.
+        /// </summary>
+        private string ShowPluginSettingsPopup(string pluginId)
+        {
+            PluginStatus plugin = FindListedPlugin(pluginId);
+            if (plugin == null) return null;
 
             IPluginWithSettingsSchema schemaProvider = plugin.Instance as IPluginWithSettingsSchema;
             IPluginWithSettings legacyProvider = plugin.Instance as IPluginWithSettings;
             if (schemaProvider == null && legacyProvider == null)
             {
                 ShowStatus("该插件没有提供设置页。", MInfoSeverity.Info);
-                return;
+                return null;
             }
 
             IPluginSettingsPage page = null;
@@ -1140,13 +1098,13 @@ namespace CapsLockLite
                     if (schema == null)
                     {
                         ShowStatus("该插件没有提供设置页。", MInfoSeverity.Info);
-                        return;
+                        return null;
                     }
                     string error;
                     if (!PluginSettingsSchemaRules.Validate(schema, plugin.Instance, out error))
                     {
                         ShowStatus("插件设置描述无效：" + error, MInfoSeverity.Error);
-                        return;
+                        return null;
                     }
                     view = new PluginSchemaSettingsView(schema, context, plugin.Instance);
                     pageTitle = schema.Title;
@@ -1158,14 +1116,14 @@ namespace CapsLockLite
                     if (page == null)
                     {
                         ShowStatus("该插件没有提供设置页。", MInfoSeverity.Info);
-                        return;
+                        return null;
                     }
                     view = page.CreateView(context);
                     pageTitle = page.Title;
                     subtitle = plugin.Name + " · 插件自绘设置页（旧接口）";
                 }
                 // The view is now owned by this method and will be handed to the
-                // host below; finally must only dispose it on failure/early exit.
+                // popup below; finally must only dispose it on failure/early exit.
                 handedOff = true;
             }
             catch (Exception ex)
@@ -1186,115 +1144,80 @@ namespace CapsLockLite
             if (view == null)
             {
                 ShowStatus("插件没有返回设置界面。", MInfoSeverity.Error);
-                return;
+                return null;
             }
 
-            PluginSchemaSettingsView hostedView = view as PluginSchemaSettingsView;
-            if (hostedView != null)
-            {
-                string refreshId = plugin.Id;
-                hostedView.RefreshRequested += delegate
-                {
-                    if (IsDisposed || !IsHandleCreated) return;
-                    try
-                    {
-                        BeginInvoke((MethodInvoker)delegate
-                        {
-                            if (IsDisposed || !_pluginSettingsOpen || _pluginSettingsPluginId != refreshId) return;
-                            ClosePluginSettings(false);
-                            PluginStatus refreshed = SelectedPlugin;
-                            if (refreshed != null && refreshed.Id == refreshId) OpenPluginSettings();
-                            RefreshPluginPageFrame();
-                        });
-                    }
-                    catch (InvalidOperationException) { }
-                };
-            }
-
+            string reopenId = null;
+            PluginPopupWindow window = new PluginPopupWindow(this,
+                string.IsNullOrEmpty(pageTitle) ? plugin.Name : pageTitle, subtitle);
+            ApplyPluginPopupSize(window, _settings.PluginSettingsWindowWidth, _settings.PluginSettingsWindowHeight);
+            _pluginSettingsWindow = window;
             _pluginSettingsPluginId = plugin.Id;
             _pluginSettingsPage = page;
             _pluginSettingsContext = context;
             _pluginSettingsView = view;
+            _pluginSettingsOpen = true;
 
-            _pluginSettingsTitle.Text = string.IsNullOrEmpty(pageTitle) ? plugin.Name : pageTitle;
-            _pluginSettingsSubtitle.Text = subtitle;
-            LayoutPluginSettingsHeader();
+            PluginSchemaSettingsView hostedView = view as PluginSchemaSettingsView;
+            if (hostedView != null)
+            {
+                hostedView.RefreshRequested += delegate
+                {
+                    // Close this popup; OpenPluginSettings reopens a fresh one for
+                    // the same plugin once the modal loop has unwound.
+                    reopenId = pluginId;
+                    if (!window.IsDisposed) window.Close();
+                };
+            }
 
-            _pluginSettingsScroll.SetView(view);
-
-            if (_pagePlugins != null) _pagePlugins.SuspendLayout();
             try
             {
-                _pluginSettingsOpen = true;
-                SetPluginListVisible(false);
-                _pluginSettingsHost.Visible = true;
-                _pluginSettingsHost.BringToFront();
-                LayoutPluginSettingsView();
-                UpdatePluginButtons();
+                window.ScrollHost.SetView(view);
+                ShowStatus("正在编辑「" + plugin.Name + "」的设置", MInfoSeverity.Info);
+                window.ShowDialog(this);
             }
             finally
             {
-                if (_pagePlugins != null) _pagePlugins.ResumeLayout(false);
-                RefreshPluginPageFrame();
+                RememberPluginPopupSize(window, false);
+                _pluginSettingsOpen = false;
+                _pluginSettingsWindow = null;
+
+                Control viewToDispose = _pluginSettingsView;
+                _pluginSettingsView = null;
+                if (!window.IsDisposed) window.ScrollHost.SetView(null);
+                if (viewToDispose != null)
+                {
+                    try { viewToDispose.Dispose(); }
+                    catch { }
+                }
+                // FlushPendingText runs on view dispose; save the context after that
+                // so legacy-controller settings are written as well.
+                SavePluginSettings();
+                IDisposable disposable = _pluginSettingsPage as IDisposable;
+                if (disposable != null)
+                {
+                    try { disposable.Dispose(); }
+                    catch { }
+                }
+                _pluginSettingsPage = null;
+                _pluginSettingsContext = null;
+                _pluginSettingsPluginId = "";
+                if (!window.IsDisposed) window.Dispose();
+                if (reopenId == null && _pluginList != null && !_pluginList.IsDisposed) _pluginList.Focus();
             }
-            _pluginSettingsBack.Focus();
-            ShowStatus("正在编辑「" + plugin.Name + "」的设置", MInfoSeverity.Info);
+            return reopenId;
         }
 
         private void ClosePluginSettings()
         {
-            ClosePluginSettings(true);
-        }
-
-        private void ClosePluginSettings(bool commitFrame)
-        {
-            SavePluginSettings();
-
-            if (_pluginSettingsView != null)
+            PluginPopupWindow window = _pluginSettingsWindow;
+            if (window != null && !window.IsDisposed)
             {
-                _pluginSettingsScroll.SetView(null);
-                _pluginSettingsView.Dispose();
-                _pluginSettingsView = null;
+                window.Close();
+                return;
             }
-
-            IDisposable disposable = _pluginSettingsPage as IDisposable;
-            if (disposable != null)
-            {
-                try { disposable.Dispose(); }
-                catch { }
-            }
-
-            _pluginSettingsPage = null;
-            _pluginSettingsContext = null;
-            _pluginSettingsPluginId = "";
             _pluginSettingsOpen = false;
-
-            if (_pagePlugins != null) _pagePlugins.SuspendLayout();
-            try
-            {
-                if (_pluginSettingsHost != null) _pluginSettingsHost.Visible = false;
-                SetPluginListVisible(true);
-                UpdatePluginButtons();
-            }
-            finally
-            {
-                if (_pagePlugins != null) _pagePlugins.ResumeLayout(false);
-                if (commitFrame) RefreshPluginPageFrame();
-            }
         }
-
-        /// <summary>
-        /// Shows or hides the whole plugin-list surface and its second-level host in
-        /// one synchronous paint transaction. Without forcing every descendant to
-        /// repaint together, the newly shown scroll view can reach the screen before
-        /// the opaque host background and header labels have painted, leaving one
-        /// or more stale frames of the previous list underneath (visible tearing).
-        /// </summary>
-        private void RefreshPluginPageFrame()
-        {
-            CommitSurfaceFrame(_pagePlugins);
-        }
-
         private void SavePluginSettings()
         {
             if (_pluginSettingsContext == null) return;
@@ -1321,17 +1244,6 @@ namespace CapsLockLite
                     return;
                 }
             }
-        }
-
-        private void SetPluginListVisible(bool visible)
-        {
-            if (_pluginListCard != null) _pluginListCard.Visible = visible;
-            if (_pluginCountLabel != null) _pluginCountLabel.Visible = visible;
-            if (_pluginHintLabel != null) _pluginHintLabel.Visible = visible;
-            if (_pluginMarketButton != null) _pluginMarketButton.Visible = visible;
-            if (_pluginSearchBox != null) _pluginSearchBox.Visible = visible;
-            if (_pluginReloadButton != null) _pluginReloadButton.Visible = visible;
-            if (_pluginOpenButton != null) _pluginOpenButton.Visible = visible;
         }
 
         private void ShowPluginDetails()

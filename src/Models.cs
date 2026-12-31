@@ -361,6 +361,12 @@ namespace CapsLockLite
         public int WindowHeight { get; set; }
         public bool WindowMaximized { get; set; }
 
+        /// <summary>Last normal client size of the plugin popups (0 = never set).</summary>
+        public int MarketWindowWidth { get; set; }
+        public int MarketWindowHeight { get; set; }
+        public int PluginSettingsWindowWidth { get; set; }
+        public int PluginSettingsWindowHeight { get; set; }
+
         public AppSettings()
         {
             ConfigVersion = 9;
@@ -387,6 +393,10 @@ namespace CapsLockLite
             WindowWidth = 0;
             WindowHeight = 0;
             WindowMaximized = false;
+            MarketWindowWidth = 0;
+            MarketWindowHeight = 0;
+            PluginSettingsWindowWidth = 0;
+            PluginSettingsWindowHeight = 0;
         }
     }
 

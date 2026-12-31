@@ -1924,10 +1924,6 @@ namespace CapsLockLite
                     {
                         _settingsHost.BackColor = Theme.Background;
                     }
-                    if (_pluginSettingsHost != null)
-                    {
-                        _pluginSettingsHost.BackColor = Theme.Background;
-                    }
                     ApplyThemeAware(this);
                     Theme.RefreshLabelColors();
                     // The caption is native: follow the chosen theme's light/dark state
