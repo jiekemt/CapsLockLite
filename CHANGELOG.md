@@ -2,6 +2,24 @@
 
 本项目的版本号遵循 `主版本.次版本.修订号`。1.21.4 是第一个公开版本，此前版本只在本地迭代，没有公开发布。
 
+## 1.34.7 — 2027-01-01
+
+### 自动更新：改用仓库清单并修复国内下载慢
+
+- 版本检查改为读取 GitHub 与 Gitee 仓库主分支根目录的 `update.json`（Gitee raw 优先、GitHub Contents API 备用），取版本较高者；不再依赖 Release API，避开 Gitee 匿名 API 403 与 GitHub API 限流。
+- 根据版本号直接构造两平台 Release 资产地址；下载仍为 Gitee 优先、GitHub 回退，`SHA256SUMS.txt` 校验与包内 exe 版本核对保持不变。
+- 下载完成后在 `debug.log` 记录实际来源（Gitee 国内镜像 / GitHub）。
+
+### 插件市场：改用 GitHub Contents API
+
+- 插件名单 `plugins.json` 与插件源码优先通过 GitHub Contents API（`api.github.com`）获取，失败时回退 `raw.githubusercontent.com`；修复 raw 域名超时导致“网络请求失败”。
+- 缓存键保持原 URL 不变，已有本地缓存继续可用；GitHub API 速率限制的缓存回退逻辑沿用原有处理。
+
+### 文档与测试
+
+- README、README.en.md、PACKAGING.md 同步说明新的更新检查与下载流程。
+- 更新相关自检改为静态清单、版本选择、单源失败和无效清单回退等场景，并补充插件市场 Contents API 优先与 raw 回退检查；`--selftest`：**231 PASS / 0 FAIL / 0 FATAL**。
+
 ## 1.34.6 — 2027-01-01
 
 ### 宏动作页：两个独立的新建按钮

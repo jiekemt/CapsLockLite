@@ -72,18 +72,20 @@ namespace CapsLockLite
     }
 
     /// <summary>
-    /// Release discovery and download for the self updater. Both hosting sites
-    /// are queried anonymously; the higher published version wins and Gitee is
-    /// preferred for the download because it is hosted in mainland China.
+    /// Release discovery and download for the self updater. Both repositories keep
+    /// an update.json on main with the current version and summary; reading that
+    /// file replaces the release APIs (Gitee's anonymous release API is rate-limited
+    /// to 403). The higher manifest wins and Gitee release assets are tried first
+    /// because they are hosted in mainland China.
     /// </summary>
     internal static class UpdateService
     {
-        internal const string GitHubLatestApi = "https://api.github.com/repos/jiekemt/CapsLockLite/releases/latest";
-        // Gitee lists releases oldest-first unless direction=desc is explicit; without it
-        // per_page=5 only returns the five oldest versions and newer releases are missed.
-        internal const string GiteeReleasesApi = "https://gitee.com/api/v5/repos/jiekemt/CapsLockLite/releases?per_page=5&direction=desc";
+        internal const string GiteeUpdateManifestUrl = "https://gitee.com/jiekemt/CapsLockLite/raw/main/update.json";
+        internal const string GitHubUpdateManifestUrl = "https://api.github.com/repos/jiekemt/CapsLockLite/contents/update.json?ref=main";
+        internal const string GitHubAssetBase = "https://github.com/jiekemt/CapsLockLite/releases/download/";
         internal const string GitHubReleasePage = "https://github.com/jiekemt/CapsLockLite/releases/tag/";
         internal const string GiteeReleasePage = "https://gitee.com/jiekemt/CapsLockLite/releases/tag/";
+        internal const string GiteeAssetBase = "https://gitee.com/jiekemt/CapsLockLite/releases/download/";
         internal const string WindowsAssetSuffix = "-win64.zip";
         internal const string SumsAssetName = "SHA256SUMS.txt";
         internal const string UpdateManifestAssetName = "update.json";
@@ -195,104 +197,55 @@ namespace CapsLockLite
                 || host == "gitee.com" || host == "raw.giteeusercontent.com";
         }
 
-        private static UpdateRelease ParseReleaseObject(object raw, string sourceId, string forcedHtmlUrl)
+        /// <summary>
+        /// Release asset links are deterministic from the version tag on both
+        /// hosts: CapsLockLite-vX.Y.Z-win64.zip plus SHA256SUMS.txt next to it.
+        /// Gitee is listed first because its direct downloads stay fast in
+        /// mainland China; a missing or not-yet-synced Gitee asset falls back to
+        /// GitHub in DownloadAndStage.
+        /// </summary>
+        private static void AddReleaseSources(UpdateRelease release)
         {
-            Dictionary<string, object> obj = raw as Dictionary<string, object>;
-            if (obj == null) return null;
-            string tag = ReadString(obj, "tag_name");
-            Version parsed;
-            if (!TryParseTagVersion(tag, out parsed)) return null;
+            if (release == null || string.IsNullOrEmpty(release.Tag)) return;
+            string tag = Uri.EscapeDataString(release.Tag);
+            string zipName = "CapsLockLite-" + release.Tag + WindowsAssetSuffix;
+            UpdateSource gitee = new UpdateSource();
+            gitee.Id = UpdateSourceIds.Gitee;
+            gitee.ZipName = zipName;
+            gitee.ZipUrl = GiteeAssetBase + tag + "/" + Uri.EscapeDataString(zipName);
+            gitee.SumsUrl = GiteeAssetBase + tag + "/" + SumsAssetName;
+            gitee.ManifestUrl = GiteeAssetBase + tag + "/" + UpdateManifestAssetName;
+            release.Sources.Add(gitee);
+            UpdateSource github = new UpdateSource();
+            github.Id = UpdateSourceIds.GitHub;
+            github.ZipName = zipName;
+            github.ZipUrl = GitHubAssetBase + tag + "/" + Uri.EscapeDataString(zipName);
+            github.SumsUrl = GitHubAssetBase + tag + "/" + SumsAssetName;
+            github.ManifestUrl = GitHubAssetBase + tag + "/" + UpdateManifestAssetName;
+            release.Sources.Add(github);
+        }
+
+        private static UpdateRelease ParseManifestRelease(string json, string sourceId, out string error)
+        {
+            error = "";
+            Version version;
+            string summary;
+            if (!TryParseManifest(json, out version, out summary))
+            {
+                string label = sourceId == UpdateSourceIds.Gitee ? "Gitee" : "GitHub";
+                error = label + "：仓库 update.json 无效或缺少 version / summary";
+                return null;
+            }
             UpdateRelease release = new UpdateRelease();
-            release.Tag = tag;
-            release.ParsedVersion = parsed;
-            release.VersionText = parsed.ToString(3);
-            release.Name = ReadString(obj, "name");
-            release.Notes = ReadString(obj, "body");
-            release.HtmlUrl = forcedHtmlUrl ?? ReadString(obj, "html_url");
-            if (string.IsNullOrEmpty(release.HtmlUrl))
-            {
-                release.HtmlUrl = (sourceId == UpdateSourceIds.Gitee ? GiteeReleasePage : GitHubReleasePage) + Uri.EscapeDataString(tag);
-            }
-
-            object[] assets = obj.ContainsKey("assets") ? obj["assets"] as object[] : null;
-            if (assets != null)
-            {
-                string[] zipNames = new string[]
-                {
-                    "CapsLockLite-" + tag + WindowsAssetSuffix,
-                    "CapsLockLite-v" + release.VersionText + WindowsAssetSuffix
-                };
-                string zipUrl = null, zipName = null, sumsUrl = null, manifestUrl = null;
-                for (int i = 0; i < assets.Length; i++)
-                {
-                    Dictionary<string, object> asset = assets[i] as Dictionary<string, object>;
-                    if (asset == null) continue;
-                    string name = ReadString(asset, "name");
-                    string url = ReadString(asset, "browser_download_url");
-                    if (!IsAllowedAssetUrl(url)) continue;
-                    if (string.Equals(name, SumsAssetName, StringComparison.OrdinalIgnoreCase)) sumsUrl = url;
-                    else if (string.Equals(name, UpdateManifestAssetName, StringComparison.OrdinalIgnoreCase)) manifestUrl = url;
-                    else
-                    {
-                        for (int z = 0; z < zipNames.Length; z++)
-                        {
-                            if (string.Equals(name, zipNames[z], StringComparison.OrdinalIgnoreCase))
-                            {
-                                zipName = name;
-                                zipUrl = url;
-                            }
-                        }
-                    }
-                }
-                if (!string.IsNullOrEmpty(zipUrl) && !string.IsNullOrEmpty(sumsUrl))
-                {
-                    UpdateSource source = new UpdateSource();
-                    source.Id = sourceId;
-                    source.ZipName = zipName;
-                    source.ZipUrl = zipUrl;
-                    source.SumsUrl = sumsUrl;
-                    source.ManifestUrl = manifestUrl;
-                    release.Sources.Add(source);
-                }
-            }
+            release.ParsedVersion = version;
+            release.VersionText = version.ToString(3);
+            release.Tag = "v" + release.VersionText;
+            release.Name = "CapsLock Lite " + release.VersionText;
+            release.Summary = summary;
+            release.HtmlUrl = (sourceId == UpdateSourceIds.Gitee ? GiteeReleasePage : GitHubReleasePage)
+                + Uri.EscapeDataString(release.Tag);
+            AddReleaseSources(release);
             return release;
-        }
-
-        internal static bool TryParseGithubLatest(string json, string htmlUrl, out UpdateRelease release)
-        {
-            release = null;
-            if (string.IsNullOrEmpty(json)) return false;
-            JavaScriptSerializer serializer = new JavaScriptSerializer();
-            serializer.MaxJsonLength = (int)MaxApiBytes;
-            object raw = serializer.DeserializeObject(json);
-            Dictionary<string, object> obj = raw as Dictionary<string, object>;
-            if (obj == null) return false;
-            if (ReadBool(obj, "draft") || ReadBool(obj, "prerelease")) return false;
-            UpdateRelease parsed = ParseReleaseObject(obj, UpdateSourceIds.GitHub, htmlUrl);
-            if (parsed == null || parsed.Sources.Count == 0) return false;
-            release = parsed;
-            return true;
-        }
-
-        internal static List<UpdateRelease> ParseGiteeReleases(string json)
-        {
-            List<UpdateRelease> result = new List<UpdateRelease>();
-            if (string.IsNullOrEmpty(json)) return result;
-            JavaScriptSerializer serializer = new JavaScriptSerializer();
-            serializer.MaxJsonLength = (int)MaxApiBytes;
-            object[] items = serializer.DeserializeObject(json) as object[];
-            if (items == null) return result;
-            for (int i = 0; i < items.Length; i++)
-            {
-                Dictionary<string, object> obj = items[i] as Dictionary<string, object>;
-                if (obj == null) continue;
-                if (ReadBool(obj, "prerelease")) continue;
-                string tag = ReadString(obj, "tag_name");
-                UpdateRelease parsed = ParseReleaseObject(obj, UpdateSourceIds.Gitee,
-                    GiteeReleasePage + Uri.EscapeDataString(tag ?? ""));
-                if (parsed != null && parsed.Sources.Count > 0) result.Add(parsed);
-            }
-            return result;
         }
 
         /// <summary>Picks the highest version that has a verified download source; merges equal-version sources.</summary>
@@ -347,13 +300,6 @@ namespace CapsLockLite
             return "";
         }
 
-        private static bool ReadBool(Dictionary<string, object> obj, string key)
-        {
-            object value;
-            if (obj.TryGetValue(key, out value) && value is bool) return (bool)value;
-            return false;
-        }
-
         // ---- release discovery ---------------------------------------------
 
         internal static UpdateCheckResult CheckLatest()
@@ -362,28 +308,26 @@ namespace CapsLockLite
             List<UpdateRelease> all = new List<UpdateRelease>();
             List<string> errors = new List<string>();
 
-            // Gitee first: it is reachable without a VPN and works anonymously.
+            // Both repositories carry the same hand-authored update.json on main.
+            // Gitee's raw file is the fast anonymous source in mainland China; the
+            // GitHub Contents API is the secondary copy. Neither needs a Release API.
             try
             {
-                string json = FetchApiText(GiteeReleasesApi, null);
-                all.AddRange(ParseGiteeReleases(json));
+                string json = FetchApiText(GiteeUpdateManifestUrl, null);
+                string manifestError;
+                UpdateRelease parsed = ParseManifestRelease(json, UpdateSourceIds.Gitee, out manifestError);
+                if (parsed != null) all.Add(parsed);
+                else errors.Add(manifestError);
             }
             catch (Exception ex) { errors.Add("Gitee：" + ex.Message); }
 
             try
             {
-                string json = FetchApiText(GitHubLatestApi, "application/vnd.github+json");
-                // The asset URLs are browser_download_url; the API's html_url is
-                // already inside the object as well, so no second request is needed.
-                UpdateRelease gh;
-                if (TryParseGithubLatest(json, null, out gh))
-                {
-                    all.Add(gh);
-                }
-                else
-                {
-                    errors.Add("GitHub：最新发行版没有可用的 Windows 更新包");
-                }
+                string json = FetchApiText(GitHubUpdateManifestUrl, "application/vnd.github.raw+json");
+                string manifestError;
+                UpdateRelease parsed = ParseManifestRelease(json, UpdateSourceIds.GitHub, out manifestError);
+                if (parsed != null) all.Add(parsed);
+                else errors.Add(manifestError);
             }
             catch (Exception ex) { errors.Add("GitHub：" + ex.Message); }
 
@@ -406,10 +350,9 @@ namespace CapsLockLite
             Version current;
             if (!TryParseTagVersion(AppInfo.Version, out current)) current = new Version(0, 0, 0);
             result.UpdateAvailable = best.ParsedVersion > current;
-            // The user-facing summary is authored by hand in update.json and never
-            // scraped from the Release body. Missing or invalid metadata never blocks
-            // the update itself; the UI then falls back to a neutral sentence.
-            if (result.UpdateAvailable) LoadUpdateSummary(best, errors);
+            // The summary comes from the same hand-authored update.json; a manifest
+            // without a summary is rejected by ParseManifestRelease rather than
+            // leaving the notice blank.
             result.PartialError = errors.Count > 0 ? string.Join("；", errors) : null;
             return result;
         }
@@ -575,10 +518,11 @@ namespace CapsLockLite
         /// non-empty "summary"; that summary is what the About page shows. Markdown
         /// or the Release body is never used to synthesise a summary.
         /// </summary>
-        internal static bool TryParseUpdateManifest(string json, Version expectedVersion, out string summary)
+        private static bool TryParseManifest(string json, out Version version, out string summary)
         {
+            version = null;
             summary = "";
-            if (string.IsNullOrEmpty(json) || expectedVersion == null) return false;
+            if (string.IsNullOrEmpty(json)) return false;
             try
             {
                 JavaScriptSerializer serializer = new JavaScriptSerializer();
@@ -586,42 +530,26 @@ namespace CapsLockLite
                 Dictionary<string, object> obj = serializer.DeserializeObject(json.TrimStart('\uFEFF').Trim()) as Dictionary<string, object>;
                 if (obj == null) return false;
                 Version declared;
-                if (!TryParseTagVersion(ReadString(obj, "version"), out declared) || declared != expectedVersion) return false;
+                if (!TryParseTagVersion(ReadString(obj, "version"), out declared)) return false;
                 string raw = ReadString(obj, "summary");
                 if (string.IsNullOrEmpty(raw)) return false;
                 string clean = Regex.Replace(raw, @"\s+", " ").Trim();
                 if (clean.Length == 0) return false;
                 if (clean.Length > 200) clean = clean.Substring(0, 199).TrimEnd() + "…";
+                version = declared;
                 summary = clean;
                 return true;
             }
-            catch { return false; }
+            catch { version = null; summary = ""; return false; }
         }
 
-        private static void LoadUpdateSummary(UpdateRelease release, List<string> errors)
+        internal static bool TryParseUpdateManifest(string json, Version expectedVersion, out string summary)
         {
-            for (int i = 0; i < release.Sources.Count; i++)
-            {
-                UpdateSource source = release.Sources[i];
-                if (string.IsNullOrEmpty(source.ManifestUrl)) continue;
-                string label = source.Id == UpdateSourceIds.Gitee ? "Gitee" : "GitHub";
-                try
-                {
-                    string json = FetchApiText(source.ManifestUrl, null);
-                    string summary;
-                    if (TryParseUpdateManifest(json, release.ParsedVersion, out summary))
-                    {
-                        release.Summary = summary;
-                        return;
-                    }
-                    errors.Add(label + "：update.json 版本不匹配或缺少 summary");
-                }
-                catch (Exception ex)
-                {
-                    errors.Add(label + "：读取 update.json 失败（" + ex.Message + "）");
-                }
-            }
-            errors.Add("update.json 缺失或无效，更新提示使用默认文案");
+            summary = "";
+            Version declared;
+            if (!TryParseManifest(json, out declared, out summary)) { summary = ""; return false; }
+            if (expectedVersion == null || declared != expectedVersion) { summary = ""; return false; }
+            return true;
         }
 
         internal static string Sha256OfFile(string path)

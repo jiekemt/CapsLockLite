@@ -86,76 +86,13 @@ namespace CapsLockLite
 
             Check("update url: github release asset allowed", UpdateService.IsAllowedAssetUrl("https://github.com/jiekemt/CapsLockLite/releases/download/v1.31.0/SHA256SUMS.txt"), "");
             Check("update url: gitee release asset allowed", UpdateService.IsAllowedAssetUrl("https://gitee.com/jiekemt/CapsLockLite/releases/download/v1.31.0/CapsLockLite-v1.31.0-win64.zip"), "");
-            Check("update url: gitee listing asks newest releases first", UpdateService.GiteeReleasesApi.Contains("direction=desc") && UpdateService.GiteeReleasesApi.Contains("per_page=5"), UpdateService.GiteeReleasesApi);
+            Check("update url: Gitee manifest is read from the repository raw file",
+                UpdateService.GiteeUpdateManifestUrl == "https://gitee.com/jiekemt/CapsLockLite/raw/main/update.json", UpdateService.GiteeUpdateManifestUrl);
+            Check("update url: GitHub manifest is read through the Contents API",
+                UpdateService.GitHubUpdateManifestUrl == "https://api.github.com/repos/jiekemt/CapsLockLite/contents/update.json?ref=main", UpdateService.GitHubUpdateManifestUrl);
             Check("update url: plain http rejected", !UpdateService.IsAllowedAssetUrl("http://github.com/jiekemt/CapsLockLite"), "");
             Check("update url: foreign host rejected", !UpdateService.IsAllowedAssetUrl("https://evil.example/CapsLockLite.exe"), "");
             Check("update url: relative url rejected", !UpdateService.IsAllowedAssetUrl("/releases/download/x.zip"), "");
-        }
-
-        private static string GithubFixture(string tag, string notes)
-        {
-            return "{\"tag_name\":\"" + tag + "\",\"name\":\"CapsLock Lite " + tag.TrimStart('v') + "\","
-                + "\"body\":\"" + notes + "\",\"html_url\":\"https://github.com/jiekemt/CapsLockLite/releases/tag/" + tag + "\","
-                + "\"draft\":false,\"prerelease\":false,\"assets\":["
-                + "{\"name\":\"CapsLockLite-" + tag + "-win64.zip\",\"browser_download_url\":\"https://github.com/jiekemt/CapsLockLite/releases/download/" + tag + "/CapsLockLite-" + tag + "-win64.zip\"},"
-                + "{\"name\":\"SHA256SUMS.txt\",\"browser_download_url\":\"https://github.com/jiekemt/CapsLockLite/releases/download/" + tag + "/SHA256SUMS.txt\"},"
-                + "{\"name\":\"update.json\",\"browser_download_url\":\"https://github.com/jiekemt/CapsLockLite/releases/download/" + tag + "/update.json\"}"
-                + "]}";
-        }
-
-        private static string GiteeAsset(string name, string tag)
-        {
-            return "{\"name\":\"" + name + "\",\"browser_download_url\":\"https://gitee.com/jiekemt/CapsLockLite/releases/download/" + tag + "/" + name + "\"}";
-        }
-
-        private static string GiteeFixture(string tag, string notes, bool prerelease, bool withSums, bool withManifest = true)
-        {
-            string zip = GiteeAsset("CapsLockLite-" + tag + "-win64.zip", tag);
-            string sums = GiteeAsset("SHA256SUMS.txt", tag);
-            string manifest = GiteeAsset("update.json", tag);
-            return "{\"tag_name\":\"" + tag + "\",\"name\":\"CapsLock Lite " + tag + "\",\"prerelease\":"
-                + (prerelease ? "true" : "false") + ",\"body\":\"" + notes + "\",\"assets\":[" + zip
-                + (withSums ? "," + sums : "") + (withManifest ? "," + manifest : "") + "]}";
-        }
-
-        private static void TestUpdateReleases()
-        {
-            UpdateRelease gh;
-            bool ok = UpdateService.TryParseGithubLatest(GithubFixture("v1.33.0", "GitHub notes"), "", out gh);
-            Check("update release: parses GitHub latest", ok && gh.VersionText == "1.33.0" && gh.Tag == "v1.33.0", "");
-            Check("update release: GitHub has win64 source", ok && gh.Sources.Count == 1 && gh.Sources[0].Id == UpdateSourceIds.GitHub && gh.Sources[0].ZipName == "CapsLockLite-v1.33.0-win64.zip", "");
-            Check("update release: GitHub notes kept", ok && gh.Notes == "GitHub notes" && gh.HtmlUrl == "https://github.com/jiekemt/CapsLockLite/releases/tag/v1.33.0", gh.HtmlUrl);
-            Check("update release: update.json asset URL is captured", ok && gh.Sources.Count == 1 && gh.Sources[0].ManifestUrl == "https://github.com/jiekemt/CapsLockLite/releases/download/v1.33.0/update.json", ok && gh.Sources.Count == 1 ? (gh.Sources[0].ManifestUrl ?? "") : "");
-
-            string giteeJson = "[" + GiteeFixture("v1.33.0", "Gitee notes", false, true) + ","
-                + GiteeFixture("v1.34.0", "pre", true, true) + ","
-                + GiteeFixture("v9.9.9", "no sums", false, false) + ","
-                + GiteeFixture("v1.32.1", "older", false, true) + "]";
-            List<UpdateRelease> gitee = UpdateService.ParseGiteeReleases(giteeJson);
-            Check("update release: Gitee list keeps non-prerelease releases with assets", gitee.Count == 2, gitee.Count.ToString());
-            Check("update release: Gitee filters prerelease and missing sums", gitee.Count == 2 && gitee[0].VersionText == "1.33.0" && gitee[1].VersionText == "1.32.1", "");
-            Check("update release: Gitee page url built", gitee.Count > 0 && gitee[0].HtmlUrl == "https://gitee.com/jiekemt/CapsLockLite/releases/tag/v1.33.0", gitee.Count > 0 ? gitee[0].HtmlUrl : "");
-
-            List<UpdateRelease> candidates = new List<UpdateRelease>();
-            if (ok) candidates.Add(gh);
-            candidates.AddRange(gitee);
-            UpdateRelease best = UpdateService.SelectBestRelease(candidates);
-            Check("update release: highest version wins and equal sources merge", best != null && best.VersionText == "1.33.0" && best.Sources.Count == 2, best == null ? "null" : best.VersionText + "/" + best.Sources.Count);
-            Check("update release: Gitee download is tried first", best != null && best.Sources.Count == 2 && best.Sources[0].Id == UpdateSourceIds.Gitee && best.Sources[1].Id == UpdateSourceIds.GitHub, best == null ? "" : best.Sources[0].Id);
-
-            List<UpdateRelease> newerOnly = new List<UpdateRelease>();
-            newerOnly.AddRange(gitee);
-            List<UpdateRelease> gitee34 = UpdateService.ParseGiteeReleases("[" + GiteeFixture("v1.34.0", "new", false, true) + "]");
-            newerOnly.AddRange(gitee34);
-            UpdateRelease bestNew = UpdateService.SelectBestRelease(newerOnly);
-            Check("update release: newer Gitee release beats GitHub", bestNew != null && bestNew.VersionText == "1.34.0" && bestNew.Sources.Count == 1 && bestNew.Sources[0].Id == UpdateSourceIds.Gitee, bestNew == null ? "" : bestNew.VersionText);
-
-            UpdateRelease noAssets;
-            bool draftOk = UpdateService.TryParseGithubLatest("{\"tag_name\":\"v1.33.0\",\"draft\":true,\"prerelease\":false,\"assets\":[]}", "", out noAssets);
-            Check("update release: draft release ignored", !draftOk, "");
-            List<UpdateRelease> none = UpdateService.ParseGiteeReleases("[]");
-            Check("update release: empty Gitee list is empty", none.Count == 0, "");
-            Check("update release: no candidates gives null", UpdateService.SelectBestRelease(new List<UpdateRelease>()) == null, "");
         }
 
         private static void TestUpdateCheckOffline()
@@ -163,62 +100,120 @@ namespace CapsLockLite
             Func<string, string> previous = UpdateService.TestFetcher;
             try
             {
-                string giteeLatest = "[" + GiteeFixture("v1.35.0", "Gitee notes", false, true) + "]";
-                string githubLatest = GithubFixture("v1.35.0", "GitHub notes");
-                string giteeManifestUrl = "https://gitee.com/jiekemt/CapsLockLite/releases/download/v1.35.0/update.json";
-                string githubManifestUrl = "https://github.com/jiekemt/CapsLockLite/releases/download/v1.35.0/update.json";
+                string giteeUrl = UpdateService.GiteeUpdateManifestUrl;
+                string githubUrl = UpdateService.GitHubUpdateManifestUrl;
                 string giteeManifest = "{\"version\":\"1.35.0\",\"summary\":\"自动更新与新版关于页\"}";
-                string githubManifest = "{\"version\":\"v1.35.0\",\"summary\":\"GitHub summary\"}";
+                string githubManifest = "{\"version\":\"1.35.0\",\"summary\":\"GitHub summary\"}";
+
+                // Both repositories describe the same newer release; Gitee is read first
+                // and supplies the summary while both hosts are offered as download sources.
                 UpdateService.TestFetcher = delegate(string url)
                 {
-                    if (url == UpdateService.GiteeReleasesApi) return giteeLatest;
-                    if (url == UpdateService.GitHubLatestApi) return githubLatest;
-                    if (url == giteeManifestUrl) return giteeManifest;
-                    if (url == githubManifestUrl) return githubManifest;
+                    if (url == giteeUrl) return giteeManifest;
+                    if (url == githubUrl) return githubManifest;
                     throw new InvalidOperationException("unexpected url " + url);
                 };
                 UpdateCheckResult result = UpdateService.CheckLatest();
-                Check("update check: both sources report a newer release", result.Success && result.UpdateAvailable && result.Release != null && result.Release.VersionText == "1.35.0", result == null ? "" : result.Error);
-                Check("update check: Gitee is the preferred source", result.Release != null && result.Release.Sources.Count == 2 && result.Release.Sources[0].Id == UpdateSourceIds.Gitee, "");
-                Check("update check: summary is read from update.json", result.Release != null && result.Release.Summary == "自动更新与新版关于页", result.Release == null ? "" : result.Release.Summary);
-                Check("update check: Gitee manifest is preferred", result.Release != null && result.Release.Summary != "GitHub summary", result.Release == null ? "" : result.Release.Summary);
+                Check("update check: both repository manifests report a newer release",
+                    result.Success && result.UpdateAvailable && result.Release != null
+                    && result.Release.VersionText == "1.35.0" && result.Release.Tag == "v1.35.0",
+                    result.Release == null ? result.Error : result.Release.VersionText);
+                Check("update check: release sources list Gitee first then GitHub",
+                    result.Release != null && result.Release.Sources.Count == 2
+                    && result.Release.Sources[0].Id == UpdateSourceIds.Gitee
+                    && result.Release.Sources[1].Id == UpdateSourceIds.GitHub,
+                    result.Release == null ? "" : result.Release.Sources.Count.ToString());
+                string expectedGiteeZip = "https://gitee.com/jiekemt/CapsLockLite/releases/download/v1.35.0/CapsLockLite-v1.35.0-win64.zip";
+                string expectedGiteeSums = "https://gitee.com/jiekemt/CapsLockLite/releases/download/v1.35.0/SHA256SUMS.txt";
+                string expectedGithubZip = "https://github.com/jiekemt/CapsLockLite/releases/download/v1.35.0/CapsLockLite-v1.35.0-win64.zip";
+                Check("update check: package URLs are built from the manifest version",
+                    result.Release != null && result.Release.Sources.Count == 2
+                    && result.Release.Sources[0].ZipUrl == expectedGiteeZip
+                    && result.Release.Sources[0].SumsUrl == expectedGiteeSums
+                    && result.Release.Sources[1].ZipUrl == expectedGithubZip,
+                    result.Release == null || result.Release.Sources.Count == 0 ? "" : result.Release.Sources[0].ZipUrl);
+                Check("update check: summary comes from update.json",
+                    result.Release != null && result.Release.Summary == "自动更新与新版关于页",
+                    result.Release == null ? "" : result.Release.Summary);
 
-                // An invalid Gitee manifest is logged as a partial error and GitHub's copy is used instead.
+                // The higher of the two manifests wins, even if only one repo has the new version.
                 UpdateService.TestFetcher = delegate(string url)
                 {
-                    if (url == UpdateService.GiteeReleasesApi) return giteeLatest;
-                    if (url == UpdateService.GitHubLatestApi) return githubLatest;
-                    if (url == giteeManifestUrl) return "{not valid json";
-                    if (url == githubManifestUrl) return githubManifest;
+                    if (url == giteeUrl) return giteeManifest;
+                    if (url == githubUrl) return "{\"version\":\"1.36.0\",\"summary\":\"GitHub 更新的版本\"}";
                     throw new InvalidOperationException("unexpected url " + url);
                 };
-                UpdateCheckResult fallback = UpdateService.CheckLatest();
-                Check("update check: invalid Gitee manifest falls back to GitHub", fallback.Success && fallback.UpdateAvailable && fallback.Release != null && fallback.Release.Summary == "GitHub summary", fallback.Release == null ? "" : fallback.Release.Summary);
-                Check("update check: bad update.json is mentioned in partial error", fallback.PartialError != null && fallback.PartialError.Contains("Gitee") && fallback.PartialError.Contains("update.json"), fallback.PartialError ?? "");
+                UpdateCheckResult higher = UpdateService.CheckLatest();
+                Check("update check: higher manifest version wins",
+                    higher.Success && higher.UpdateAvailable && higher.Release != null
+                    && higher.Release.VersionText == "1.36.0"
+                    && higher.Release.Summary == "GitHub 更新的版本",
+                    higher.Release == null ? higher.Error : higher.Release.VersionText);
 
-                // A newer release without update.json still updates, with the neutral fallback text in the UI.
-                string giteeNoManifest = "[" + GiteeFixture("v1.35.0", "no manifest", false, true, false) + "]";
+                // Gitee's raw file unavailable: GitHub still provides both download sources.
                 UpdateService.TestFetcher = delegate(string url)
                 {
-                    if (url == UpdateService.GiteeReleasesApi) return giteeNoManifest;
-                    throw new InvalidOperationException("GitHub unavailable");
+                    if (url == giteeUrl) throw new InvalidOperationException("Gitee unavailable");
+                    if (url == githubUrl) return githubManifest;
+                    throw new InvalidOperationException("unexpected url " + url);
                 };
-                UpdateCheckResult noManifest = UpdateService.CheckLatest();
-                Check("update check: missing update.json does not block the update", noManifest.Success && noManifest.UpdateAvailable && noManifest.Release != null && noManifest.Release.Summary == "", noManifest.Error ?? "");
-                Check("update check: missing update.json is logged", noManifest.PartialError != null && noManifest.PartialError.Contains("update.json"), noManifest.PartialError ?? "");
+                UpdateCheckResult githubOnly = UpdateService.CheckLatest();
+                Check("update check: GitHub manifest alone is enough",
+                    githubOnly.Success && githubOnly.UpdateAvailable && githubOnly.Release != null
+                    && githubOnly.Release.Sources.Count == 2
+                    && githubOnly.Release.Sources[0].Id == UpdateSourceIds.Gitee
+                    && githubOnly.Release.Summary == "GitHub summary",
+                    githubOnly.Release == null ? githubOnly.Error : githubOnly.Release.Summary);
+                Check("update check: partial manifest failure is reported separately",
+                    !string.IsNullOrEmpty(githubOnly.PartialError) && githubOnly.PartialError.Contains("Gitee"),
+                    githubOnly.PartialError ?? "");
 
+                // GitHub Contents API unavailable: Gitee's manifest is enough.
                 UpdateService.TestFetcher = delegate(string url)
                 {
-                    if (url == UpdateService.GiteeReleasesApi) return "[" + GiteeFixture("v1.34.0", "current", false, true) + "]";
-                    throw new InvalidOperationException("GitHub unavailable");
+                    if (url == giteeUrl) return giteeManifest;
+                    if (url == githubUrl) throw new InvalidOperationException("GitHub unavailable");
+                    throw new InvalidOperationException("unexpected url " + url);
+                };
+                UpdateCheckResult giteeOnly = UpdateService.CheckLatest();
+                Check("update check: Gitee manifest alone is enough",
+                    giteeOnly.Success && giteeOnly.UpdateAvailable && giteeOnly.Release != null
+                    && giteeOnly.Release.VersionText == "1.35.0",
+                    giteeOnly.Release == null ? giteeOnly.Error : giteeOnly.Release.VersionText);
+                Check("update check: GitHub failure is reported separately",
+                    !string.IsNullOrEmpty(giteeOnly.PartialError) && giteeOnly.PartialError.Contains("GitHub"),
+                    giteeOnly.PartialError ?? "");
+
+                // Current version: no update is offered.
+                string currentManifest = "{\"version\":\"" + AppInfo.Version + "\",\"summary\":\"current\"}";
+                UpdateService.TestFetcher = delegate(string url)
+                {
+                    if (url == giteeUrl || url == githubUrl) return currentManifest;
+                    throw new InvalidOperationException("unexpected url " + url);
                 };
                 UpdateCheckResult current = UpdateService.CheckLatest();
-                Check("update check: one working source is enough", current.Success && !current.UpdateAvailable, current.Success + "/" + current.UpdateAvailable + " " + current.Error);
-                Check("update check: partial failure is reported separately", !string.IsNullOrEmpty(current.PartialError) && current.PartialError.Contains("GitHub"), current.PartialError ?? "");
+                Check("update check: equal manifest version means no update",
+                    current.Success && !current.UpdateAvailable,
+                    current.Success + "/" + current.UpdateAvailable + " " + current.Error);
+
+                // Invalid manifest on one side is skipped with a partial error; the other side wins.
+                UpdateService.TestFetcher = delegate(string url)
+                {
+                    if (url == giteeUrl) return "{\"version\":\"1.35.0\"}";
+                    if (url == githubUrl) return githubManifest;
+                    throw new InvalidOperationException("unexpected url " + url);
+                };
+                UpdateCheckResult invalidOne = UpdateService.CheckLatest();
+                Check("update check: invalid manifest falls back to the other repository",
+                    invalidOne.Success && invalidOne.UpdateAvailable && invalidOne.Release != null
+                    && invalidOne.Release.Summary == "GitHub summary"
+                    && !string.IsNullOrEmpty(invalidOne.PartialError) && invalidOne.PartialError.Contains("update.json"),
+                    invalidOne.Release == null ? invalidOne.Error : invalidOne.Release.Summary);
 
                 UpdateService.TestFetcher = delegate(string url) { throw new InvalidOperationException("offline"); };
                 UpdateCheckResult failed = UpdateService.CheckLatest();
-                Check("update check: both sources failing is a failure", !failed.Success && !string.IsNullOrEmpty(failed.Error), failed.Error ?? "");
+                Check("update check: both manifests failing is a failure",
+                    !failed.Success && !string.IsNullOrEmpty(failed.Error), failed.Error ?? "");
             }
             finally { UpdateService.TestFetcher = previous; }
         }
@@ -360,6 +355,15 @@ namespace CapsLockLite
             return response;
         }
 
+        private static void MarketTestRegister(Dictionary<string, GitHubHttpResponse> responses,
+            string rawUrl, string text)
+        {
+            GitHubHttpResponse response = MarketTestText(text);
+            responses[rawUrl] = response;
+            string apiUrl = PluginMarketService.ContentsApiUrl(rawUrl);
+            if (!string.IsNullOrEmpty(apiUrl)) responses[apiUrl] = response;
+        }
+
         private static string MarketTestPluginSource(string id, string name, string version, bool throwOnCreate)
         {
             StringBuilder text = new StringBuilder();
@@ -455,6 +459,14 @@ namespace CapsLockLite
             try
             {
                 Directory.CreateDirectory(root);
+                Check("market: raw registry URL maps to the Contents API",
+                    PluginMarketService.ContentsApiUrl(PluginMarketService.RegistryUrl)
+                    == "https://api.github.com/repos/jiekemt/CapsLockLite-Plugins/contents/plugins.json?ref=main",
+                    PluginMarketService.ContentsApiUrl(PluginMarketService.RegistryUrl) ?? "null");
+                Check("market: raw source URL maps to the Contents API",
+                    PluginMarketService.ContentsApiUrl("https://raw.githubusercontent.com/acme/capslocklite-plugin-demo/v1.2.3/plugin.cs")
+                    == "https://api.github.com/repos/acme/capslocklite-plugin-demo/contents/plugin.cs?ref=v1.2.3",
+                    PluginMarketService.ContentsApiUrl("https://raw.githubusercontent.com/acme/capslocklite-plugin-demo/v1.2.3/plugin.cs") ?? "null");
                 const string id = "com.selftest.marketinfo";
                 const string name = "Demo Plugin";
                 string source = MarketTestPluginSource(id, name, "1.2.3", false);
@@ -482,12 +494,14 @@ namespace CapsLockLite
                     + "," + badVersion + "," + duplicateId + "," + badIcon + "," + valid + "]}";
                 string sourceUrl = "https://raw.githubusercontent.com/acme/capslocklite-plugin-demo/v1.2.3/plugin.cs";
                 Dictionary<string, GitHubHttpResponse> responses = new Dictionary<string, GitHubHttpResponse>(StringComparer.OrdinalIgnoreCase);
-                responses[PluginMarketService.RegistryUrl] = MarketTestText(registryJson);
-                responses[sourceUrl] = MarketTestText(source);
+                MarketTestRegister(responses, PluginMarketService.RegistryUrl, registryJson);
+                MarketTestRegister(responses, sourceUrl, source);
                 int calls = 0;
+                List<string> requestedUrls = new List<string>();
                 GitHubHttp.TestFetcher = delegate(string url, Dictionary<string, string> headers)
                 {
                     calls++;
+                    requestedUrls.Add(url);
                     GitHubHttpResponse found;
                     if (!responses.TryGetValue(url, out found)) throw new GitHubHttpException(404, "unexpected request " + url);
                     return found;
@@ -514,6 +528,10 @@ namespace CapsLockLite
                     info != null && info.Entry != null && info.Entry.AddedAtUnix == DateTimeOffset.Parse("2026-12-29T12:00:00Z").ToUnixTimeSeconds(),
                     info == null || info.Entry == null ? "null" : info.Entry.AddedAtUnix.ToString());
                 Check("market: first load uses exactly one plugins.json request", calls == 1, calls.ToString());
+                Check("market: registry is fetched through the GitHub Contents API",
+                    requestedUrls.Count == 1
+                    && requestedUrls[0] == "https://api.github.com/repos/jiekemt/CapsLockLite-Plugins/contents/plugins.json?ref=main",
+                    requestedUrls.Count == 0 ? "no request" : requestedUrls[0]);
                 Check("market: inline vector icon is available without another request",
                     info != null && info.Entry != null && info.Entry.Icon != null
                     && info.Entry.Icon.ViewBox == 64 && info.Entry.Icon.Shapes.Count == 4
@@ -537,6 +555,10 @@ namespace CapsLockLite
                     downloaded != null && File.Exists(downloaded) && Path.GetFileName(downloaded) == "plugin.cs"
                     && PluginMarketService.HashBytes(File.ReadAllBytes(downloaded)) == sourceHash && calls == 2,
                     downloadError ?? ("calls=" + calls));
+                Check("market: plugin source is fetched through the GitHub Contents API",
+                    requestedUrls.Count == 2
+                    && requestedUrls[1] == "https://api.github.com/repos/acme/capslocklite-plugin-demo/contents/plugin.cs?ref=v1.2.3",
+                    requestedUrls.Count < 2 ? "no request" : requestedUrls[1]);
                 if (downloaded != null)
                 {
                     string downloadDir = Path.GetDirectoryName(downloaded);
@@ -560,20 +582,20 @@ namespace CapsLockLite
                 reopened.RemoveInstallRecord(id);
                 Check("market: removing install record persists", new PluginMarketService(Path.Combine(root, "svc1")).GetInstallRecord(id) == null, "");
 
-                responses[sourceUrl] = MarketTestText("tampered source");
+                MarketTestRegister(responses, sourceUrl, "tampered source");
                 string tamperError = null;
                 string tampered = service.DownloadSource(info, out tamperError);
                 Check("market: tampered source is rejected before install",
                     tampered == null && !string.IsNullOrEmpty(tamperError) && tamperError.Contains("SHA-256"),
                     tamperError ?? "");
-                responses[sourceUrl] = MarketTestText(source);
+                MarketTestRegister(responses, sourceUrl, source);
 
-                responses[PluginMarketService.RegistryUrl] = MarketTestText("{\"schema_version\":1,\"plugins\":[]}");
+                MarketTestRegister(responses, PluginMarketService.RegistryUrl, "{\"schema_version\":1,\"plugins\":[]}");
                 MarketCatalogResult legacy = new PluginMarketService(Path.Combine(root, "svc-legacy")).LoadCatalog(false);
                 Check("market: old schema v1 registry is rejected with an upgrade hint",
                     !legacy.Success && !string.IsNullOrEmpty(legacy.Error) && legacy.Error.Contains("升级"),
                     legacy.Error);
-                responses[PluginMarketService.RegistryUrl] = MarketTestText(registryJson);
+                MarketTestRegister(responses, PluginMarketService.RegistryUrl, registryJson);
                 int beforeUpgrade = calls;
                 MarketCatalogResult upgraded = new PluginMarketService(Path.Combine(root, "svc-legacy")).LoadCatalog(false);
                 Check("market: stale cached v1 registry is bypassed once after client upgrade",
@@ -631,6 +653,27 @@ namespace CapsLockLite
                 stateService.RefreshStates(new List<MarketPluginInfo> { stateInfo }, new PluginStatus[] { runtimeStatus });
                 Check("market: untrusted update is again downgraded to explicit reinstall",
                     stateInfo.State == MarketInstallState.Reinstall, stateInfo.State.ToString());
+
+                // If the Contents API fails, the raw CDN remains as a secondary path.
+                string fallbackRoot = Path.Combine(root, "svc-raw-fallback");
+                int fallbackCalls = 0;
+                bool rawTried = false;
+                string registryApiUrl = PluginMarketService.ContentsApiUrl(PluginMarketService.RegistryUrl);
+                GitHubHttp.TestFetcher = delegate(string url, Dictionary<string, string> headers)
+                {
+                    fallbackCalls++;
+                    if (url == registryApiUrl) throw new GitHubHttpException(500, "Contents API unavailable");
+                    if (url == PluginMarketService.RegistryUrl)
+                    {
+                        rawTried = true;
+                        return MarketTestText(registryJson);
+                    }
+                    throw new GitHubHttpException(404, "unexpected request " + url);
+                };
+                MarketCatalogResult rawFallback = new PluginMarketService(fallbackRoot).LoadCatalog(false);
+                Check("market: raw registry stays as fallback when the Contents API fails",
+                    rawFallback.Success && rawFallback.Plugins.Count == 1 && rawTried && fallbackCalls == 2,
+                    rawFallback.Error + " calls=" + fallbackCalls);
             }
             finally
             {
@@ -691,7 +734,7 @@ namespace CapsLockLite
                 }
                 registry.Append("]}");
                 Dictionary<string, GitHubHttpResponse> responses = new Dictionary<string, GitHubHttpResponse>(StringComparer.OrdinalIgnoreCase);
-                responses[PluginMarketService.RegistryUrl] = MarketTestText(registry.ToString());
+                MarketTestRegister(responses, PluginMarketService.RegistryUrl, registry.ToString());
                 int calls = 0;
                 int active = 0;
                 int maxActive = 0;
@@ -1064,7 +1107,6 @@ namespace CapsLockLite
         {
             TestUpdateScheduleAndParsing();
             TestUpdateSumsAndUrls();
-            TestUpdateReleases();
             TestUpdateCheckOffline();
             TestUpdaterHelpers();
             TestUpdateManifest();

@@ -201,6 +201,8 @@ namespace CapsLockLite
         internal const string MarketRepoUrl = "https://github.com/jiekemt/CapsLockLite-Plugins";
         internal const string ContributeUrl = "https://github.com/jiekemt/CapsLockLite-Plugins/blob/main/CONTRIBUTING.md";
         internal const string RegistryUrl = "https://raw.githubusercontent.com/jiekemt/CapsLockLite-Plugins/main/plugins.json";
+        internal const string RawGitHubBase = "https://raw.githubusercontent.com/";
+        internal const string ContentsApiBase = "https://api.github.com/repos/";
 
         internal const int MaxPlugins = 500;
         internal const int MaxRegistryBytes = 4 * 1024 * 1024;
@@ -447,6 +449,57 @@ namespace CapsLockLite
             return false;
         }
 
+        /// <summary>
+        /// Maps a raw.githubusercontent.com file URL to the equivalent GitHub
+        /// Contents API URL. raw.githubusercontent.com is often slow or reset on
+        /// mainland Chinese networks while api.github.com stays reachable, so the
+        /// market reads files through the Contents API first and falls back to the
+        /// raw host only when the API request fails. The cache key stays the raw
+        /// URL so existing cached entries keep working across the switch.
+        /// </summary>
+        internal static string ContentsApiUrl(string rawUrl)
+        {
+            if (string.IsNullOrEmpty(rawUrl) || !rawUrl.StartsWith(RawGitHubBase, StringComparison.OrdinalIgnoreCase))
+                return null;
+            string rest = rawUrl.Substring(RawGitHubBase.Length);
+            int first = rest.IndexOf('/');
+            if (first <= 0) return null;
+            string owner = rest.Substring(0, first);
+            rest = rest.Substring(first + 1);
+            int second = rest.IndexOf('/');
+            if (second <= 0) return null;
+            string repo = rest.Substring(0, second);
+            rest = rest.Substring(second + 1);
+            int third = rest.IndexOf('/');
+            if (third <= 0) return null;
+            string reference = rest.Substring(0, third);
+            string path = rest.Substring(third + 1);
+            if (path.Length == 0) return null;
+            return ContentsApiBase + owner + "/" + repo + "/contents/" + path
+                + "?ref=" + Uri.EscapeDataString(reference);
+        }
+
+        private static GitHubHttpResponse FetchMarketFile(string url, string accept, string ifNoneMatch,
+            int timeoutMs, int maxBytes)
+        {
+            string apiUrl = ContentsApiUrl(url);
+            if (string.IsNullOrEmpty(apiUrl))
+                return GitHubHttp.Get(url, accept, ifNoneMatch, timeoutMs, maxBytes);
+            try
+            {
+                return GitHubHttp.Get(apiUrl, "application/vnd.github.raw+json", ifNoneMatch, timeoutMs, maxBytes);
+            }
+            catch (GitHubRateLimitException)
+            {
+                // Keep the explicit rate-limit / cached-data handling in the caller.
+                throw;
+            }
+            catch (GitHubHttpException)
+            {
+                return GitHubHttp.Get(url, accept, ifNoneMatch, timeoutMs, maxBytes);
+            }
+        }
+
         private string FetchCachedText(string url, string accept, int maxBytes, int ttlSeconds,
             bool forceRefresh, out bool fromCache, out string notice, bool cacheOnly = false)
         {
@@ -489,7 +542,7 @@ namespace CapsLockLite
             }
             try
             {
-                GitHubHttpResponse response = GitHubHttp.Get(url, accept,
+                GitHubHttpResponse response = FetchMarketFile(url, accept,
                     entry != null ? (entry.ETag ?? "") : "", RegistryTimeoutMs, maxBytes);
                 if (response.StatusCode == 304)
                 {
@@ -802,7 +855,7 @@ namespace CapsLockLite
                 manifest.SourceSha256 = entry.SourceSha256;
                 manifest.IconSha256 = "";
                 info.Manifest = manifest;
-                string baseUrl = "https://raw.githubusercontent.com/" + entry.Owner + "/" + entry.RepoName
+                string baseUrl = RawGitHubBase + entry.Owner + "/" + entry.RepoName
                     + "/" + Uri.EscapeDataString(info.ReleaseTag) + "/";
                 info.ManifestUrl = baseUrl + "plugin.json";
                 info.SourceUrl = baseUrl + "plugin.cs";
@@ -1017,7 +1070,7 @@ namespace CapsLockLite
             try
             {
                 Directory.CreateDirectory(directory);
-                GitHubHttpResponse response = GitHubHttp.Get(info.SourceUrl, "application/octet-stream", "", 30000, MaxSourceBytes);
+                GitHubHttpResponse response = FetchMarketFile(info.SourceUrl, "application/octet-stream", "", 30000, MaxSourceBytes);
                 byte[] bytes = response.Bytes ?? new byte[0];
                 if (bytes.Length == 0) throw new InvalidDataException("插件源码为空。");
                 string actual = HashBytes(bytes);

@@ -417,6 +417,12 @@ namespace CapsLockLite
             }
             // Download and verification succeeded; restart and apply immediately.
             // There is deliberately no second confirmation dialog here.
+            try
+            {
+                ConfigStore.Log("更新下载完成：v" + release.VersionText + "，来源 "
+                    + (stage.SourceId == UpdateSourceIds.Gitee ? "Gitee 国内镜像" : "GitHub"));
+            }
+            catch { }
             string launchError;
             if (!SelfUpdater.Launch(stage, release.VersionText, out launchError))
             {
