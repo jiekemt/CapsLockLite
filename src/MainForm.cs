@@ -1019,7 +1019,7 @@ namespace CapsLockLite
             menu.AddSeparator();
             if (_list.Items.Count > 1)
                 menu.AddItem("全选", "Ctrl+A", delegate { _list.SelectAll(); });
-            menu.AddItem("新增快捷键", "Ctrl+N", delegate { AddMapping(); });
+            menu.AddItem("新增快捷键…", "Ctrl+N", delegate { AddMapping(); });
             menu.ShowAt(Cursor.Position);
         }
 
@@ -1030,7 +1030,7 @@ namespace CapsLockLite
         private void ShowEmptyListMenu()
         {
             MPopupMenu menu = new MPopupMenu();
-            menu.AddItem("新增快捷键", "Ctrl+N", delegate { AddMapping(); });
+            menu.AddItem("新增快捷键…", "Ctrl+N", delegate { AddMapping(); });
             if (_list.Items.Count > 0)
                 menu.AddItem("全选", "Ctrl+A", delegate { _list.SelectAll(); });
             // Paste needs no selection: the rows land at the end of the list.
@@ -1265,7 +1265,7 @@ namespace CapsLockLite
         private void ShowMoreMenu()
         {
             MPopupMenu menu = new MPopupMenu();
-            menu.AddItem("新增快捷键", "Ctrl+N", delegate { AddMapping(); });
+            menu.AddItem("新增快捷键…", "Ctrl+N", delegate { AddMapping(); });
             menu.AddSeparator();
             menu.AddItem(_keyboardExpanded ? "收起键盘" : "展开键盘", "", delegate { ToggleKeyboard(); });
             menu.AddItem("恢复默认预设", "", delegate { ResetDefaults(); });
@@ -1349,7 +1349,7 @@ namespace CapsLockLite
             else if (page == "macros")
             {
                 _titleLabel.Text = "宏动作";
-                _subtitleLabel.Text = "把多个动作组合成宏动作，宏动作可以相互嵌套。";
+                _subtitleLabel.Text = "把多个动作组合成宏动作。宏动作分为标准宏和高阶宏，其中高阶宏可以根据按键状态执行更为复杂的脚本。";
                 RefreshMacros();
             }
             else if (page == "plugins")

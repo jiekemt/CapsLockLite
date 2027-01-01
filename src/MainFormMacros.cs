@@ -16,6 +16,7 @@ namespace CapsLockLite
         private Panel _pageMacros;
         private MSearchBox _macroSearch;
         private MButton _macroNewButton;
+        private MButton _macroNewHighButton;
         private MButton _macroRunButton;
         private MButton _macroStopButton;
         private MIconButton _macroMoreButton;
@@ -41,10 +42,12 @@ namespace CapsLockLite
             _macroSearch.SearchTextChanged += delegate { RefreshMacros(); };
             page.Controls.Add(_macroSearch);
 
-            _macroNewButton = MakeMacroButton("新建宏", MButtonKind.Primary, delegate { NewMacro(); });
+            _macroNewButton = MakeMacroButton("标准宏", MButtonKind.Primary, delegate { NewMacro(); });
+            _macroNewHighButton = MakeMacroButton("高阶宏", MButtonKind.Secondary, delegate { NewHighOrderMacro(); });
             _macroRunButton = MakeMacroButton("运行", MButtonKind.Primary, delegate { RunSelectedMacro(); });
             _macroStopButton = MakeMacroButton("结束", MButtonKind.Secondary, delegate { StopMacro(); });
             page.Controls.Add(_macroNewButton);
+            page.Controls.Add(_macroNewHighButton);
             page.Controls.Add(_macroRunButton);
             page.Controls.Add(_macroStopButton);
 
@@ -65,7 +68,7 @@ namespace CapsLockLite
             _macroList.HeaderHeight = Theme.S(38);
             _macroList.MultiSelect = true;
             _macroList.AllowReorder = true;
-            _macroList.EmptyText = "还没有宏动作\r\n点“新建宏”，把多个动作编写成脚本";
+            _macroList.EmptyText = "还没有宏动作\r\n点“标准宏”或“高阶宏”新建，把多个动作编写成脚本";
             _macroList.HeaderPainter = delegate(Graphics g, Rectangle r)
             {
                 Theme.Prepare(g);
@@ -131,10 +134,18 @@ namespace CapsLockLite
             _macroMoreButton.SetBounds(right - ctrl, 0, ctrl, ctrl);
             right -= ctrl + gap;
 
-            _macroNewButton.SetBounds(0, 0, Theme.S(96), ctrl);
+            // Two create buttons sit side by side, sized from their labels (with
+            // the shared minimum width) so neither label can ever ellipsize.
+            int standardWidth = Math.Max(Theme.S(96),
+                Theme.Measure(_macroNewButton.Text, _macroNewButton.Font).Width + Theme.S(30));
+            int highWidth = Math.Max(Theme.S(96),
+                Theme.Measure(_macroNewHighButton.Text, _macroNewHighButton.Font).Width + Theme.S(30));
+            _macroNewButton.SetBounds(0, 0, standardWidth, ctrl);
+            int highLeft = standardWidth + gap;
+            _macroNewHighButton.SetBounds(highLeft, 0, highWidth, ctrl);
             // Import lives in the "…" / context menus now; the search field takes
-            // the released full-width slot immediately after New.
-            int searchLeft = Theme.S(96) + Theme.S(12);
+            // the released full-width slot immediately after the two create buttons.
+            int searchLeft = highLeft + highWidth + Theme.S(12);
             _macroSearch.SetBounds(searchLeft, 0,
                 Math.Max(Theme.S(120), right - gap - searchLeft), ctrl);
 
@@ -288,7 +299,7 @@ namespace CapsLockLite
         {
             Macro draft = new Macro();
             if (highOrder) draft.Kind = MacroKinds.HighOrder;
-            draft.Name = MacroLibrary.UniqueName(_settings.Macros, highOrder ? "新建高阶宏" : "新建宏");
+            draft.Name = MacroLibrary.UniqueName(_settings.Macros, highOrder ? "新建高阶宏" : "新建标准宏");
             MacroEditorForm editor = new MacroEditorForm(draft, _settings.Macros, true);
             if (editor.ShowDialog(this) != DialogResult.OK || editor.Result == null) return;
             Macro created = editor.Result;
@@ -632,7 +643,7 @@ namespace CapsLockLite
                 delegate { DeleteSelectedMacros(); });
             menu.AddSeparator();
             menu.AddItem("全选", "Ctrl+A", delegate { _macroList.SelectAll(); }, _macroList.Items.Count > 0);
-            //menu.AddItem("新建宏", "Ctrl+N", delegate { NewMacro(); });
+            //menu.AddItem("新建标准宏…", "Ctrl+N", delegate { NewMacro(); });
             menu.AddItem("新建高阶宏…", null, delegate { NewHighOrderMacro(); });
             menu.ShowAt(Cursor.Position);
         }
@@ -640,7 +651,7 @@ namespace CapsLockLite
         private void ShowEmptyMacroMenu()
         {
             MPopupMenu menu = new MPopupMenu();
-            menu.AddItem("新建宏", "Ctrl+N", delegate { NewMacro(); });
+            menu.AddItem("新建标准宏…", "Ctrl+N", delegate { NewMacro(); });
             menu.AddItem("新建高阶宏…", null, delegate { NewHighOrderMacro(); });
             menu.AddItem("导入宏…", null, delegate { ImportMacros(); });
             menu.AddItem("导出全部…", null, delegate { ExportMacros(true); }, _settings.Macros.Count > 0);
@@ -654,7 +665,7 @@ namespace CapsLockLite
         private void ShowMacroMoreMenu()
         {
             MPopupMenu menu = new MPopupMenu();
-            menu.AddItem("新建宏", "Ctrl+N", delegate { NewMacro(); });
+            menu.AddItem("新建标准宏…", "Ctrl+N", delegate { NewMacro(); });
             menu.AddItem("新建高阶宏…", null, delegate { NewHighOrderMacro(); });
             menu.AddItem("导入宏…", null, delegate { ImportMacros(); });
             menu.AddItem("导出全部…", null, delegate { ExportMacros(true); }, _settings.Macros.Count > 0);

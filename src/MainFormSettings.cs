@@ -188,7 +188,7 @@ namespace CapsLockLite
                 SaveQuiet();
                 ShowStatus("双击 Caps Lock 的行为已更新", MInfoSeverity.Info);
             };
-            y = AddRow(card, "双击 Caps Lock", "连续轻按两次 Caps Lock 时执行的动作；单次轻按不执行。切换输入法发送系统默认的 Win + Space。", _tapCombo, y);
+            y = AddRow(card, "双击 Caps Lock", "连续轻按两次 Caps Lock 时执行选中动作；单次轻按不执行。", _tapCombo, y);
 
             Panel numericHost = new Panel();
             numericHost.BackColor = Color.Transparent;
@@ -608,8 +608,8 @@ namespace CapsLockLite
                 bool requested = _marketAutoUpdateToggle.Checked;
                 if (requested && !_settings.AutoUpdateMarketPlugins)
                 {
-                    string warning = "开启后，CapsLock Lite 会自动下载、校验并信任你已通过插件市场安装的插件新版本，不再逐次确认。\r\n\r\n"
-                        + "它不会自动安装新插件，也不会修改手动导入的插件；但新版本代码仍以当前用户权限运行且没有沙箱。\r\n\r\n是否开启自动更新？";
+                    string warning = "开启后，CapsLock Lite 会自动下载、已安装插件的版本更新，不再逐次确认。\r\n\r\n"
+                        + "插件更新经过官方审核后才会推送；但仍有一定风险。\r\n\r\n是否开启自动更新？";
                     if (!MDialog.Confirm(this, "自动更新市场插件", warning, "开启自动更新", "取消", MDialogKind.Warning))
                     {
                         _syncing = true;
@@ -627,7 +627,7 @@ namespace CapsLockLite
                     ScheduleMarketAutoUpdateCheck();
                 }
             };
-            y = AddRow(card, "自动更新市场插件", "仅自动更新从插件市场安装且受信任的插件；开启后无需逐次确认即可信任新版本，不自动安装新插件，也不修改手动导入的插件。", _marketAutoUpdateToggle, y);
+            y = AddRow(card, "自动更新市场插件", "自动更新从插件市场安装且受信任的插件；虽然市场插件经过审核，但也要谨慎开启。", _marketAutoUpdateToggle, y);
 
             _pathTitle = Theme.MakeLine("配置文件", Theme.BodyStrong, Theme.TextPrimary,
                 Theme.S(18), y + Theme.S(RowPadTop), Theme.S(300));
