@@ -196,7 +196,11 @@ namespace CapsLockLite
                     _aboutUpdateInstallButton.Visible = false;
                     if (_aboutToolTip != null) _aboutToolTip.SetToolTip(_aboutNoticeDetail, "");
                 }
-                LayoutAboutNoticeWell();
+                // The summary wraps and can change the notice/card height, so reflow
+                // the whole About page once it exists; during construction the page
+                // will be laid out by LayoutContent after it gets a real size.
+                if (_pageAbout != null) LayoutAboutPage();
+                else LayoutAboutNoticeWell();
             }
 
             if (_sidebar != null && _shellReady) PositionSidebarFooter();

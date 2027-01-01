@@ -357,7 +357,7 @@ namespace CapsLockLite
                 Theme.FillRound(g, bounds, radius, Theme.IsDark ? Theme.SurfaceAlt : Theme.Surface);
                 Theme.StrokeRound(g, new RectangleF(bounds.X + 0.5f, bounds.Y + 0.5f,
                     Math.Max(0.5f, bounds.Width - 1f), Math.Max(0.5f, bounds.Height - 1f)),
-                    radius, Theme.Accent, 2f);
+                    Math.Max(0.5f, radius - 1.5f), Theme.Accent, 2f);
             }
             else
             {

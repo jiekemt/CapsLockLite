@@ -595,7 +595,10 @@ namespace CapsLockLite
             int y = titleLabel.Bottom + Theme.S(1);
             if (!string.IsNullOrEmpty(subtitle))
             {
-                Label subtitleLabel = MakeLine(subtitle, Theme.Caption, Theme.TextTertiary, x, y, width);
+                // Dialog subtitles explain what the dialog does; wrap them instead of
+                // cutting the explanation off behind an ellipsis. The returned Y is
+                // the label's real bottom, so every caller's content flows below it.
+                Label subtitleLabel = MakeBlock(subtitle, Theme.Caption, Theme.TextTertiary, x, y, width);
                 form.Controls.Add(subtitleLabel);
                 AlignOpticalLeft(subtitleLabel, x, width);
                 y = subtitleLabel.Bottom;
@@ -678,6 +681,18 @@ namespace CapsLockLite
             Label label = MakeLabel(text, font, color, x, y, width, BlockHeight(text, font, width));
             label.TextAlign = ContentAlignment.MiddleLeft;
             return label;
+        }
+
+        /// <summary>
+        /// Resizes a wrapped label's height after its width or text changed. Labels
+        /// created by <see cref="MakeBlock"/> keep AutoSize off, so without this call
+        /// they would keep the height of their first layout pass and clip new lines.
+        /// </summary>
+        public static void FitBlock(Label label, int width)
+        {
+            if (label == null) return;
+            label.Width = Math.Max(1, width);
+            label.Height = BlockHeight(label.Text ?? "", label.Font, label.Width);
         }
 
         /// <summary>Single-line label that never clips its descenders.</summary>

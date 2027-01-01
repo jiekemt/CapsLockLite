@@ -162,7 +162,7 @@ namespace CapsLockLite
             _aboutNoticeInfo.UseMnemonic = false;
             _aboutNoticeWell.Controls.Add(_aboutNoticeInfo);
             _aboutNoticeTitle = AboutLine("", Theme.BodyStrong, Theme.TextPrimary);
-            _aboutNoticeDetail = AboutLine("", Theme.Caption, Theme.TextTertiary);
+            _aboutNoticeDetail = AboutBlock("", Theme.Caption, Theme.TextTertiary);
             _aboutNoticeWell.Controls.Add(_aboutNoticeTitle);
             _aboutNoticeWell.Controls.Add(_aboutNoticeDetail);
             _aboutUpdateInstallButton = new MButton();
@@ -335,7 +335,7 @@ namespace CapsLockLite
             if (twoCol)
             {
                 y = LayoutAboutHero(0, y, width) + gap;
-                int updateH = MeasureAboutUpdateCard();
+                int updateH = MeasureAboutUpdateCard(leftW);
                 int supportH = MeasureAboutSupportCard(rightW);
                 int row2 = Math.Max(updateH, supportH);
                 LayoutAboutUpdateCard(0, y, leftW, row2);
@@ -351,7 +351,7 @@ namespace CapsLockLite
             else
             {
                 y = LayoutAboutHero(0, y, width) + gap;
-                int updateH = MeasureAboutUpdateCard();
+                int updateH = MeasureAboutUpdateCard(width);
                 LayoutAboutUpdateCard(0, y, width, updateH);
                 y += updateH + gap;
                 int supportH = MeasureAboutSupportCard(width);
@@ -393,7 +393,7 @@ namespace CapsLockLite
             if (sideBySide)
             {
                 int centerY = padY + contentH / 2;
-                _aboutHeroLogo.SetBounds(logoX, centerY - logoSize / 2, logoSize, logoSize);
+                MLogo.FitTile(_aboutHeroLogo, logoX, centerY - logoSize / 2, logoSize);
                 int blockTop = centerY - blockH / 2;
                 int textW = Math.Max(Theme.S(120), identityW - logoSize - Theme.S(16));
                 _aboutHeroName.SetBounds(textX, blockTop, textW, nameH);
@@ -406,7 +406,7 @@ namespace CapsLockLite
             else
             {
                 int top = padY;
-                _aboutHeroLogo.SetBounds(logoX, top + (identityH - logoSize) / 2, logoSize, logoSize);
+                MLogo.FitTile(_aboutHeroLogo, logoX, top + (identityH - logoSize) / 2, logoSize);
                 int blockTop = top + (identityH - blockH) / 2;
                 int textW = Math.Max(Theme.S(120), innerW - logoSize - Theme.S(16));
                 _aboutHeroName.SetBounds(textX, blockTop, textW, nameH);
@@ -422,13 +422,26 @@ namespace CapsLockLite
             return Theme.S(18) + Math.Max(Theme.S(MUpdateStatusPill.LogicalHeight), AboutTitleHeight(Theme.Subtitle)) + Theme.S(16);
         }
 
-        internal static int AboutUpdateWellHeight()
+        /// <summary>Width available to the notice text inside an update card.</summary>
+        private int AboutNoticeTextWidth(int cardWidth)
         {
-            // Grow the well around the two label boxes instead of squeezing a fixed
-            // 68px height. With less than block height + both 8px box margins the
-            // layout had to push the text down, which left a visibly larger gap above
-            // the title than below the subtitle.
-            int blockH = AboutTitleHeight(Theme.BodyStrong) + Theme.S(3) + AboutTitleHeight(Theme.Caption);
+            int innerW = Math.Max(Theme.S(120), cardWidth - Theme.S(48));
+            bool showButton = _aboutUpdateInstallButton != null && _aboutUpdateInstallButton.Visible;
+            int textRightReserve = showButton ? Theme.S(150) + Theme.S(18) : 0;
+            return Math.Max(Theme.S(80), innerW - Theme.S(56) - textRightReserve - Theme.S(16));
+        }
+
+        /// <summary>
+        /// Height of the notice well for the current summary. The release summary
+        /// wraps, so the well (and the card around it) must grow instead of clipping
+        /// the explanation to a single ellipsized line.
+        /// </summary>
+        private int AboutNoticeWellHeight(int cardWidth)
+        {
+            int textW = AboutNoticeTextWidth(cardWidth);
+            int detailH = Theme.BlockHeight(
+                _aboutNoticeDetail == null ? "" : _aboutNoticeDetail.Text ?? "", Theme.Caption, textW);
+            int blockH = AboutTitleHeight(Theme.BodyStrong) + Theme.S(3) + detailH;
             return blockH + Theme.S(8) * 2;
         }
 
@@ -438,13 +451,13 @@ namespace CapsLockLite
             return Math.Max(contentH, controlHeight) + Theme.S(26);
         }
 
-        private int MeasureAboutUpdateCard()
+        private int MeasureAboutUpdateCard(int width)
         {
             if (_aboutUpdateCard == null) return Theme.S(320);
             int headerH = AboutUpdateHeaderHeight();
             int row1H = AboutUpdateRowHeight(_updateFrequencyCombo.Height, _aboutFreqTitle.Height, _aboutFreqDesc.Height);
             int row2H = AboutUpdateRowHeight(_updateCheckButton.Height, _aboutCheckTitle.Height, _aboutCheckDesc.Height);
-            return headerH + row1H + row2H + Theme.S(14) + AboutUpdateWellHeight() + Theme.S(14);
+            return headerH + row1H + row2H + Theme.S(14) + AboutNoticeWellHeight(width) + Theme.S(14);
         }
 
         private void PositionAboutUpdatePill()
@@ -483,16 +496,16 @@ namespace CapsLockLite
             int ww = _aboutNoticeWell.Width;
             int wh = _aboutNoticeWell.Height;
             if (ww <= 0 || wh <= 0) return;
-            int titleH = _aboutNoticeTitle.Height;
-            int detailH = _aboutNoticeDetail.Height;
+            int titleH = AboutTitleHeight(Theme.BodyStrong);
             int lineGap = Theme.S(3);
+            int textLeft = Theme.S(56);
+            // ww is the well's inner width; the helper derives the same width from
+            // the card width used by AboutNoticeWellHeight.
+            int textW = AboutNoticeTextWidth(ww + Theme.S(48));
+            Theme.FitBlock(_aboutNoticeDetail, textW);
+            int detailH = _aboutNoticeDetail.Height;
             int blockH = titleH + lineGap + detailH;
             int blockTop = Math.Max(0, (wh - blockH) / 2);
-            int textLeft = Theme.S(56);
-            bool showButton = _aboutUpdateInstallButton != null && _aboutUpdateInstallButton.Visible;
-            int btnW = Theme.S(150);
-            int textRightReserve = showButton ? btnW + Theme.S(18) : Theme.S(0);
-            int textW = Math.Max(Theme.S(80), ww - textLeft - textRightReserve - Theme.S(16));
             _aboutNoticeTitle.SetBounds(textLeft, blockTop, textW, titleH);
             _aboutNoticeDetail.SetBounds(textLeft, blockTop + titleH + lineGap, textW, detailH);
             // Icons sit in their own left column and are centred vertically in the
@@ -504,7 +517,9 @@ namespace CapsLockLite
             _aboutNoticeInfo.SetBounds(Theme.S(14), iconTop, iconBox, iconBox);
             if (_aboutUpdateInstallButton != null)
             {
+                int btnW = Theme.S(150);
                 int btnH = Theme.S(36);
+                bool showButton = _aboutUpdateInstallButton.Visible;
                 _aboutUpdateInstallButton.SetBounds(ww - Theme.S(16) - btnW, (wh - btnH) / 2, btnW, btnH);
                 if (showButton) _aboutUpdateInstallButton.BringToFront();
             }
@@ -529,7 +544,7 @@ namespace CapsLockLite
 
             int wy = headerH + row1H + row2H + Theme.S(14);
             int ww = innerW;
-            int wh = AboutUpdateWellHeight();
+            int wh = AboutNoticeWellHeight(width);
             _aboutNoticeWell.SetBounds(padX, wy, ww, wh);
             LayoutAboutNoticeWell();
 

@@ -109,12 +109,12 @@ namespace CapsLockLite
             _infoCard.Padding = new Padding(1);
             Controls.Add(_infoCard);
 
-            _infoTitle = Theme.MakeLine("感谢所有插件贡献者！", Theme.Subtitle, Theme.TextPrimary,
+            _infoTitle = Theme.MakeLine("如何分享自己开发的插件？", Theme.Subtitle, Theme.TextPrimary,
                 0, 0, Theme.S(300));
             _infoCard.Controls.Add(_infoTitle);
 
             _infoDesc = Theme.MakeBlock(
-                "前往仓库，按照规范提交PR，通过审核后即可上架；已收录的插件更新会自动复审，通过后再推送给用户。",
+                "点击“前往仓库”，按照规范提交PR，通过安全审核即可上架；市场会自动复审已收录插件的更新，通过后再推送给用户。",
                 Theme.Body, Theme.TextSecondary, 0, 0, Theme.S(300));
             _infoCard.Controls.Add(_infoDesc);
 

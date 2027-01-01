@@ -44,6 +44,18 @@ namespace CapsLockLite
 
         public void ApplyPalette() { Invalidate(); }
 
+        /// <summary>
+        /// Height needed by the card for this width. The one-line caption used to
+        /// ellipsize as soon as its DPI-scaled text was wider than the card; growing
+        /// the card keeps the whole explanation readable instead.
+        /// </summary>
+        public int MeasureHeight(int width)
+        {
+            int textW = Math.Max(1, width - Theme.S(20) - Theme.S(18));
+            int textH = Theme.BlockHeight(_description, Theme.Caption, textW);
+            return Math.Max(Theme.S(92), Theme.S(57) + textH + Theme.S(8));
+        }
+
         protected override bool IsInputKey(Keys keyData)
         {
             Keys key = keyData & Keys.KeyCode;
@@ -98,10 +110,13 @@ namespace CapsLockLite
             using (Pen line = new Pen(_selected ? Theme.AccentBorder : Theme.Stroke))
                 g.DrawLine(line, left, lineY, right, lineY);
 
+            int descTop = Theme.S(57);
             TextRenderer.DrawText(g, _description, Theme.Caption,
-                new Rectangle(left, Theme.S(57), Math.Max(1, right - left), Theme.S(28)),
+                new Rectangle(left, descTop, Math.Max(1, right - left),
+                    Math.Max(1, Height - descTop - Theme.S(8))),
                 _selected ? Theme.TextSecondary : Theme.TextTertiary,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak |
+                TextFormatFlags.TextBoxControl | TextFormatFlags.NoPadding);
             if (_selected) using (SolidBrush dot = new SolidBrush(Theme.Accent))
                 g.FillEllipse(dot, right - Theme.S(6), Theme.S(68), Theme.S(6), Theme.S(6));
         }
@@ -136,7 +151,7 @@ namespace CapsLockLite
         private readonly List<MacroPhaseCard> _phaseCards = new List<MacroPhaseCard>();
 
         private Label _nameLabel, _noteLabel, _restoreLabel, _stepsTitle;
-        private Label _stepCount, _stepHint, _footerHint, _phaseHeading, _phaseCaption;
+        private Label _stepCount, _stepHint, _footerHint;
         private MTextBox _nameBox, _noteBox;
         private MToggle _restoreToggle;
         private MListView _steps;
@@ -203,11 +218,6 @@ namespace CapsLockLite
 
             if (_isHighOrder)
             {
-                _phaseHeading = Theme.MakeLabel("执行阶段", Theme.BodyStrong, Theme.TextPrimary, 0, 0, Theme.S(180), Theme.S(24));
-                Controls.Add(_phaseHeading);
-                _phaseCaption = Theme.MakeLabel("三段严格串行，不重叠", Theme.Caption, Theme.TextTertiary, 0, 0, Theme.S(260), Theme.S(22));
-                _phaseCaption.TextAlign = ContentAlignment.MiddleRight;
-                Controls.Add(_phaseCaption);
                 AddPhaseCard(PhasePress, "01", "按下", "立即执行序列（无法打断）");
                 AddPhaseCard(PhaseHold, "02", "按住", "按下达450ms且“按下”结束时触发，期间重复执行序列");
                 AddPhaseCard(PhaseRelease, "03", "抬起", "立即打断“按住”，然后执行序列（无法打断）");
@@ -246,8 +256,8 @@ namespace CapsLockLite
             _stepsCard.Controls.Add(_steps);
             Theme.ClipToRounded(_steps, Theme.RadiusCard - 1);
 
-            _stepHint = Theme.MakeLabel("从「添加动作…」选择原生动作、插件动作或标准宏；不能在本阶段嵌套高阶宏。",
-                Theme.Caption, Theme.TextTertiary, 0, 0, Theme.S(720), Theme.S(22));
+            _stepHint = Theme.MakeBlock("从「添加动作…」选择原生动作、插件动作或标准宏；不能在本阶段嵌套高阶宏。",
+                Theme.Caption, Theme.TextTertiary, 0, 0, Theme.S(720));
             _stepsCard.Controls.Add(_stepHint);
             _stepCount = Theme.MakeLabel("", Theme.Caption, Theme.TextTertiary, 0, 0, Theme.S(220), Theme.S(22));
             _stepCount.TextAlign = ContentAlignment.MiddleRight;
@@ -313,14 +323,14 @@ namespace CapsLockLite
 
             if (_isHighOrder)
             {
-                _phaseHeading.SetBounds(pad, y, Theme.S(240), Theme.S(24));
-                _phaseCaption.SetBounds(pad + width - Theme.S(300), y, Theme.S(300), Theme.S(24));
-                y += Theme.S(26);
                 int gap = Theme.S(8);
                 int cardWidth = (width - gap * 2) / 3;
+                int phaseHeight = Theme.S(92);
                 for (int i = 0; i < _phaseCards.Count; i++)
-                    _phaseCards[i].SetBounds(pad + i * (cardWidth + gap), y, cardWidth, Theme.S(92));
-                y += Theme.S(92) + Theme.S(12);
+                    phaseHeight = Math.Max(phaseHeight, _phaseCards[i].MeasureHeight(cardWidth));
+                for (int i = 0; i < _phaseCards.Count; i++)
+                    _phaseCards[i].SetBounds(pad + i * (cardWidth + gap), y, cardWidth, phaseHeight);
+                y += phaseHeight + Theme.S(12);
             }
 
             int footerBottom = ClientSize.Height - pad;
@@ -335,9 +345,15 @@ namespace CapsLockLite
             _addAction.SetBounds(width - Theme.S(22) - Theme.S(126), Theme.S(13), Theme.S(126), Theme.S(36));
             // No subtitle: the list starts just below the title / add button.
             int listY = Math.Max(_stepsTitle.Bottom, _addAction.Bottom) + Theme.S(10);
-            _steps.SetBounds(1, listY, Math.Max(1, width - 2), Math.Max(1, cardHeight - listY - Theme.S(28)));
-            _stepHint.SetBounds(Theme.S(22), cardHeight - Theme.S(27), Theme.S(740), Theme.S(22));
-            _stepCount.SetBounds(width - Theme.S(240), cardHeight - Theme.S(27), Theme.S(218), Theme.S(22));
+            int hintWidth = Math.Max(Theme.S(160), width - Theme.S(22) * 2 - Theme.S(240) - Theme.S(12));
+            int hintH = Theme.BlockHeight(_stepHint.Text, _stepHint.Font, hintWidth);
+            int hintTop = cardHeight - Theme.S(9) - hintH;
+            _steps.SetBounds(1, listY, Math.Max(1, width - 2),
+                Math.Max(Theme.S(60), hintTop - Theme.S(6) - listY));
+            _stepHint.SetBounds(Theme.S(22), hintTop, hintWidth, hintH);
+            int countLineH = Theme.LineHeight(Theme.Caption);
+            _stepCount.SetBounds(width - Theme.S(240), hintTop + hintH - countLineH,
+                Theme.S(218), countLineH);
 
             _restoreToggle.SetBounds(pad, buttonY + (buttonH - Theme.S(20)) / 2, Theme.S(40), Theme.S(20));
             _restoreLabel.SetBounds(pad + Theme.S(50), buttonY, Theme.S(300), buttonH);

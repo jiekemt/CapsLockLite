@@ -10,6 +10,7 @@ namespace CapsLockLite
     {
         private sealed class SettingRow
         {
+            public MCard Card;
             public Control Right;
             public Label Title;
             public Label Desc;
@@ -18,13 +19,9 @@ namespace CapsLockLite
         }
 
         private readonly List<SettingRow> _rowInfos = new List<SettingRow>();
+        private readonly List<Control> _dataButtons = new List<Control>();
+        private Label _pathTitle;
         private int _rowHeight = 64;
-        private int _dataHeight = 218;
-        // Content height of the two plain cards. Measured while building instead of
-        // hardcoding "two rows": the behavior card gained a third row and a fixed
-        // multiple would have clipped it without any warning.
-        private int _appearanceHeight;
-        private int _behaviorHeight;
 
         // Safe distances: every vertical gap is explicit so nothing can overlap.
         private const int RowPadTop = 10;
@@ -38,6 +35,8 @@ namespace CapsLockLite
             Panel page = new Panel();
             page.BackColor = Theme.Background;
             _rowInfos.Clear();
+            _dataButtons.Clear();
+            _pathTitle = null;
 
             // Row height follows the text that must fit inside it, plus padding.
             int titleH = Theme.LineHeight(Theme.BodyStrong) + 2;
@@ -56,16 +55,21 @@ namespace CapsLockLite
             };
             page.Controls.Add(_segments);
 
-            _settingsHost = new Panel();
+            // A scroll host keeps every wrapped settings description reachable even
+            // at the minimum window size; the cards live on one canvas inside it.
+            _settingsHost = new MScrollPanel();
             _settingsHost.BackColor = Theme.Background;
             page.Controls.Add(_settingsHost);
+            _settingsCanvas = new Panel();
+            _settingsCanvas.BackColor = Theme.Background;
 
             _cardAppearance = BuildAppearanceCard();
             _cardBehavior = BuildBehaviorCard();
             _cardData = BuildDataCard();
-            _settingsHost.Controls.Add(_cardAppearance);
-            _settingsHost.Controls.Add(_cardBehavior);
-            _settingsHost.Controls.Add(_cardData);
+            _settingsCanvas.Controls.Add(_cardAppearance);
+            _settingsCanvas.Controls.Add(_cardBehavior);
+            _settingsCanvas.Controls.Add(_cardData);
+            _settingsHost.SetView(_settingsCanvas);
 
             RebuildSettingsSection();
             return page;
@@ -95,7 +99,9 @@ namespace CapsLockLite
             Label descLabel = null;
             if (!string.IsNullOrEmpty(desc))
             {
-                descLabel = Theme.MakeLine(desc, Theme.Caption, Theme.TextTertiary,
+                // Descriptions wrap and each row is re-measured in LayoutSettingsPage;
+                // long explanations used to be cut off after one line with an ellipsis.
+                descLabel = Theme.MakeBlock(desc, Theme.Caption, Theme.TextTertiary,
                     padX, titleLabel.Bottom + Theme.S(LabelGap), Theme.S(430));
                 card.Controls.Add(descLabel);
             }
@@ -104,6 +110,7 @@ namespace CapsLockLite
             // Also remember label-only rows (the theme chooser's heading): their
             // text still has to reflow to the card width after a resize.
             SettingRow rowInfo = new SettingRow();
+            rowInfo.Card = card;
             rowInfo.Right = right;
             rowInfo.Title = titleLabel;
             rowInfo.Desc = descLabel;
@@ -149,7 +156,6 @@ namespace CapsLockLite
             };
             y = AddRow(card, "减少动画", "减少或关闭界面过渡动画，遵循系统设置。", _reduceMotionToggle, y);
 
-            _appearanceHeight = y;
             return card;
         }
 
@@ -283,7 +289,6 @@ namespace CapsLockLite
             _driverDesc = FindRowDescription(_driverButton);
             RefreshDriverRow();
 
-            _behaviorHeight = y;
             return card;
         }
 
@@ -317,6 +322,7 @@ namespace CapsLockLite
             _driverButton.Enabled = !_driverInstallBusy;
             if (_driverDesc != null) _driverDesc.Text = detail;
             if (_driverButton.Parent != null) _driverButton.Parent.Invalidate();
+            ReflowSettingsIfVisible();
         }
 
         private void DriverButtonClicked()
@@ -399,7 +405,19 @@ namespace CapsLockLite
             _driverButton.Text = buttonText;
             _driverButton.Parent.Invalidate();
             if (_driverDesc != null) _driverDesc.Text = desc;
+            ReflowSettingsIfVisible();
             ShowStatus(status, MInfoSeverity.Info);
+        }
+
+        /// <summary>
+        /// Driver-state descriptions change length while the settings page may be
+        /// open. Re-flow only once the page has real dimensions; during construction
+        /// the first LayoutContent pass will do this instead.
+        /// </summary>
+        private void ReflowSettingsIfVisible()
+        {
+            if (_pageSettings != null && _pageSettings.ClientSize.Width > 0 && _shellReady)
+                LayoutSettingsPage();
         }
 
         /// <summary>Marshals a worker-thread callback to the UI thread (window may be closing).</summary>
@@ -611,13 +629,13 @@ namespace CapsLockLite
             };
             y = AddRow(card, "自动更新市场插件", "仅自动更新从插件市场安装且受信任的插件；开启后无需逐次确认即可信任新版本，不自动安装新插件，也不修改手动导入的插件。", _marketAutoUpdateToggle, y);
 
-            Label pathTitle = Theme.MakeLine("配置文件", Theme.BodyStrong, Theme.TextPrimary,
+            _pathTitle = Theme.MakeLine("配置文件", Theme.BodyStrong, Theme.TextPrimary,
                 Theme.S(18), y + Theme.S(RowPadTop), Theme.S(300));
-            card.Controls.Add(pathTitle);
+            card.Controls.Add(_pathTitle);
 
             _configPath = Theme.MakeLine(PathDisplay.Friendly(ConfigStore.DisplayConfigPath),
                 Theme.Caption, Theme.TextTertiary, Theme.S(18),
-                pathTitle.Bottom + Theme.S(LabelGap), Theme.S(430));
+                _pathTitle.Bottom + Theme.S(LabelGap), Theme.S(430));
             card.Controls.Add(_configPath);
 
             ToolTip tip = new ToolTip();
@@ -631,6 +649,7 @@ namespace CapsLockLite
             open.SetBounds(Theme.S(18), buttonY, Theme.S(100), Theme.S(30));
             open.Click += delegate { OpenConfigFolder(); };
             card.Controls.Add(open);
+            _dataButtons.Add(open);
 
             MButton export = new MButton();
             export.Text = "导出…";
@@ -638,6 +657,7 @@ namespace CapsLockLite
             export.SetBounds(Theme.S(126), buttonY, Theme.S(72), Theme.S(30));
             export.Click += delegate { ExportSettings(); };
             card.Controls.Add(export);
+            _dataButtons.Add(export);
 
             MButton import = new MButton();
             import.Text = "导入…";
@@ -645,6 +665,7 @@ namespace CapsLockLite
             import.SetBounds(Theme.S(206), buttonY, Theme.S(72), Theme.S(30));
             import.Click += delegate { ImportSettings(); };
             card.Controls.Add(import);
+            _dataButtons.Add(import);
 
             MButton copy = new MButton();
             copy.Text = "复制路径";
@@ -656,9 +677,9 @@ namespace CapsLockLite
                 catch { ShowStatus("复制失败", MInfoSeverity.Error); }
             };
             card.Controls.Add(copy);
+            _dataButtons.Add(copy);
 
-            // Card height comes from the last element, never a magic number.
-            _dataHeight = copy.Bottom + Theme.S(16);
+            // The real height comes from LayoutSettingsPage after the rows wrap.
             return card;
         }
 
@@ -676,6 +697,7 @@ namespace CapsLockLite
             finally
             {
                 _settingsHost.ResumeLayout(false);
+                if (_settingsCanvas != null) CommitSurfaceFrame(_settingsCanvas);
                 CommitSurfaceFrame(_settingsHost);
             }
         }
@@ -686,16 +708,8 @@ namespace CapsLockLite
             if (section < 0) section = 0;
             if (section == _settingsSection) return;
             _settingsSection = section;
+            if (_settingsHost != null) _settingsHost.ScrollToTop();
             RebuildSettingsSection();
-        }
-
-        private int CardHeightFor(int section)
-        {
-            // Measured while building, plus the config block for section 2. The
-            // fallbacks only apply if a card is asked about before it was built.
-            if (section == 2) return _dataHeight;
-            if (section == 1) return _behaviorHeight > 0 ? _behaviorHeight : _rowHeight * 3;
-            return _appearanceHeight > 0 ? _appearanceHeight : _rowHeight * 2;
         }
 
         private void LayoutSettingsPage()
@@ -707,39 +721,142 @@ namespace CapsLockLite
 
             int segWidth = Math.Min(Theme.S(360), Math.Max(Theme.S(240), w / 2));
             _segments.SetBounds(0, 0, segWidth, Theme.S(34));
-            _settingsHost.SetBounds(0, Theme.S(46), w, Math.Max(Theme.S(80), h - Theme.S(46)));
+            int hostTop = Theme.S(46);
+            int hostH = Math.Max(Theme.S(80), h - hostTop);
+            _settingsHost.SetBounds(0, hostTop, w, hostH);
 
             MCard card = _settingsSection == 0 ? _cardAppearance
                 : _settingsSection == 1 ? _cardBehavior : _cardData;
-            if (card == null) return;
+            if (card == null || _settingsCanvas == null) return;
 
-            int cardHeight = CardHeightFor(_settingsSection);
-            card.SetBounds(0, 0, w, Math.Min(cardHeight, _settingsHost.ClientSize.Height));
-
-            int padX = Theme.S(18);
-            foreach (SettingRow row in _rowInfos)
+            // Rows wrap their descriptions, so positions and heights come from a
+            // fresh measurement against the real card width on every layout pass.
+            ReflowSettingsCards(w);
+            // If the card is taller than the viewport, the scroll host will take a
+            // gutter from the right. Reflow at that narrower width so line wraps and
+            // the scroll extent are measured against the same space.
+            int viewW = w;
+            if (card.Height > hostH)
             {
-                // Right control keeps a fixed margin from the card edge; text gets
-                // the remaining width so it can never run underneath it.
-                int textWidth = Math.Max(Theme.S(80), card.ClientSize.Width - padX * 2);
-                if (row.Right != null)
-                {
-                    int x = card.ClientSize.Width - padX - row.Right.Width;
-                    row.Right.Location = new Point(
-                        Math.Max(padX + Theme.S(80), x),
-                        row.Y + row.Height / 2 - row.Right.Height / 2);
-                    textWidth = Math.Max(Theme.S(80), row.Right.Left - padX - Theme.S(16));
-                }
-                if (row.Title != null) row.Title.Width = textWidth;
-                if (row.Desc != null) row.Desc.Width = textWidth;
+                viewW = Math.Max(Theme.S(240), w - Theme.S(MScrollPanel.GutterLogical));
+                ReflowSettingsCards(viewW);
+            }
+            _settingsCanvas.Size = new Size(viewW, card.Height);
+        }
+
+        /// <summary>
+        /// Lays out one settings row: a single-line title, a wrapped description and
+        /// an optional right-hand control. Returns the row's bottom via
+        /// <paramref name="y"/> and records the divider that belongs under it.
+        /// </summary>
+        private void LayoutSettingsRow(SettingRow row, int cardWidth, ref int y, List<int> separators)
+        {
+            if (row == null || row.Title == null) return;
+            int padX = Theme.S(18);
+            int textWidth = Math.Max(Theme.S(80), cardWidth - padX * 2);
+            bool hasRight = row.Right != null;
+            int rightX = padX;
+            if (hasRight)
+            {
+                rightX = Math.Max(padX + Theme.S(80), cardWidth - padX - row.Right.Width);
+                textWidth = Math.Max(Theme.S(80), rightX - padX - Theme.S(16));
             }
 
-            if (_themePicker != null)
-                _themePicker.SetBounds(padX, _themePicker.Top,
-                    Math.Max(Theme.S(200), card.ClientSize.Width - padX * 2), Theme.S(MThemePicker.LogicalHeight));
+            int titleTop = y + Theme.S(RowPadTop);
+            row.Title.SetBounds(padX, titleTop, textWidth, Theme.LineHeight(row.Title.Font) + 2);
+            int rowHeight = Theme.S(RowPadTop) + row.Title.Height + Theme.S(RowPadBottom);
+            if (row.Desc != null)
+            {
+                Theme.FitBlock(row.Desc, textWidth);
+                row.Desc.Location = new Point(padX, row.Title.Bottom + Theme.S(LabelGap));
+                rowHeight = row.Desc.Bottom + Theme.S(RowPadBottom) - y;
+            }
+            if (hasRight)
+            {
+                rowHeight = Math.Max(rowHeight, row.Right.Height + Theme.S(RowPadTop) + Theme.S(RowPadBottom));
+                row.Right.Location = new Point(rightX, y + rowHeight / 2 - row.Right.Height / 2);
+            }
+            row.Y = y;
+            row.Height = rowHeight;
+            y += rowHeight;
+            if (separators != null) separators.Add(y);
+        }
 
+        private List<SettingRow> RowsFor(MCard card)
+        {
+            List<SettingRow> rows = new List<SettingRow>();
+            for (int i = 0; i < _rowInfos.Count; i++)
+                if (ReferenceEquals(_rowInfos[i].Card, card)) rows.Add(_rowInfos[i]);
+            return rows;
+        }
+
+        private void ReflowAppearanceCard(int width)
+        {
+            if (_cardAppearance == null) return;
+            int padX = Theme.S(18);
+            List<SettingRow> rows = RowsFor(_cardAppearance);
+            List<int> separators = new List<int>();
+            int y = 0;
+            if (rows.Count > 0) LayoutSettingsRow(rows[0], width, ref y, separators);
+            if (_themePicker != null)
+            {
+                _themePicker.SetBounds(padX, y + Theme.S(10),
+                    Math.Max(Theme.S(200), width - padX * 2), Theme.S(MThemePicker.LogicalHeight));
+                y = _themePicker.Bottom + Theme.S(10);
+            }
+            for (int i = 1; i < rows.Count; i++) LayoutSettingsRow(rows[i], width, ref y, separators);
+            _cardAppearance.ReplaceSeparators(separators);
+            _cardAppearance.SetBounds(0, 0, width, Math.Max(Theme.S(40), y));
+        }
+
+        private void ReflowBehaviorCard(int width)
+        {
+            if (_cardBehavior == null) return;
+            List<int> separators = new List<int>();
+            int y = 0;
+            foreach (SettingRow row in _rowInfos)
+                if (ReferenceEquals(row.Card, _cardBehavior)) LayoutSettingsRow(row, width, ref y, separators);
+            _cardBehavior.ReplaceSeparators(separators);
+            _cardBehavior.SetBounds(0, 0, width, Math.Max(Theme.S(40), y));
+        }
+
+        private void ReflowDataCard(int width)
+        {
+            if (_cardData == null) return;
+            int padX = Theme.S(18);
+            List<int> separators = new List<int>();
+            int y = 0;
+            foreach (SettingRow row in _rowInfos)
+                if (ReferenceEquals(row.Card, _cardData)) LayoutSettingsRow(row, width, ref y, separators);
+            if (_pathTitle != null)
+            {
+                _pathTitle.SetBounds(padX, y + Theme.S(RowPadTop),
+                    Math.Max(Theme.S(120), width - padX * 2), Theme.LineHeight(_pathTitle.Font) + 2);
+                y = _pathTitle.Bottom + Theme.S(LabelGap);
+            }
             if (_configPath != null)
-                _configPath.Width = Math.Max(Theme.S(120), card.ClientSize.Width - padX * 2);
+            {
+                _configPath.SetBounds(padX, y, Math.Max(Theme.S(120), width - padX * 2),
+                    Theme.LineHeight(_configPath.Font) + 2);
+                y = _configPath.Bottom + Theme.S(BlockGap);
+            }
+            int buttonH = 0;
+            for (int i = 0; i < _dataButtons.Count; i++)
+            {
+                Control button = _dataButtons[i];
+                button.Location = new Point(button.Left, y);
+                buttonH = Math.Max(buttonH, button.Height);
+            }
+            y += buttonH + Theme.S(16);
+            _cardData.ReplaceSeparators(separators);
+            _cardData.SetBounds(0, 0, width, Math.Max(Theme.S(40), y));
+        }
+
+        private void ReflowSettingsCards(int width)
+        {
+            ReflowAppearanceCard(width);
+            ReflowBehaviorCard(width);
+            ReflowDataCard(width);
         }
 
         private void SyncControlsFromSettings()

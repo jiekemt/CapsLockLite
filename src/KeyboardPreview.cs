@@ -1812,7 +1812,7 @@ namespace CapsLockLite
                 Theme.FillRound(g, target, radius, Theme.Alpha(Theme.Accent, 42));
                 Theme.StrokeRound(g, new RectangleF(target.X + 0.5f, target.Y + 0.5f,
                     Math.Max(0.5f, target.Width - 1f), Math.Max(0.5f, target.Height - 1f)),
-                    radius, Theme.Accent, 2f);
+                    Math.Max(0.5f, radius - 1.5f), Theme.Accent, 2f);
             }
 
             // The source stays faintly visible so the user keeps track of where the
@@ -2048,12 +2048,20 @@ namespace CapsLockLite
             float faceBottom = cell.Bottom - gap;
             if (faceBottom <= _revealHeight + 0.01f)
                 Theme.FillRound(g, bottom, radius, shadow);
-            Theme.FillRound(g, top, radius, faceColor);
+            // Concentric keycap outline: the face silhouette is filled with the
+            // border colour, then the face colour fills the rounded rect inset by
+            // the 1 px border (radius - 1 so both arcs share one centre). The
+            // outline's outer edge now coincides with the face silhouette on the
+            // straight edges and the corners alike, so no sliver of the face colour
+            // can peek out between the outline and the lower side layer at the
+            // bottom corners (the old inset stroke kept radius r and pulled its
+            // arc inward, leaving that white fringe visible above the shadow).
+            Theme.FillRound(g, top, radius, edgeColor);
+            Theme.FillRound(g, new RectangleF(top.X + 1f, top.Y + 1f,
+                Math.Max(0.5f, top.Width - 2f), Math.Max(0.5f, top.Height - 2f)),
+                Math.Max(0.5f, radius - 1f), faceColor);
             if (modifierOn) DrawModifierMask(g, top, radius);
             else if (disabledOnly) DrawDisabledMask(g, top, radius);
-            Theme.StrokeRound(g, new RectangleF(top.X + 0.5f, top.Y + 0.5f,
-                Math.Max(0.5f, top.Width - 1f), Math.Max(0.5f, top.Height - 1f)),
-                radius, edgeColor, 1f);
 
             FavoriteVisualState favoriteState = FavoriteVisualState.None;
             if (cap.Modifier == KeyModifier.None)
@@ -2092,15 +2100,19 @@ namespace CapsLockLite
 
             if (selected)
             {
+                // Concentric with the face outline: inset the outline radius by the
+                // ring's inset (1 px) plus half its width (0.8 px), so the white
+                // selection ring keeps the same 1 px gap at the corners as on the
+                // straight edges instead of drifting away from the rounded border.
                 Theme.StrokeRound(g, new RectangleF(top.X + 1f, top.Y + 1f,
                     Math.Max(1f, top.Width - 2f), Math.Max(1f, top.Height - 2f)),
-                    radius, Theme.TextPrimary, 1.6f);
+                    Math.Max(0.5f, radius - 1.8f), Theme.TextPrimary, 1.6f);
             }
             if (index == _externalDrop)
             {
                 Theme.StrokeRound(g, new RectangleF(top.X + 1f, top.Y + 1f,
                     Math.Max(1f, top.Width - 2f), Math.Max(1f, top.Height - 2f)),
-                    radius, Theme.Accent, 2f);
+                    Math.Max(0.5f, radius - 2f), Theme.Accent, 2f);
             }
         }
 

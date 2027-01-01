@@ -26,14 +26,16 @@ namespace CapsLockLite
             Label headingLabel = Theme.MakeLine(title, Theme.Title, Theme.TextPrimary, Theme.S(24), Theme.S(18), Theme.S(660));
             Controls.Add(headingLabel);
             Theme.AlignOpticalLeft(headingLabel, Theme.S(24), Theme.S(660));
-            Label subheadingLabel = Theme.MakeLine(subtitle, Theme.Caption, Theme.TextTertiary, Theme.S(24), Theme.S(48), Theme.S(660));
+            Label subheadingLabel = Theme.MakeBlock(subtitle, Theme.Caption, Theme.TextTertiary,
+                Theme.S(24), headingLabel.Bottom + Theme.S(2), Theme.S(660));
             Controls.Add(subheadingLabel);
             Theme.AlignOpticalLeft(subheadingLabel, Theme.S(24), Theme.S(660));
 
             MCard card = new MCard();
             card.Padding = new Padding(1);
-            card.SetBounds(Theme.S(24), Theme.S(78), ClientSize.Width - Theme.S(48),
-                ClientSize.Height - Theme.S(78) - Theme.S(76));
+            int cardTop = Math.Max(Theme.S(78), subheadingLabel.Bottom + Theme.S(10));
+            card.SetBounds(Theme.S(24), cardTop, ClientSize.Width - Theme.S(48),
+                Math.Max(Theme.S(80), ClientSize.Height - cardTop - Theme.S(76)));
             Controls.Add(card);
 
             MTextView box = new MTextView();

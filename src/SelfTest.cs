@@ -271,6 +271,84 @@ namespace CapsLockLite
                     scrollable && visible == 3 && first + visible == lines.Length,
                     "scrollable=" + scrollable + " visible=" + visible + " first=" + first + " total=" + lines.Length);
             }
+
+            // ---- explanatory copy wraps instead of ending in an ellipsis ----
+            string longCaption = "这是一段用于验证自动换行的说明文字，它比单行宽得多，必须完整显示而不能被省略号截断。"
+                + "第二句继续说明同一个设置项，确保窄宽度时至少换到两行。";
+            Label probe = Theme.MakeBlock(longCaption, Theme.Caption, Color.Black, 0, 0, Theme.S(520));
+            int wideHeight = probe.Height;
+            Theme.FitBlock(probe, Theme.S(180));
+            int narrowHeight = probe.Height;
+            Check("wrapped labels grow when narrowed",
+                narrowHeight > wideHeight
+                && narrowHeight >= Theme.BlockHeight(longCaption, Theme.Caption, Theme.S(180))
+                && !probe.AutoEllipsis,
+                "wide=" + wideHeight + " narrow=" + narrowHeight);
+            probe.Dispose();
+
+            using (Form probeForm = new Form())
+            {
+                probeForm.ClientSize = new Size(Theme.S(420), Theme.S(300));
+                string subtitle = "这是一段需要完整显示的对话框说明，不能再以省略号结尾；窗口较窄时应当自动换行，后续内容顺延到下方。";
+                int topAfter = Theme.DialogHeader(probeForm, "自动换行", subtitle);
+                Label subLabel = null;
+                foreach (Control c in probeForm.Controls)
+                    if (c is Label && ((Label)c).Text == subtitle) subLabel = (Label)c;
+                Check("dialog header subtitles wrap and push content down",
+                    subLabel != null && !subLabel.AutoEllipsis
+                    && subLabel.Height >= Theme.BlockHeight(subtitle, Theme.Caption, subLabel.Width)
+                    && topAfter >= subLabel.Bottom,
+                    subLabel == null ? "label missing" : "height=" + subLabel.Height + " width=" + subLabel.Width + " top=" + topAfter);
+            }
+
+            KeyMapping editMe = new KeyMapping();
+            editMe.Id = "selftest-wrap-editor";
+            editMe.KeyCode = Keys.E;
+            editMe.Action = "input.keys";
+            editMe.Param = "Ctrl + Alt + F11";
+            using (MappingEditorForm editor = new MappingEditorForm(editMe, false))
+            {
+                Label desc = (Label)typeof(MappingEditorForm).GetField("_actionDesc", flags).GetValue(editor);
+                Label hint = (Label)typeof(MappingEditorForm).GetField("_hint", flags).GetValue(editor);
+                Label error = (Label)typeof(MappingEditorForm).GetField("_error", flags).GetValue(editor);
+                ActionDef keyDef = ActionCatalog.Get("input.keys");
+                bool descFits = desc != null && keyDef != null && desc.Text == keyDef.Description
+                    && !desc.AutoEllipsis && desc.Height >= Theme.BlockHeight(desc.Text, desc.Font, desc.Width);
+                Check("shortcut editor wraps the action description", descFits,
+                    desc == null ? "missing" : "h=" + desc.Height + " w=" + desc.Width + " desc=" + desc.Text);
+                Check("shortcut editor wraps trigger hint and validation line",
+                    hint != null && error != null && !hint.AutoEllipsis && !error.AutoEllipsis
+                    && hint.Height >= Theme.BlockHeight(hint.Text, hint.Font, hint.Width),
+                    "");
+                Check("shortcut editor keeps the footer inside the dialog",
+                    desc != null && error != null && error.Bottom <= editor.ClientSize.Height
+                    && error.Bottom > desc.Bottom,
+                    "clientH=" + editor.ClientSize.Height + " errorBottom=" + (error == null ? -1 : error.Bottom));
+            }
+
+            Macro wrapMacro = new Macro();
+            wrapMacro.Id = "selftest-wrap-macro";
+            wrapMacro.Name = "自动换行测试";
+            wrapMacro.Kind = MacroKinds.HighOrder;
+            wrapMacro.PressSteps.Add(new MacroStep());
+            wrapMacro.ReleaseSteps.Add(new MacroStep());
+            using (MacroEditorForm macroEditor = new MacroEditorForm(wrapMacro, new List<Macro>(), false))
+            {
+                bool staleHeading = false;
+                foreach (Control c in macroEditor.Controls)
+                {
+                    Label l = c as Label;
+                    if (l != null && (l.Text == "执行阶段" || l.Text == "三段严格串行，不重叠")) staleHeading = true;
+                }
+                Check("high-order macro editor drops the redundant phase heading", !staleHeading, "");
+                List<MacroPhaseCard> cards = (List<MacroPhaseCard>)typeof(MacroEditorForm).GetField("_phaseCards", flags).GetValue(macroEditor);
+                bool cardFits = cards != null && cards.Count == 3;
+                if (cardFits)
+                    for (int i = 0; i < cards.Count; i++)
+                        if (cards[i].Height < cards[i].MeasureHeight(cards[i].Width)) cardFits = false;
+                Check("high-order phase cards measure wrapped descriptions", cardFits,
+                    cards == null ? "missing" : "count=" + cards.Count);
+            }
         }
 
         private static void TestMatching()

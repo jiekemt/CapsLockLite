@@ -95,7 +95,8 @@ namespace CapsLockLite
 
         // settings page
         private MSegmented _segments;
-        private Panel _settingsHost;
+        private MScrollPanel _settingsHost;
+        private Panel _settingsCanvas;
         private MCard _cardAppearance;
         private MCard _cardBehavior;
         private MCard _cardData;
@@ -349,13 +350,16 @@ namespace CapsLockLite
                     int num8 = _tagline.Bottom + Theme.S(4);
                     int num9 = ((_statusLabel != null) ? (num8 + _statusLabel.Height) : _tagline.Bottom);
                     int num10 = (_brandName.Top + num9 - num6) / 2;
-                    _logo.SetBounds(num5, num10, num6, num6);
+                    MLogo.FitTile(_logo, num5, num10, num6);
+                    // Text alignment uses the visible tile's edge, not the extra
+                    // control padding reserved for the soft cast shadow.
+                    int logoRight = num5 + num6;
                     int num11 = Theme.S((int)Math.Round(78f * num2));
                     int num12 = Theme.S(7);
                     int num13 = Theme.S(10);
-                    if (num11 < _logo.Right + num13)
+                    if (num11 < logoRight + num13)
                     {
-                        num11 = _logo.Right + num13;
+                        num11 = logoRight + num13;
                     }
                     int num14 = Math.Max(_brandName.PreferredWidth, _tagline.PreferredWidth);
                     if (_statusLabel != null)
@@ -365,7 +369,7 @@ namespace CapsLockLite
                     int num15 = num11 + num14 - num7;
                     if (num15 > 0)
                     {
-                        num11 = Math.Max(_logo.Right + num12, num11 - num15);
+                        num11 = Math.Max(logoRight + num12, num11 - num15);
                     }
                     _brandName.Left = num11;
                     _tagline.Left = num11;
@@ -1924,6 +1928,10 @@ namespace CapsLockLite
                     {
                         _settingsHost.BackColor = Theme.Background;
                     }
+                    if (_settingsCanvas != null)
+                    {
+                        _settingsCanvas.BackColor = Theme.Background;
+                    }
                     ApplyThemeAware(this);
                     Theme.RefreshLabelColors();
                     // The caption is native: follow the chosen theme's light/dark state
@@ -3004,6 +3012,11 @@ namespace CapsLockLite
     /// <summary>Loads the original application logo from the embedded resources.</summary>
     internal sealed class MLogo : Control
     {
+        // Padding around the keycap gives the soft cast shadow room to spread.
+        internal const int ShadowPadXLogical = 3;
+        internal const int ShadowPadTopLogical = 1;
+        internal const int ShadowPadBottomLogical = 8;
+
         private readonly Image _light;
         private readonly Image _dark;
         private Image _lightDim;
@@ -3050,29 +3063,39 @@ namespace CapsLockLite
         private bool _hover;
         private bool _pressed;
 
+        /// <summary>
+        /// Places the control so the visible keycap occupies exactly (x, y, tileSize);
+        /// the extra room around it is reserved for the soft cast shadow.
+        /// </summary>
+        public static void FitTile(Control logo, int x, int y, int tileSize)
+        {
+            if (logo == null) return;
+            logo.SetBounds(x - Theme.S(ShadowPadXLogical), y - Theme.S(ShadowPadTopLogical),
+                tileSize + Theme.S(ShadowPadXLogical) * 2,
+                tileSize + Theme.S(ShadowPadTopLogical) + Theme.S(ShadowPadBottomLogical));
+        }
+
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
             Theme.Prepare(g);
-            // Radius scales with the larger mark so it keeps the soft keycap
-            // silhouette at every rail width (about 9 logical px at 46 px).
-            float radius = Math.Max(Theme.SF(9f), Width * 0.205f);
-            bool dark = Theme.IsDark;
+            float padX = Theme.SF(ShadowPadXLogical);
+            float padTop = Theme.SF(ShadowPadTopLogical);
+            float padBottom = Theme.SF(ShadowPadBottomLogical);
             // Pressing pushes the cap down and drops the cast shadow.
             float lift = _pressed ? Theme.SF(2f) : 0f;
-            float tileHeight = Height - Theme.SF(3f);
+            RectangleF resting = new RectangleF(padX, padTop,
+                Math.Max(1f, Width - padX * 2f), Math.Max(1f, Height - padTop - padBottom));
+            RectangleF tile = new RectangleF(resting.X, resting.Y + lift, resting.Width, resting.Height);
+            // Radius scales with the keycap so it keeps the soft silhouette at every
+            // rail width (about 9 logical px at 44 px).
+            float radius = Math.Max(Theme.SF(9f), tile.Width * 0.205f);
+            bool dark = Theme.IsDark;
 
-            // Cast shadow under the cap: this is what makes the mark read as a
-            // physical key instead of a flat icon.
-            if (!_pressed)
-            {
-                RectangleF shadow = new RectangleF(Theme.SF(1f), Theme.SF(2f),
-                    Width - Theme.SF(2f), tileHeight);
-                Theme.FillRound(g, shadow, radius,
-                    dark ? Color.FromArgb(130, Color.Black) : Color.FromArgb(34, Color.Black));
-            }
+            // A soft gradient shadow under the cap: this is what makes the mark read
+            // as a physical key instead of a flat icon, without a hard second edge.
+            if (!_pressed) DrawKeyShadow(g, resting, dark);
 
-            RectangleF tile = new RectangleF(0f, lift, Width, tileHeight);
             Image image = Theme.IsDark && _dark != null ? _dark : _light;
             GraphicsState state = g.Save();
             using (GraphicsPath path = Theme.Rounded(tile, radius))
@@ -3091,13 +3114,9 @@ namespace CapsLockLite
                 }
 
                 // Top gloss plus a whisper of hover light give the cap curvature.
-                // The gradient spans the whole tile and fades to transparent in a
-                // three-stop blend: a partial-height brush leaves a 1px seam where
-                // its tile wrap restarts, which showed up as a grey line across
-                // the logo. (WrapMode.Clamp is not supported by LinearGradientBrush.)
                 float glossHeight = tile.Height * 0.55f;
                 using (LinearGradientBrush gloss = new LinearGradientBrush(
-                    new PointF(0f, tile.Y), new PointF(0f, tile.Bottom),
+                    new PointF(tile.X, tile.Y), new PointF(tile.X, tile.Bottom),
                     Color.FromArgb(_pressed ? 22 : 62, Color.White), Color.FromArgb(0, Color.White)))
                 {
                     ColorBlend blends = new ColorBlend(3);
@@ -3132,8 +3151,41 @@ namespace CapsLockLite
             if (image == null)
             {
                 using (Font f = new Font("Segoe UI", 13f, FontStyle.Bold, GraphicsUnit.Point))
-                    TextRenderer.DrawText(g, "C+", f, new Rectangle(0, 0, Width, (int)tileHeight), Theme.Background,
+                    TextRenderer.DrawText(g, "C+", f, Rectangle.Round(tile), Theme.Background,
                         TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            }
+        }
+
+        /// <summary>
+        /// Soft contact shadow painted into the padding under the keycap. A wide
+        /// ambient pool and a tighter contact pool both fade to nothing by the canvas
+        /// edge, so the shade spreads out instead of ending in a hard line.
+        /// </summary>
+        private static void DrawKeyShadow(Graphics g, RectangleF tile, bool dark)
+        {
+            float cx = tile.X + tile.Width / 2f + Theme.SF(0.8f);
+            float bottom = tile.Bottom;
+            int ambientAlpha = dark ? 54 : 30;
+            int contactAlpha = dark ? 48 : 34;
+            DrawSoftShadow(g, new RectangleF(cx - tile.Width * 0.54f, bottom - Theme.SF(4f),
+                tile.Width * 1.08f, Theme.SF(12f)), ambientAlpha, 0.40f);
+            DrawSoftShadow(g, new RectangleF(cx - tile.Width * 0.42f, bottom - Theme.SF(2.5f),
+                tile.Width * 0.84f, Theme.SF(7f)), contactAlpha, 0.38f);
+        }
+
+        private static void DrawSoftShadow(Graphics g, RectangleF bounds, int alpha, float centerY)
+        {
+            if (alpha <= 0 || bounds.Width <= 0f || bounds.Height <= 0f) return;
+            using (GraphicsPath path = new GraphicsPath())
+            {
+                path.AddEllipse(bounds);
+                using (PathGradientBrush brush = new PathGradientBrush(path))
+                {
+                    brush.CenterPoint = new PointF(bounds.X + bounds.Width / 2f, bounds.Y + bounds.Height * centerY);
+                    brush.CenterColor = Color.FromArgb(alpha, Color.Black);
+                    brush.SurroundColors = new Color[] { Color.FromArgb(0, Color.Black) };
+                    g.FillPath(brush, path);
+                }
             }
         }
 

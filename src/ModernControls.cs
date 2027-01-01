@@ -514,9 +514,6 @@ namespace CapsLockLite
                 Theme.Blend(Theme.TextSecondary, Theme.NavActiveText, _selectedT),
                 TextFormatFlags.VerticalCenter | TextFormatFlags.Left |
                 TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
-
-            if (Focused)
-                Theme.StrokeRound(g, new RectangleF(pill.X, pill.Y, pill.Width, pill.Height), radius, Theme.AccentBorder, 1f);
         }
 
         protected override void OnMouseEnter(EventArgs e) { AnimateHover(1f); base.OnMouseEnter(e); }
@@ -1287,6 +1284,17 @@ namespace CapsLockLite
         public void AddSeparator(int y)
         {
             _separators.Add(y);
+        }
+
+        /// <summary>
+        /// Replaces every divider after a reflow. Separators are still painted by the
+        /// card itself; this only updates the positions recorded for its paint pass.
+        /// </summary>
+        public void ReplaceSeparators(IEnumerable<int> positions)
+        {
+            _separators.Clear();
+            if (positions != null) _separators.AddRange(positions);
+            Invalidate();
         }
 
         /// <summary>

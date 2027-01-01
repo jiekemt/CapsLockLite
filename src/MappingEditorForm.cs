@@ -162,7 +162,7 @@ namespace CapsLockLite
             _mode.Items.Add("按住连发");
             _triggerCard.Controls.Add(_mode);
 
-            _hint = Theme.MakeLine(
+            _hint = Theme.MakeBlock(
                 "点击输入框后按一个主键或鼠标键（含滚轮）；修饰键由上方开关决定。",
                 Theme.Caption, Theme.TextTertiary, 0, 0, Theme.S(200));
             _triggerCard.Controls.Add(_hint);
@@ -182,7 +182,9 @@ namespace CapsLockLite
             _actionSlot.Click += delegate { PickAction(); };
             _actionCard.Controls.Add(_actionSlot);
 
-            _actionDesc = Theme.MakeLine("", Theme.Caption, Theme.TextTertiary, 0, 0, Theme.S(200));
+            // Action descriptions are full sentences and can be several lines long
+            // at narrower widths; wrap them and let LayoutDialog grow the card.
+            _actionDesc = Theme.MakeBlock("", Theme.Caption, Theme.TextTertiary, 0, 0, Theme.S(200));
             _actionCard.Controls.Add(_actionDesc);
 
             _paramHost = new Panel();
@@ -192,7 +194,7 @@ namespace CapsLockLite
 
         private void BuildFooter()
         {
-            _error = Theme.MakeLine("", Theme.Caption, Theme.Danger, 0, 0, Theme.S(200));
+            _error = Theme.MakeBlock("", Theme.Caption, Theme.Danger, 0, 0, Theme.S(200));
             Controls.Add(_error);
 
             _cancel = new MButton();
@@ -266,7 +268,7 @@ namespace CapsLockLite
 
             y = fieldTop + fieldHeight + Theme.S(12);
             _hint.Location = new Point(cardPad, y);
-            _hint.Width = Math.Max(Theme.S(200), cardWidth - cardPad * 2);
+            Theme.FitBlock(_hint, Math.Max(Theme.S(200), cardWidth - cardPad * 2));
             y = _hint.Bottom + Theme.S(12);
 
             _triggerCard.SetBounds(pagePad, _contentTop, cardWidth, y);
@@ -280,7 +282,7 @@ namespace CapsLockLite
                 Theme.S(36));
             y2 = _actionSlot.Bottom + Theme.S(6);
             _actionDesc.Location = new Point(cardPad, y2);
-            _actionDesc.Width = Math.Max(Theme.S(120), cardWidth - cardPad * 2);
+            Theme.FitBlock(_actionDesc, Math.Max(Theme.S(120), cardWidth - cardPad * 2));
 
             int paramHeight = ParamHostHeight(_def);
             int paramTop = _actionDesc.Bottom + Theme.S(6);
@@ -293,7 +295,7 @@ namespace CapsLockLite
             // ---- footer ----
             int footerY = _actionCard.Bottom + Theme.S(10);
             _error.Location = new Point(pagePad, footerY);
-            _error.Width = Math.Max(Theme.S(120), cardWidth - Theme.S(210));
+            Theme.FitBlock(_error, Math.Max(Theme.S(120), cardWidth));
             int buttonsY = _error.Bottom + Theme.S(10);
             _save.SetBounds(width - pagePad - Theme.S(92), buttonsY, Theme.S(92), Theme.S(34));
             _cancel.SetBounds(_save.Left - Theme.S(12) - Theme.S(84), buttonsY,
@@ -625,12 +627,19 @@ namespace CapsLockLite
             return caps ? null : "触发方式只支持 Caps Lock 组合键：请勾选 Caps Lock。";
         }
 
+        /// <summary>Shows a validation message and lets the footer grow if it wraps.</summary>
+        private void SetError(string message)
+        {
+            _error.Text = message ?? "";
+            LayoutDialog();
+        }
+
         private void SaveAndClose()
         {
             _error.Text = "";
             if (_key.KeyCode == Keys.None)
             {
-                _error.Text = "请先按一个主键。";
+                SetError("请先按一个主键。");
                 _key.Focus();
                 return;
             }
@@ -646,30 +655,30 @@ namespace CapsLockLite
             {
                 // Only the Caps layer may bind keys: registering a system-wide
                 // hotkey would fight with the OS and other applications.
-                _error.Text = TriggerValidationError(caps);
+                SetError(TriggerValidationError(caps));
                 return;
             }
 
             if (_def == null)
             {
-                _error.Text = "请选择一个动作。";
+                SetError("请选择一个动作。");
                 return;
             }
 
             string param = ReadParam();
             if (_def.ParamKind == ActionParamKind.Path && param.Length == 0)
             {
-                _error.Text = "请填写程序路径或文件夹。";
+                SetError("请填写程序路径或文件夹。");
                 return;
             }
             if (_def.ParamKind == ActionParamKind.Url && (param.Length == 0 || param == "https://"))
             {
-                _error.Text = "请填写要打开的网址。";
+                SetError("请填写要打开的网址。");
                 return;
             }
             if (_def.ParamKind == ActionParamKind.Text && param.Length == 0)
             {
-                _error.Text = "请输入要发送的文本。";
+                SetError("请输入要发送的文本。");
                 return;
             }
             if (_def.ParamKind == ActionParamKind.KeyCombo)
@@ -678,7 +687,7 @@ namespace CapsLockLite
                 Keys k2;
                 if (!KeyText.TryParseCombo(param, out c2, out a2, out s2, out w2, out k2))
                 {
-                    _error.Text = "请设置一个有效的组合键。";
+                    SetError("请设置一个有效的组合键。");
                     return;
                 }
             }
