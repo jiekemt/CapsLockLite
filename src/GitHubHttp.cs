@@ -55,10 +55,11 @@ namespace CapsLockLite
     }
 
     /// <summary>
-    /// Narrow HTTPS transport for GitHub API and raw.githubusercontent.com.
-    /// It refuses other hosts, caps response bytes, supports conditional ETag
-    /// requests and reports anonymous API rate limits explicitly so the market
-    /// can fall back to cache instead of retrying in a loop.
+    /// Narrow HTTPS transport for GitHub API, raw.githubusercontent.com and the
+    /// jsDelivr GitHub CDN fallback used by the plugin market. It refuses other
+    /// hosts, caps response bytes, supports conditional ETag requests and reports
+    /// anonymous API rate limits explicitly so the market can use its cache
+    /// instead of retrying in a loop.
     /// </summary>
     internal static class GitHubHttp
     {
@@ -79,6 +80,8 @@ namespace CapsLockLite
                 return uri.AbsolutePath.StartsWith("/", StringComparison.Ordinal);
             if (host == "raw.githubusercontent.com")
                 return uri.AbsolutePath.StartsWith("/", StringComparison.Ordinal);
+            if (host == "gcore.jsdelivr.net" || host == "testingcf.jsdelivr.net")
+                return uri.AbsolutePath.StartsWith("/gh/", StringComparison.Ordinal);
             return false;
         }
 

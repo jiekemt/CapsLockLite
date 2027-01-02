@@ -2,6 +2,19 @@
 
 本项目的版本号遵循 `主版本.次版本.修订号`。1.21.4 是第一个公开版本，此前版本只在本地迭代，没有公开发布。
 
+## 1.34.8 — 2027-01-02
+
+### 插件市场：API 限流时回退 jsDelivr CDN
+
+- GitHub 匿名 API 的 60 次/小时配额按出口 IP 共享；配额耗尽时插件市场即使首次打开也会收到 403，并只显示旧缓存与“API 速率受限”。现在插件列表与插件源码的请求链改为 GitHub Contents API → jsDelivr CDN（gcore / testingcf）→ raw.githubusercontent.com。
+- CDN 回退不消耗 GitHub API 配额；只有所有来源均失败时才沿用原有的限流/缓存提示与错误处理。
+- 实测 jsDelivr 返回的 plugins.json 与官方 Contents API 内容的 SHA-256 一致；CDN 下载的插件源码 SHA-256 与市场名单一致。
+- README 中英文同步说明插件市场使用 jsDelivr 回退。
+
+### 验证
+
+- `--selftest`：**234 PASS / 0 FAIL / 0 FATAL**（新增 jsDelivr 地址映射、限流时列表回退、限流时源码回退 3 项检查）。
+
 ## 1.34.7 — 2027-01-01
 
 ### 自动更新：改用仓库清单并修复国内下载慢

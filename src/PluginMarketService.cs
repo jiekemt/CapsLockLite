@@ -203,6 +203,8 @@ namespace CapsLockLite
         internal const string RegistryUrl = "https://raw.githubusercontent.com/jiekemt/CapsLockLite-Plugins/main/plugins.json";
         internal const string RawGitHubBase = "https://raw.githubusercontent.com/";
         internal const string ContentsApiBase = "https://api.github.com/repos/";
+        internal const string JsDelivrBase = "https://gcore.jsdelivr.net/gh/";
+        internal const string JsDelivrAltBase = "https://testingcf.jsdelivr.net/gh/";
 
         internal const int MaxPlugins = 500;
         internal const int MaxRegistryBytes = 4 * 1024 * 1024;
@@ -457,46 +459,88 @@ namespace CapsLockLite
         /// raw host only when the API request fails. The cache key stays the raw
         /// URL so existing cached entries keep working across the switch.
         /// </summary>
-        internal static string ContentsApiUrl(string rawUrl)
+        private static bool TrySplitRawUrl(string rawUrl, out string owner, out string repo,
+            out string reference, out string path)
         {
+            owner = null;
+            repo = null;
+            reference = null;
+            path = null;
             if (string.IsNullOrEmpty(rawUrl) || !rawUrl.StartsWith(RawGitHubBase, StringComparison.OrdinalIgnoreCase))
-                return null;
+                return false;
             string rest = rawUrl.Substring(RawGitHubBase.Length);
             int first = rest.IndexOf('/');
-            if (first <= 0) return null;
-            string owner = rest.Substring(0, first);
+            if (first <= 0) return false;
+            owner = rest.Substring(0, first);
             rest = rest.Substring(first + 1);
             int second = rest.IndexOf('/');
-            if (second <= 0) return null;
-            string repo = rest.Substring(0, second);
+            if (second <= 0) return false;
+            repo = rest.Substring(0, second);
             rest = rest.Substring(second + 1);
             int third = rest.IndexOf('/');
-            if (third <= 0) return null;
-            string reference = rest.Substring(0, third);
-            string path = rest.Substring(third + 1);
-            if (path.Length == 0) return null;
+            if (third <= 0) return false;
+            reference = rest.Substring(0, third);
+            path = rest.Substring(third + 1);
+            return path.Length > 0;
+        }
+
+        internal static string ContentsApiUrl(string rawUrl)
+        {
+            string owner, repo, reference, path;
+            if (!TrySplitRawUrl(rawUrl, out owner, out repo, out reference, out path)) return null;
             return ContentsApiBase + owner + "/" + repo + "/contents/" + path
                 + "?ref=" + Uri.EscapeDataString(reference);
+        }
+
+        /// <summary>
+        /// jsDelivr mirrors public GitHub repositories without an API quota. These
+        /// URLs are tried when the Contents API is rate-limited (the anonymous
+        /// 60/hour quota is shared by every app behind the same public IP).
+        /// </summary>
+        internal static string[] JsDelivrUrls(string rawUrl)
+        {
+            string owner, repo, reference, path;
+            if (!TrySplitRawUrl(rawUrl, out owner, out repo, out reference, out path))
+                return new string[0];
+            string suffix = owner + "/" + repo + "@" + reference + "/" + path;
+            return new string[] { JsDelivrBase + suffix, JsDelivrAltBase + suffix };
         }
 
         private static GitHubHttpResponse FetchMarketFile(string url, string accept, string ifNoneMatch,
             int timeoutMs, int maxBytes)
         {
             string apiUrl = ContentsApiUrl(url);
-            if (string.IsNullOrEmpty(apiUrl))
-                return GitHubHttp.Get(url, accept, ifNoneMatch, timeoutMs, maxBytes);
+            GitHubRateLimitException rateLimit = null;
+            if (!string.IsNullOrEmpty(apiUrl))
+            {
+                try
+                {
+                    return GitHubHttp.Get(apiUrl, "application/vnd.github.raw+json", ifNoneMatch, timeoutMs, maxBytes);
+                }
+                catch (GitHubRateLimitException ex) { rateLimit = ex; }
+                catch (GitHubHttpException) { }
+            }
+            string[] cdnUrls = JsDelivrUrls(url);
+            for (int i = 0; i < cdnUrls.Length; i++)
+            {
+                try
+                {
+                    return GitHubHttp.Get(cdnUrls[i], accept, ifNoneMatch, timeoutMs, maxBytes);
+                }
+                catch (GitHubRateLimitException ex)
+                {
+                    if (rateLimit == null) rateLimit = ex;
+                }
+                catch (GitHubHttpException) { }
+            }
             try
             {
-                return GitHubHttp.Get(apiUrl, "application/vnd.github.raw+json", ifNoneMatch, timeoutMs, maxBytes);
-            }
-            catch (GitHubRateLimitException)
-            {
-                // Keep the explicit rate-limit / cached-data handling in the caller.
-                throw;
+                return GitHubHttp.Get(url, accept, ifNoneMatch, timeoutMs, maxBytes);
             }
             catch (GitHubHttpException)
             {
-                return GitHubHttp.Get(url, accept, ifNoneMatch, timeoutMs, maxBytes);
+                if (rateLimit != null) throw rateLimit;
+                throw;
             }
         }
 

@@ -467,6 +467,11 @@ namespace CapsLockLite
                     PluginMarketService.ContentsApiUrl("https://raw.githubusercontent.com/acme/capslocklite-plugin-demo/v1.2.3/plugin.cs")
                     == "https://api.github.com/repos/acme/capslocklite-plugin-demo/contents/plugin.cs?ref=v1.2.3",
                     PluginMarketService.ContentsApiUrl("https://raw.githubusercontent.com/acme/capslocklite-plugin-demo/v1.2.3/plugin.cs") ?? "null");
+                Check("market: raw URL maps to jsDelivr CDN fallback",
+                    PluginMarketService.JsDelivrUrls(PluginMarketService.RegistryUrl).Length == 2
+                    && PluginMarketService.JsDelivrUrls(PluginMarketService.RegistryUrl)[0]
+                        == "https://gcore.jsdelivr.net/gh/jiekemt/CapsLockLite-Plugins@main/plugins.json",
+                    PluginMarketService.JsDelivrUrls(PluginMarketService.RegistryUrl).Length == 0 ? "none" : PluginMarketService.JsDelivrUrls(PluginMarketService.RegistryUrl)[0]);
                 const string id = "com.selftest.marketinfo";
                 const string name = "Demo Plugin";
                 string source = MarketTestPluginSource(id, name, "1.2.3", false);
@@ -672,8 +677,43 @@ namespace CapsLockLite
                 };
                 MarketCatalogResult rawFallback = new PluginMarketService(fallbackRoot).LoadCatalog(false);
                 Check("market: raw registry stays as fallback when the Contents API fails",
-                    rawFallback.Success && rawFallback.Plugins.Count == 1 && rawTried && fallbackCalls == 2,
+                    rawFallback.Success && rawFallback.Plugins.Count == 1 && rawTried && fallbackCalls == 4,
                     rawFallback.Error + " calls=" + fallbackCalls);
+
+                // Rate-limited Contents API (shared anonymous quota) falls back to jsDelivr.
+                string registryCdnUrl = PluginMarketService.JsDelivrUrls(PluginMarketService.RegistryUrl)[0];
+                long cdnReset = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 3600;
+                int cdnCalls = 0;
+                GitHubHttp.TestFetcher = delegate(string url, Dictionary<string, string> headers)
+                {
+                    cdnCalls++;
+                    if (url == registryApiUrl) return MarketTestStatus(403, cdnReset);
+                    if (url == registryCdnUrl) return MarketTestText(registryJson);
+                    throw new GitHubHttpException(404, "unexpected request " + url);
+                };
+                MarketCatalogResult cdnCatalog = new PluginMarketService(Path.Combine(root, "svc-cdn-fallback")).LoadCatalog(false);
+                Check("market: rate-limited Contents API falls back to jsDelivr",
+                    cdnCatalog.Success && cdnCatalog.Plugins.Count == 1 && cdnCalls == 2
+                    && (cdnCatalog.Warning == null || !cdnCatalog.Warning.Contains("速率")),
+                    cdnCatalog.Error + " calls=" + cdnCalls + " warning=" + (cdnCatalog.Warning ?? ""));
+
+                string sourceApiUrl = PluginMarketService.ContentsApiUrl(sourceUrl);
+                string sourceCdnUrl = PluginMarketService.JsDelivrUrls(sourceUrl)[0];
+                int sourceCdnCalls = 0;
+                GitHubHttp.TestFetcher = delegate(string url, Dictionary<string, string> headers)
+                {
+                    sourceCdnCalls++;
+                    if (url == sourceApiUrl) return MarketTestStatus(403, cdnReset);
+                    if (url == sourceCdnUrl) return MarketTestText(source);
+                    throw new GitHubHttpException(404, "unexpected request " + url);
+                };
+                string sourceCdnError = null;
+                string cdnSourceFile = info == null ? null : service.DownloadSource(info, out sourceCdnError);
+                Check("market: plugin source falls back to jsDelivr when API is rate-limited",
+                    cdnSourceFile != null && File.Exists(cdnSourceFile) && sourceCdnCalls == 2
+                    && string.IsNullOrEmpty(sourceCdnError),
+                    sourceCdnError ?? ("calls=" + sourceCdnCalls));
+                if (cdnSourceFile != null) service.DiscardDownload(cdnSourceFile);
             }
             finally
             {
