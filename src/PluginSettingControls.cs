@@ -210,7 +210,15 @@ namespace CapsLockLite
             };
         }
         protected override void OnPaint(PaintEventArgs e) { base.OnPaint(e); Theme.Prepare(e.Graphics); Theme.StrokeRound(e.Graphics, new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), Theme.SF(Theme.RadiusCard), Theme.StrokeStrong, 1f); }
-        protected override void OnKeyDown(KeyEventArgs e) { if (e.KeyCode == Keys.Escape) { DialogResult = DialogResult.Cancel; Close(); } base.OnKeyDown(e); }
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Escape || (e.Control && !e.Alt && e.KeyCode == Keys.W))
+            {
+                DialogResult = DialogResult.Cancel;
+                Close();
+            }
+            base.OnKeyDown(e);
+        }
     }
     internal sealed class MColorCell : Control
     {

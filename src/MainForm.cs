@@ -651,6 +651,7 @@ namespace CapsLockLite
             _list = new MListView();
             _list.HeaderHeight = Theme.S(38);
             _list.MultiSelect = true;
+            _list.AllowEmptyKeyCommands = true;
             _list.AllowReorder = true;
             _list.EmptyText = "这个筛选下没有快捷键\r\n在主键标明状态下双击，可快速添加快捷键";
             _list.HeaderPainter = delegate(Graphics g, Rectangle r)
@@ -924,7 +925,11 @@ namespace CapsLockLite
         private void EditSelected()
         {
             List<MappingListItem> rows = SelectedRows;
-            if (rows.Count == 0) return;
+            if (rows.Count == 0)
+            {
+                if (_currentPage == "keys") EditSelectedKeyMapping();
+                return;
+            }
             if (rows.Count > 1)
             {
                 ShowStatus("已选中 " + rows.Count + " 条；编辑一次只处理一条", MInfoSeverity.Info);
@@ -936,7 +941,11 @@ namespace CapsLockLite
         private void ToggleSelected()
         {
             List<MappingListItem> rows = SelectedRows;
-            if (rows.Count == 0) return;
+            if (rows.Count == 0)
+            {
+                if (_currentPage == "keys") ToggleSelectedKeyMappings();
+                return;
+            }
 
             // A switch click (or Space) points at one row: flip only that one and
             // leave the rest of a multi-row selection alone.
@@ -997,7 +1006,7 @@ namespace CapsLockLite
                 if (locked)
                 {
                     menu.AddSeparator();
-                    menu.AddItem("已收藏 · 触发键已锁定；编辑会同步到其他预设的收藏副本", "", delegate { }, false);
+                    menu.AddItem("已收藏 · 编辑会同步到其他预设", "", delegate { }, false);
                 }
             }
             else
@@ -1039,7 +1048,7 @@ namespace CapsLockLite
             // Paste needs no selection: the rows land at the end of the list.
             menu.AddItem("粘贴", "Ctrl+V", delegate { PasteRows(); }, HasRowClipboard);
             menu.AddSeparator();
-            menu.AddItem("搜索快捷键…", "Ctrl+F", delegate { _search.Inner.Focus(); });
+            menu.AddItem("搜索快捷键…", "", delegate { _search.Inner.Focus(); });
             menu.AddItem("刷新列表", "F5", delegate { RefreshList(); ShowStatus("列表已刷新", MInfoSeverity.Info); });
             menu.ShowAt(Cursor.Position);
         }
@@ -1055,7 +1064,11 @@ namespace CapsLockLite
         private void DeleteSelected()
         {
             List<MappingListItem> rows = SelectedRows;
-            if (rows.Count == 0) return;
+            if (rows.Count == 0)
+            {
+                if (_currentPage == "keys") DeleteKeyBindings();
+                return;
+            }
             if (rows.Count == 1)
             {
                 DeleteRow(rows[0]);
@@ -1835,11 +1848,6 @@ namespace CapsLockLite
             ApplyTheme();
         }
 
-        private void CycleTheme()
-        {
-            SelectTheme(Theme.NextId(Theme.NormalizeId(_settings.ThemeId, _settings.DarkMode)));
-        }
-
         // Backward-compatible helper for the two original demo hooks.
         private void ToggleDarkMode(bool dark)
         {
@@ -2013,6 +2021,11 @@ namespace CapsLockLite
         // ---- shortcuts ------------------------------------------------------
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
+            if (CloseShortcutFilter.IsCloseChord(keyData))
+            {
+                Close();
+                return true;
+            }
             if ((keyData & Keys.Control) == Keys.Control)
             {
                 Keys key = keyData & Keys.KeyCode;
@@ -2022,26 +2035,10 @@ namespace CapsLockLite
                     else AddMappingForKey();
                     return true;
                 }
-                if (key == Keys.F)
+                if (key == Keys.D && _currentPage == "macros"
+                    && _macroList != null && _macroList.Focused)
                 {
-                    if (_currentPage == "macros")
-                    {
-                        if (_macroSearch != null && _macroSearch.Inner != null) _macroSearch.Inner.Focus();
-                        else SwitchPage("macros");
-                        return true;
-                    }
-                    SwitchPage("keys");
-                    if (_search != null && _search.Inner != null) _search.Inner.Focus();
-                    return true;
-                }
-                if (key == Keys.D)
-                {
-                    if (_currentPage == "macros" && _macroList != null && _macroList.Focused)
-                    {
-                        DuplicateSelectedMacros();
-                        return true;
-                    }
-                    if (_currentPage != "macros") CycleTheme();
+                    DuplicateSelectedMacros();
                     return true;
                 }
                 if (key == Keys.E)
@@ -2111,6 +2108,21 @@ namespace CapsLockLite
                         else UndoMappings();
                         return true;
                     }
+                }
+            }
+            if ((keyData == Keys.Enter || keyData == Keys.Space) && _currentPage == "keys"
+                && ActiveControl == null && (_search == null || !_search.ContainsFocus)
+                && HasKeyboardFilter && _selectedKeys.Count == 1 && _selectedKey != Keys.None)
+            {
+                // A keycap click clears focus from the list (the board is
+                // pointer-driven). The shortcut printed beside the context-menu
+                // command must still work in that neutral-focus state.
+                List<KeyMapping> onKey = MappingsOnSelectedKey();
+                if (onKey.Count > 0)
+                {
+                    if (keyData == Keys.Enter) EditSelectedKeyMapping();
+                    else ToggleSelectedKeyMappings();
+                    return true;
                 }
             }
             if (keyData == Keys.Delete)

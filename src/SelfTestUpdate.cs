@@ -1214,6 +1214,33 @@ namespace CapsLockLite
             TestMarketIconData();
             TestMarketActionButtonsAndNameRules();
             TestTextRendering();
+            TestCloseShortcutAndListKeyFallback();
+        }
+
+        private static void TestCloseShortcutAndListKeyFallback()
+        {
+            Check("shortcuts: Ctrl+W is the window close chord",
+                CloseShortcutFilter.IsCloseChord(Keys.Control | Keys.W)
+                && CloseShortcutFilter.IsCloseChord(Keys.Control | Keys.Shift | Keys.W)
+                && !CloseShortcutFilter.IsCloseChord(Keys.W)
+                && !CloseShortcutFilter.IsCloseChord(Keys.Control | Keys.Alt | Keys.W)
+                && !CloseShortcutFilter.IsCloseChord(Keys.Alt | Keys.W),
+                "");
+
+            using (MListView list = new MListView())
+            {
+                list.AllowEmptyKeyCommands = true;
+                int activated = 0, toggled = 0, deleted = 0;
+                list.ItemActivated += delegate { activated++; };
+                list.ItemToggleRequested += delegate { toggled++; };
+                list.ItemDeleteRequested += delegate { deleted++; };
+                list.SimulateKeyDown(Keys.Enter, false, false);
+                list.SimulateKeyDown(Keys.Space, false, false);
+                list.SimulateKeyDown(Keys.Delete, false, false);
+                Check("shortcuts: neutral shortcut list still forwards Enter, Space and Delete",
+                    activated == 1 && toggled == 1 && deleted == 1,
+                    "activated=" + activated + " toggled=" + toggled + " deleted=" + deleted);
+            }
         }
 
         private static int RightmostPaintedColumn(string text, Font font, int width, int height)

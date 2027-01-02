@@ -558,11 +558,6 @@ namespace CapsLockLite
         }
 
         // ---- editing ---------------------------------------------------------
-        private MappingListItem KeyboardSelectedRow
-        {
-            get { return _list == null ? null : _list.SelectedItem as MappingListItem; }
-        }
-
         /// <summary>All mappings on the selected key inside the current filter, in list order.</summary>
         private List<KeyMapping> MappingsOnSelectedKey()
         {
@@ -575,20 +570,6 @@ namespace CapsLockLite
             List<KeyMapping> found = new List<KeyMapping>();
             for (int i = 0; i < _selectedKeys.Count; i++) found.AddRange(MappingsOnKey(_selectedKeys[i]));
             return found;
-        }
-
-        /// <summary>
-        /// The only mapping on the selected key inside the current filter, or null
-        /// when the key is empty or carries several combos.
-        /// </summary>
-        private KeyMapping SingleSelectedKeyMapping()
-        {
-            // Without a chord there is no "the" shortcut on this key: the neutral
-            // overview only narrows the list, editing waits for a modifier.
-            if (!HasKeyboardFilter) return null;
-            if (IsMultiKeySelection) return null;
-            List<KeyMapping> found = MappingsOnSelectedKey();
-            return found.Count == 1 ? found[0] : null;
         }
 
         /// <summary>
@@ -614,6 +595,12 @@ namespace CapsLockLite
                 return;
             }
 
+            ShowKeyMappingChooser(onKey);
+        }
+
+        /// <summary>Lets the user pick one mapping when a key carries several shortcuts.</summary>
+        private void ShowKeyMappingChooser(List<KeyMapping> onKey)
+        {
             MPopupMenu menu = new MPopupMenu();
             for (int i = 0; i < onKey.Count; i++)
             {
@@ -730,14 +717,24 @@ namespace CapsLockLite
         private void EditSelectedKeyMapping()
         {
             if (IsMultiKeySelection) { ShowMultiKeyDeleteOnly(); return; }
-            KeyMapping single = SingleSelectedKeyMapping();
-            if (single != null)
-            {
-                EditMapping(single);
-                return;
-            }
-            MappingListItem row = KeyboardSelectedRow;
-            if (row != null) EditMapping(row.Mapping);
+            if (_selectedKey == Keys.None || !HasKeyboardFilter) return;
+            List<KeyMapping> onKey = MappingsOnSelectedKey();
+            if (onKey.Count == 0) return;
+            if (onKey.Count == 1) { EditMapping(onKey[0]); return; }
+            ShowKeyMappingChooser(onKey);
+        }
+
+        /// <summary>Space on the selected key: flip every shortcut on that chord.</summary>
+        private void ToggleSelectedKeyMappings()
+        {
+            if (IsMultiKeySelection) { ShowMultiKeyDeleteOnly(); return; }
+            if (_selectedKey == Keys.None || !HasKeyboardFilter || _selectedKeys.Count != 1) return;
+            List<KeyMapping> mappings = MappingsOnSelectedKey();
+            if (mappings.Count == 0) return;
+            bool allEnabled = true;
+            for (int i = 0; i < mappings.Count; i++)
+                if (!mappings[i].Enabled) { allEnabled = false; break; }
+            SetEnabledTransactional(mappings, !allEnabled, allEnabled ? "停用快捷键" : "启用快捷键");
         }
 
         // Bindings copied from a key travel through here. Cut/copy/paste are just
@@ -1058,50 +1055,58 @@ namespace CapsLockLite
             if (IsMultiKeySelection)
             {
                 List<KeyMapping> onKeys = MappingsOnSelectedKeys();
-                menu.AddItem("新增到…", "Ctrl+N", delegate { }, false);
+                menu.AddItem("复制", "Ctrl+C", delegate { }, false);
+                menu.AddItem("剪切", "Ctrl+X", delegate { }, false);
+                menu.AddItem("粘贴", "Ctrl+V", delegate { }, false);
                 menu.AddSeparator();
                 menu.AddItem("删除选中的 " + _selectedKeys.Count + " 个主键上的 " + onKeys.Count + " 条快捷键…",
                     "Del", delegate { DeleteKeyBindings(); }, onKeys.Count > 0);
                 menu.AddSeparator();
-                menu.AddItem("剪切", "Ctrl+X", delegate { }, false);
-                menu.AddItem("复制", "Ctrl+C", delegate { }, false);
-                menu.AddItem("粘贴", "Ctrl+V", delegate { }, false);
+                menu.AddItem("新增到…", "Ctrl+N", delegate { }, false);
                 menu.ShowAt(Cursor.Position);
                 return;
             }
             string keyName = _selectedKey == Keys.None ? "键位" : KeyText.FormatKey(_selectedKey);
             bool draftLocked = FavoriteAtDraftTarget(_selectedKey);
-            menu.AddItem("新增到 " + keyName, "Ctrl+N", delegate { AddMappingForKey(); }, !draftLocked);
-
-            MappingListItem row = KeyboardSelectedRow;
-            // Row actions only make sense for a concrete chord: in the neutral
-            // overview the key is just the target of "新增到".
-            if (row != null && HasKeyboardFilter)
+            bool hasConcreteKey = HasKeyboardFilter && _selectedKeys.Count == 1 && _selectedKey != Keys.None;
+            List<KeyMapping> chord = hasConcreteKey ? MappingsOnKey(_selectedKey) : new List<KeyMapping>();
+            if (chord.Count > 0)
             {
-                menu.AddSeparator();
-                menu.AddItem("编辑…", "Enter", delegate { EditMapping(row.Mapping); });
-                menu.AddItem(row.Mapping.Enabled ? "停用" : "启用", "Space",
-                    delegate { ToggleRow(row); });
-                menu.AddItem("删除", "Del", delegate { DeleteRow(row); });
-            }
-
-            // Clipboard works per key, so it stays available even when the filter
-            // narrowed the list down to nothing.
-            if (HasBindingTarget)
-            {
-                menu.AddSeparator();
-                List<KeyMapping> chord = MappingsOnKey(_selectedKey);
+                // Same action order as the shortcut-list context menu:
+                // edit/toggle, clipboard, delete, then create.
                 bool chordLocked = AnyProtected(chord);
-                bool hasSource = chord.Count > 0;
-                menu.AddItem("剪切", "Ctrl+X", delegate { CutKeyBindings(); }, hasSource && !chordLocked);
-                menu.AddItem("复制", "Ctrl+C", delegate { CopyKeyBindings(); }, hasSource);
+                bool allEnabled = true;
+                for (int i = 0; i < chord.Count; i++)
+                    if (!chord[i].Enabled) { allEnabled = false; break; }
+                menu.AddItem("编辑…", "Enter", delegate { EditSelectedKeyMapping(); });
+                menu.AddItem(allEnabled ? "停用" : "启用", "Space",
+                    delegate { ToggleSelectedKeyMappings(); });
+                menu.AddSeparator();
+                menu.AddItem("复制", "Ctrl+C", delegate { CopyKeyBindings(); });
+                menu.AddItem("剪切", "Ctrl+X", delegate { CutKeyBindings(); }, !chordLocked);
                 menu.AddItem("粘贴到 " + keyName, "Ctrl+V", delegate { PasteKeyBindings(); },
                     HasKeyClipboard && !chordLocked);
-            }
-            if (HasBindingTarget && AnyProtected(MappingsOnKey(_selectedKey)))
-            {
                 menu.AddSeparator();
-                menu.AddItem("已收藏 · 编辑受限", "", delegate { }, false);
+                menu.AddItem("删除", "Del", delegate { DeleteKeyBindings(); });
+                if (chordLocked)
+                {
+                    menu.AddSeparator();
+                    menu.AddItem("已收藏 · 编辑会同步到其他预设", "", delegate { }, false);
+                }
+                menu.AddSeparator();
+                menu.AddItem("新增到 " + keyName, "Ctrl+N", delegate { AddMappingForKey(); }, !draftLocked);
+            }
+            else
+            {
+                menu.AddItem("新增到 " + keyName, "Ctrl+N", delegate { AddMappingForKey(); }, !draftLocked);
+                if (hasConcreteKey)
+                {
+                    menu.AddSeparator();
+                    menu.AddItem("复制", "Ctrl+C", delegate { CopyKeyBindings(); }, false);
+                    menu.AddItem("剪切", "Ctrl+X", delegate { CutKeyBindings(); }, false);
+                    menu.AddItem("粘贴到 " + keyName, "Ctrl+V", delegate { PasteKeyBindings(); },
+                        HasKeyClipboard);
+                }
             }
             menu.ShowAt(Cursor.Position);
         }

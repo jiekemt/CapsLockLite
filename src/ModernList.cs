@@ -61,6 +61,7 @@ namespace CapsLockLite
         // behaves like a click.
         private const int DragThreshold = 4;
         private bool _multiSelect;
+        private bool _allowEmptyKeyCommands;
         private bool _allowReorder;
         private bool _pressed;
         // Which row asked for a toggle (-1 when the request did not come from a
@@ -152,6 +153,17 @@ namespace CapsLockLite
                     RaiseSelection();
                 }
             }
+        }
+
+        /// <summary>
+        /// Lets the owner handle Enter / Space / Delete even when no row is
+        /// highlighted. Used by the shortcut list, where the selected key on the
+        /// board can be the action target while the list stays neutral.
+        /// </summary>
+        public bool AllowEmptyKeyCommands
+        {
+            get { return _allowEmptyKeyCommands; }
+            set { _allowEmptyKeyCommands = value; }
         }
 
         /// <summary>Drag rows (or a contiguous selected block) to reorder them.</summary>
@@ -1265,7 +1277,7 @@ namespace CapsLockLite
                     break;
                 case Keys.Enter:
                     {
-                        if (_selection.Lead >= 0)
+                        if (_selection.Lead >= 0 || _allowEmptyKeyCommands)
                         {
                             EventHandler h = ItemActivated;
                             if (h != null) h(this, EventArgs.Empty);
@@ -1276,7 +1288,7 @@ namespace CapsLockLite
                     }
                 case Keys.Space:
                     {
-                        if (_selection.Lead >= 0)
+                        if (_selection.Lead >= 0 || _allowEmptyKeyCommands)
                         {
                             _toggleIndex = _selection.Lead;
                             EventHandler h = ItemToggleRequested;
@@ -1289,7 +1301,7 @@ namespace CapsLockLite
                     }
                 case Keys.Delete:
                     {
-                        if (_selection.Lead >= 0)
+                        if (_selection.Lead >= 0 || _allowEmptyKeyCommands)
                         {
                             EventHandler h = ItemDeleteRequested;
                             if (h != null) h(this, EventArgs.Empty);

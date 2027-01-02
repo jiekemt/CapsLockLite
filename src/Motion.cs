@@ -397,5 +397,15 @@ namespace CapsLockLite
             // cannot accidentally keep the light frame in a dark theme.
             Native.SetDarkTitleBar(Handle, Theme.IsDark);
         }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (CloseShortcutFilter.IsCloseChord(keyData))
+            {
+                Close();
+                return true;
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
     }
 }

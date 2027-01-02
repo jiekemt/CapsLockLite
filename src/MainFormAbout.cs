@@ -18,6 +18,7 @@ namespace CapsLockLite
     {
         private const string AboutIntroText =
             "把 Caps Lock 当作组合键前缀：双击切换大小写，按住构成组合键调用任意动作。支持图形化交互、插件与自定义宏。";
+        private const int AboutShortcutRows = 5;
 
         private sealed class AboutShortcutItem
         {
@@ -196,15 +197,14 @@ namespace CapsLockLite
             _aboutShortcutsCard.Controls.Add(_aboutShortcutsTitle);
             string[,] shortcuts = new string[,]
             {
-                { "Ctrl + N", "新增快捷键", "Esc", "清空筛选" },
-                { "Ctrl + F", "搜索", "Ctrl + D", "切换下一套主题" },
+                { "Ctrl + N", "新增快捷键", "Ctrl + W", "关闭页面" },
                 { "Enter", "编辑选中", "Space", "启用 / 停用" },
                 { "Del", "删除选中", "F5", "重新加载配置" },
                 { "Ctrl/Shift", "点选 / 连选", "Ctrl + A", "全选" },
                 { "按住拖动", "调整顺序", "拖动多选", "整块移动" }
             };
             _aboutShortcuts.Clear();
-            for (int row = 0; row < 6; row++)
+            for (int row = 0; row < AboutShortcutRows; row++)
             {
                 for (int col = 0; col < 2; col++)
                 {
@@ -580,7 +580,8 @@ namespace CapsLockLite
         private int MeasureAboutShortcutsCard()
         {
             int rowStep = Math.Max(Theme.S(31), Theme.LineHeight(Theme.Body) + Theme.S(8));
-            return Theme.S(18) + AboutTitleHeight(Theme.Subtitle) + Theme.S(14) + rowStep * 6 + Theme.S(18);
+            return Theme.S(18) + AboutTitleHeight(Theme.Subtitle) + Theme.S(14)
+                + rowStep * AboutShortcutRows + Theme.S(18);
         }
 
         private void LayoutAboutShortcutsCard(int x, int y, int width, int height)

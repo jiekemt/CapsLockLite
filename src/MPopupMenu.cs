@@ -775,6 +775,7 @@ namespace CapsLockLite
             }
             if (msg == Native.WM_KEYDOWN)
             {
+                if (CloseShortcutFilter.HandleMessage(ref m)) return true;
                 Keys key = (Keys)(int)m.WParam;
                 if (key == Keys.Escape) DismissOpen(open);
                 else if (key == Keys.Up) open.MoveHover(-1);

@@ -129,7 +129,7 @@ namespace CapsLockLite
             MCard card = NewCard();
             int y = 0;
 
-            y = AddRow(card, "主题", "六套完整配色，点选后立即应用；按 Ctrl+D 也可依次切换。", null, y);
+            y = AddRow(card, "主题", "六套完整配色，点选后立即应用。", null, y);
 
             _themePicker = new MThemePicker();
             _themePicker.SelectedId = Theme.NormalizeId(_settings.ThemeId, _settings.DarkMode);
