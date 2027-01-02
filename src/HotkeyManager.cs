@@ -150,9 +150,6 @@ namespace CapsLockLite
         private bool _repeatPhysical;
         private const int RepeatDelayMs = 450;
         private const int RepeatIntervalMs = 33;
-        // Win+Space needs a visible hold so the Windows input switcher shows up
-        // as confirmation that the double-tap action fired.
-        private const int ImeSwitchHoldMs = 300;
         private AppSettings _settings;
         private IntPtr _owner;
         private bool _capsDown;
@@ -1355,11 +1352,11 @@ namespace CapsLockLite
             }
             if (tap == "ime")
             {
-                // Win + Space is the Windows "next input method" chord; hold it
-                // briefly instead of sending an instantaneous tap, otherwise the
-                // Windows input switcher never appears. Release is scheduled off
-                // the hook thread, so the hook callback stays non-blocking.
-                InputPipeline.SendComboHold(Keys.Space, false, false, false, true, ImeSwitchHoldMs);
+                // Win + Space is the Windows "next input method" chord. Send it
+                // as a normal instantaneous chord now that the IME indicator plugin
+                // provides the visible language state; no hold is needed to make
+                // the Windows switcher popup appear as feedback.
+                InputPipeline.SendCombo(Keys.Space, false, false, false, true, 1);
                 return;
             }
             InputPipeline.Tap(Keys.CapsLock);
