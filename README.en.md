@@ -9,7 +9,7 @@
 
 CapsLock Lite is an open-source Caps Lock enhancement tool for Windows 10/11, written in C# with Windows Forms on .NET Framework 4.8. Low-level keyboard and mouse hooks provide a Caps Lock prefix layer for custom actions, macros, C# plugins, per-application presets, a theme-aware custom-drawn UI, local JSON configuration, and integrity-checked self-updates with rollback.
 
-Version **1.34.10**. This is an independent implementation, not affiliated with the Capslock+ author, and it contains none of their code or icon assets.
+Version **1.34.11**. This is an independent implementation, not affiliated with the Capslock+ author, and it contains none of their code or icon assets.
 
 ## Technical overview
 
@@ -18,7 +18,7 @@ Version **1.34.10**. This is an independent implementation, not affiliated with 
 - **UI**: owner-drawn WinForms controls built on theme tokens, with per-monitor DPI relayout and runtime theme switching.
 - **Plugins**: single-file C# sources are compiled and metadata-checked on import, loaded only after SHA-256 trust confirmation, and executed on a dedicated STA thread.
 - **Updates**: version checks read `update.json` from the main branch of the GitHub/Gitee repositories (Gitee first, GitHub fallback), build the release download URLs from that version and prefer Gitee for the download; one click verifies the zip and executable version, replaces every file in the distribution package and restarts without confirmation dialogs, with whole-batch rollback on failure.
-- **Data**: local JSON configuration with no telemetry; GitHub/Gitee are contacted for update checks/downloads and on-demand driver installation, and the plugin market uses GitHub with a jsDelivr CDN fallback when its API is rate-limited.
+- **Data**: local JSON configuration with no telemetry; GitHub/Gitee are contacted for update checks/downloads and on-demand driver installation, and the plugin market reads the raw direct URL first, falling back to GitHub Contents API and then jsDelivr CDN.
 
 ## Requirements and build
 
@@ -42,7 +42,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\package.ps1
 ```
 
-The default is `-Version v1.34.10`; `version` in the root `update.json` must match it and `summary` must be non-empty. Outputs include the win64 release zip, source zip, IME-tools plugin zip, standalone exe, `SHA256SUMS.txt`, `CapsLockLite-SHA256.txt` and `dist\update.json`. See [PACKAGING.md](PACKAGING.md) for the complete rules.
+The default is `-Version v1.34.11`; `version` in the root `update.json` must match it and `summary` must be non-empty. Outputs include the win64 release zip, source zip, IME-tools plugin zip, standalone exe, `SHA256SUMS.txt`, `CapsLockLite-SHA256.txt` and `dist\update.json`. See [PACKAGING.md](PACKAGING.md) for the complete rules.
 
 ## Project layout
 
@@ -106,6 +106,6 @@ Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) an
 
 ## Privacy and license
 
-- The application collects no telemetry. It contacts GitHub/Gitee for requested update checks/downloads and on-demand driver installation, uses GitHub for the plugin market with a jsDelivr CDN fallback when its API is rate-limited, and opens links in the default browser only in response to user actions.
+- The application collects no telemetry. It contacts GitHub/Gitee for requested update checks/downloads and on-demand driver installation (the GitHub update manifest falls back to jsDelivr CDN when its raw URL and API are unavailable), uses the raw direct URL for the plugin market first with GitHub Contents API and then jsDelivr CDN as fallbacks, and opens links in the default browser only in response to user actions.
 - Licensed under the [MIT License](LICENSE).
 - Feature direction references the [Capslock+ documentation](https://capslox.com/capslock-plus/) by 陈俊凯 (Chen Junkai). This project is an independent implementation and contains none of its code or icon assets.

@@ -81,7 +81,17 @@ namespace CapsLockLite
     internal static class UpdateService
     {
         internal const string GiteeUpdateManifestUrl = "https://gitee.com/jiekemt/CapsLockLite/raw/main/update.json";
+        internal const string GitHubUpdateManifestRawUrl = "https://raw.githubusercontent.com/jiekemt/CapsLockLite/main/update.json";
         internal const string GitHubUpdateManifestUrl = "https://api.github.com/repos/jiekemt/CapsLockLite/contents/update.json?ref=main";
+        internal const string GitHubUpdateManifestJsDelivrUrl = "https://gcore.jsdelivr.net/gh/jiekemt/CapsLockLite@main/update.json";
+        internal const string GitHubUpdateManifestJsDelivrAltUrl = "https://testingcf.jsdelivr.net/gh/jiekemt/CapsLockLite@main/update.json";
+        internal static readonly string[] GitHubUpdateManifestUrls = new string[]
+        {
+            GitHubUpdateManifestRawUrl,
+            GitHubUpdateManifestUrl,
+            GitHubUpdateManifestJsDelivrUrl,
+            GitHubUpdateManifestJsDelivrAltUrl
+        };
         internal const string GitHubAssetBase = "https://github.com/jiekemt/CapsLockLite/releases/download/";
         internal const string GitHubReleasePage = "https://github.com/jiekemt/CapsLockLite/releases/tag/";
         internal const string GiteeReleasePage = "https://gitee.com/jiekemt/CapsLockLite/releases/tag/";
@@ -309,8 +319,10 @@ namespace CapsLockLite
             List<string> errors = new List<string>();
 
             // Both repositories carry the same hand-authored update.json on main.
-            // Gitee's raw file is the fast anonymous source in mainland China; the
-            // GitHub Contents API is the secondary copy. Neither needs a Release API.
+            // Gitee's raw file is the fast anonymous source in mainland China.
+            // The GitHub copy goes raw direct -> Contents API -> jsDelivr mirrors:
+            // direct is freshest and avoids the anonymous API quota; the API is
+            // still fresh when available; jsDelivr is only the final fallback.
             try
             {
                 string json = FetchApiText(GiteeUpdateManifestUrl, null);
@@ -321,15 +333,28 @@ namespace CapsLockLite
             }
             catch (Exception ex) { errors.Add("Gitee：" + ex.Message); }
 
-            try
+            string githubError = null;
+            for (int i = 0; i < GitHubUpdateManifestUrls.Length; i++)
             {
-                string json = FetchApiText(GitHubUpdateManifestUrl, "application/vnd.github.raw+json");
-                string manifestError;
-                UpdateRelease parsed = ParseManifestRelease(json, UpdateSourceIds.GitHub, out manifestError);
-                if (parsed != null) all.Add(parsed);
-                else errors.Add(manifestError);
+                string url = GitHubUpdateManifestUrls[i];
+                try
+                {
+                    string accept = url == GitHubUpdateManifestUrl
+                        ? "application/vnd.github.raw+json" : null;
+                    string json = FetchApiText(url, accept);
+                    string manifestError;
+                    UpdateRelease parsed = ParseManifestRelease(json, UpdateSourceIds.GitHub, out manifestError);
+                    if (parsed != null)
+                    {
+                        all.Add(parsed);
+                        githubError = null;
+                        break;
+                    }
+                    githubError = manifestError;
+                }
+                catch (Exception ex) { githubError = "GitHub：" + ex.Message; }
             }
-            catch (Exception ex) { errors.Add("GitHub：" + ex.Message); }
+            if (githubError != null) errors.Add(githubError);
 
             if (all.Count == 0)
             {

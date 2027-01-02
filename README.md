@@ -9,7 +9,7 @@
 
 CapsLock Lite 是一个面向 Windows 10/11 的开源 Caps Lock 增强工具，使用 C# 与 Windows Forms 开发，运行于 .NET Framework 4.8。程序通过低层键盘/鼠标钩子实现 Caps Lock 前缀组合层，支持自定义动作、宏、C# 插件、程序预设、主题化自绘界面、本地 JSON 配置，以及带完整性校验和回滚的自动更新。
 
-当前版本 **1.34.10**。本项目是独立实现，与 Capslock+ 作者无关联，不包含其代码或图标资源。
+当前版本 **1.34.11**。本项目是独立实现，与 Capslock+ 作者无关联，不包含其代码或图标资源。
 
 ## 技术概览
 
@@ -18,7 +18,7 @@ CapsLock Lite 是一个面向 Windows 10/11 的开源 Caps Lock 增强工具，�
 - **界面**：WinForms 自绘控件与主题令牌，支持多显示器 DPI 变化和主题切换。
 - **插件**：单文件 C#，导入时仅编译与检查元数据，按 SHA-256 确认信任后加载；插件动作在独立 STA 线程执行。
 - **更新**：读取 GitHub/Gitee 仓库主分支的 `update.json` 判断版本（Gitee 优先、GitHub 备用），按版本号构造发行包地址并优先从 Gitee 下载；点击更新后不再弹确认框，自动下载、校验 zip 与程序版本、替换分发包内全部文件并重启，失败整批回滚。
-- **数据**：本地 JSON 配置，无遥测；更新检查/下载与按需安装驱动时访问 GitHub/Gitee，插件市场访问 GitHub（API 限流时回退 jsDelivr CDN）。
+- **数据**：本地 JSON 配置，无遥测；更新检查/下载与按需安装驱动时访问 GitHub/Gitee；插件市场优先读取 raw 直链，失败时依次回退 GitHub Contents API 与 jsDelivr CDN。
 
 ## 环境要求与构建
 
@@ -42,7 +42,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\package.ps1
 ```
 
-默认 `-Version v1.34.10`，要求根目录 `update.json` 的 `version` 与之匹配且 `summary` 非空。输出包括 win64 发行包、源码包、输入法工具插件包、单文件 exe、`SHA256SUMS.txt`、`CapsLockLite-SHA256.txt` 与 `dist\update.json`。完整规则见 [PACKAGING.md](PACKAGING.md)。
+默认 `-Version v1.34.11`，要求根目录 `update.json` 的 `version` 与之匹配且 `summary` 非空。输出包括 win64 发行包、源码包、输入法工具插件包、单文件 exe、`SHA256SUMS.txt`、`CapsLockLite-SHA256.txt` 与 `dist\update.json`。完整规则见 [PACKAGING.md](PACKAGING.md)。
 
 ## 项目结构
 
@@ -106,6 +106,6 @@ update.example.json          update.json 模板
 
 ## 隐私与许可
 
-- 程序不收集遥测；仅在主动检查/下载更新、访问插件市场、按需安装注入驱动时访问 GitHub/Gitee（插件市场在 GitHub API 限流时回退 jsDelivr CDN），以及按用户操作通过默认浏览器打开链接。
+- 程序不收集遥测；仅在主动检查/下载更新、访问插件市场、按需安装注入驱动时访问 GitHub/Gitee（GitHub 更新清单在直链与 API 不可用时回退 jsDelivr CDN；插件市场优先读取 raw 直链，失败时依次回退 GitHub Contents API 与 jsDelivr CDN），以及按用户操作通过默认浏览器打开链接。
 - 本项目采用 [MIT License](LICENSE)。
 - 功能方向参考了 [Capslock+ 官方文档](https://capslox.com/capslock-plus/)（作者陈俊凯）；本项目为独立实现，不包含其代码或图标资源。

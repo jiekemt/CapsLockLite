@@ -88,8 +88,23 @@ namespace CapsLockLite
             Check("update url: gitee release asset allowed", UpdateService.IsAllowedAssetUrl("https://gitee.com/jiekemt/CapsLockLite/releases/download/v1.31.0/CapsLockLite-v1.31.0-win64.zip"), "");
             Check("update url: Gitee manifest is read from the repository raw file",
                 UpdateService.GiteeUpdateManifestUrl == "https://gitee.com/jiekemt/CapsLockLite/raw/main/update.json", UpdateService.GiteeUpdateManifestUrl);
+            Check("update url: GitHub manifest raw direct URL",
+                UpdateService.GitHubUpdateManifestRawUrl == "https://raw.githubusercontent.com/jiekemt/CapsLockLite/main/update.json",
+                UpdateService.GitHubUpdateManifestRawUrl);
             Check("update url: GitHub manifest is read through the Contents API",
                 UpdateService.GitHubUpdateManifestUrl == "https://api.github.com/repos/jiekemt/CapsLockLite/contents/update.json?ref=main", UpdateService.GitHubUpdateManifestUrl);
+            Check("update url: GitHub manifest has jsDelivr fallback mirrors",
+                UpdateService.GitHubUpdateManifestJsDelivrUrl == "https://gcore.jsdelivr.net/gh/jiekemt/CapsLockLite@main/update.json"
+                && UpdateService.GitHubUpdateManifestJsDelivrAltUrl == "https://testingcf.jsdelivr.net/gh/jiekemt/CapsLockLite@main/update.json",
+                UpdateService.GitHubUpdateManifestJsDelivrUrl);
+            Check("update url: GitHub manifest order is raw, API, jsDelivr",
+                string.Join("|", UpdateService.GitHubUpdateManifestUrls) == string.Join("|", new string[]
+                {
+                    UpdateService.GitHubUpdateManifestRawUrl,
+                    UpdateService.GitHubUpdateManifestUrl,
+                    UpdateService.GitHubUpdateManifestJsDelivrUrl,
+                    UpdateService.GitHubUpdateManifestJsDelivrAltUrl
+                }), string.Join("|", UpdateService.GitHubUpdateManifestUrls));
             Check("update url: plain http rejected", !UpdateService.IsAllowedAssetUrl("http://github.com/jiekemt/CapsLockLite"), "");
             Check("update url: foreign host rejected", !UpdateService.IsAllowedAssetUrl("https://evil.example/CapsLockLite.exe"), "");
             Check("update url: relative url rejected", !UpdateService.IsAllowedAssetUrl("/releases/download/x.zip"), "");
@@ -101,16 +116,21 @@ namespace CapsLockLite
             try
             {
                 string giteeUrl = UpdateService.GiteeUpdateManifestUrl;
+                string githubRawUrl = UpdateService.GitHubUpdateManifestRawUrl;
                 string githubUrl = UpdateService.GitHubUpdateManifestUrl;
+                string githubCdnUrl = UpdateService.GitHubUpdateManifestJsDelivrUrl;
+                string githubCdnAltUrl = UpdateService.GitHubUpdateManifestJsDelivrAltUrl;
                 string giteeManifest = "{\"version\":\"1.35.0\",\"summary\":\"自动更新与新版关于页\"}";
                 string githubManifest = "{\"version\":\"1.35.0\",\"summary\":\"GitHub summary\"}";
 
                 // Both repositories describe the same newer release; Gitee is read first
                 // and supplies the summary while both hosts are offered as download sources.
+                List<string> basicCalls = new List<string>();
                 UpdateService.TestFetcher = delegate(string url)
                 {
+                    basicCalls.Add(url);
                     if (url == giteeUrl) return giteeManifest;
-                    if (url == githubUrl) return githubManifest;
+                    if (url == githubRawUrl) return githubManifest;
                     throw new InvalidOperationException("unexpected url " + url);
                 };
                 UpdateCheckResult result = UpdateService.CheckLatest();
@@ -118,6 +138,9 @@ namespace CapsLockLite
                     result.Success && result.UpdateAvailable && result.Release != null
                     && result.Release.VersionText == "1.35.0" && result.Release.Tag == "v1.35.0",
                     result.Release == null ? result.Error : result.Release.VersionText);
+                Check("update check: GitHub raw direct succeeds without calling API or CDN",
+                    basicCalls.Count == 2 && basicCalls[0] == giteeUrl && basicCalls[1] == githubRawUrl,
+                    string.Join(",", basicCalls.ToArray()));
                 Check("update check: release sources list Gitee first then GitHub",
                     result.Release != null && result.Release.Sources.Count == 2
                     && result.Release.Sources[0].Id == UpdateSourceIds.Gitee
@@ -140,7 +163,7 @@ namespace CapsLockLite
                 UpdateService.TestFetcher = delegate(string url)
                 {
                     if (url == giteeUrl) return giteeManifest;
-                    if (url == githubUrl) return "{\"version\":\"1.36.0\",\"summary\":\"GitHub 更新的版本\"}";
+                    if (url == githubRawUrl) return "{\"version\":\"1.36.0\",\"summary\":\"GitHub 更新的版本\"}";
                     throw new InvalidOperationException("unexpected url " + url);
                 };
                 UpdateCheckResult higher = UpdateService.CheckLatest();
@@ -154,7 +177,7 @@ namespace CapsLockLite
                 UpdateService.TestFetcher = delegate(string url)
                 {
                     if (url == giteeUrl) throw new InvalidOperationException("Gitee unavailable");
-                    if (url == githubUrl) return githubManifest;
+                    if (url == githubRawUrl) return githubManifest;
                     throw new InvalidOperationException("unexpected url " + url);
                 };
                 UpdateCheckResult githubOnly = UpdateService.CheckLatest();
@@ -168,11 +191,13 @@ namespace CapsLockLite
                     !string.IsNullOrEmpty(githubOnly.PartialError) && githubOnly.PartialError.Contains("Gitee"),
                     githubOnly.PartialError ?? "");
 
-                // GitHub Contents API unavailable: Gitee's manifest is enough.
+                // GitHub raw, Contents API and both jsDelivr mirrors unavailable:
+                // Gitee's manifest is enough.
                 UpdateService.TestFetcher = delegate(string url)
                 {
                     if (url == giteeUrl) return giteeManifest;
-                    if (url == githubUrl) throw new InvalidOperationException("GitHub unavailable");
+                    if (url == githubRawUrl || url == githubUrl || url == githubCdnUrl || url == githubCdnAltUrl)
+                        throw new InvalidOperationException("GitHub unavailable");
                     throw new InvalidOperationException("unexpected url " + url);
                 };
                 UpdateCheckResult giteeOnly = UpdateService.CheckLatest();
@@ -184,11 +209,80 @@ namespace CapsLockLite
                     !string.IsNullOrEmpty(giteeOnly.PartialError) && giteeOnly.PartialError.Contains("GitHub"),
                     giteeOnly.PartialError ?? "");
 
+                // GitHub raw fails: the Contents API is tried next and is still fresh.
+                List<string> apiFallbackCalls = new List<string>();
+                UpdateService.TestFetcher = delegate(string url)
+                {
+                    if (url == giteeUrl) return giteeManifest;
+                    if (url == githubRawUrl || url == githubUrl || url == githubCdnUrl || url == githubCdnAltUrl)
+                    {
+                        apiFallbackCalls.Add(url);
+                        if (url == githubRawUrl) throw new InvalidOperationException("raw unavailable");
+                        if (url == githubUrl) return githubManifest;
+                        throw new InvalidOperationException("unexpected fallback " + url);
+                    }
+                    throw new InvalidOperationException("unexpected url " + url);
+                };
+                UpdateCheckResult apiFallback = UpdateService.CheckLatest();
+                Check("update check: GitHub raw failure falls back to the Contents API",
+                    apiFallback.Success && apiFallback.UpdateAvailable
+                    && string.IsNullOrEmpty(apiFallback.PartialError)
+                    && apiFallbackCalls.Count == 2
+                    && apiFallbackCalls[0] == githubRawUrl && apiFallbackCalls[1] == githubUrl,
+                    (apiFallback.PartialError ?? "") + " calls=" + string.Join(",", apiFallbackCalls.ToArray()));
+
+                // Raw and API both fail: jsDelivr gcore is the next fallback.
+                List<string> cdnFallbackCalls = new List<string>();
+                UpdateService.TestFetcher = delegate(string url)
+                {
+                    if (url == giteeUrl) return giteeManifest;
+                    if (url == githubRawUrl || url == githubUrl || url == githubCdnUrl || url == githubCdnAltUrl)
+                    {
+                        cdnFallbackCalls.Add(url);
+                        if (url == githubRawUrl || url == githubUrl)
+                            throw new InvalidOperationException("direct GitHub unavailable");
+                        if (url == githubCdnUrl) return githubManifest;
+                        throw new InvalidOperationException("unexpected fallback " + url);
+                    }
+                    throw new InvalidOperationException("unexpected url " + url);
+                };
+                UpdateCheckResult cdnFallback = UpdateService.CheckLatest();
+                Check("update check: GitHub raw and API failure falls back to gcore jsDelivr",
+                    cdnFallback.Success && cdnFallback.UpdateAvailable
+                    && string.IsNullOrEmpty(cdnFallback.PartialError)
+                    && cdnFallbackCalls.Count == 3
+                    && cdnFallbackCalls[0] == githubRawUrl && cdnFallbackCalls[1] == githubUrl
+                    && cdnFallbackCalls[2] == githubCdnUrl,
+                    (cdnFallback.PartialError ?? "") + " calls=" + string.Join(",", cdnFallbackCalls.ToArray()));
+
+                // gcore mirror fails too: testingcf is the final manifest copy.
+                List<string> cdnAltCalls = new List<string>();
+                UpdateService.TestFetcher = delegate(string url)
+                {
+                    if (url == giteeUrl) return giteeManifest;
+                    if (url == githubRawUrl || url == githubUrl || url == githubCdnUrl || url == githubCdnAltUrl)
+                    {
+                        cdnAltCalls.Add(url);
+                        if (url == githubRawUrl || url == githubUrl || url == githubCdnUrl)
+                            throw new InvalidOperationException("manifest mirror unavailable");
+                        if (url == githubCdnAltUrl) return githubManifest;
+                    }
+                    throw new InvalidOperationException("unexpected url " + url);
+                };
+                UpdateCheckResult cdnAlt = UpdateService.CheckLatest();
+                Check("update check: testingcf jsDelivr is the final GitHub manifest fallback",
+                    cdnAlt.Success && cdnAlt.UpdateAvailable
+                    && string.IsNullOrEmpty(cdnAlt.PartialError)
+                    && cdnAltCalls.Count == 4
+                    && cdnAltCalls[0] == githubRawUrl && cdnAltCalls[1] == githubUrl
+                    && cdnAltCalls[2] == githubCdnUrl && cdnAltCalls[3] == githubCdnAltUrl,
+                    (cdnAlt.PartialError ?? "") + " calls=" + string.Join(",", cdnAltCalls.ToArray()));
+
                 // Current version: no update is offered.
                 string currentManifest = "{\"version\":\"" + AppInfo.Version + "\",\"summary\":\"current\"}";
                 UpdateService.TestFetcher = delegate(string url)
                 {
-                    if (url == giteeUrl || url == githubUrl) return currentManifest;
+                    if (url == giteeUrl || url == githubRawUrl) return currentManifest;
                     throw new InvalidOperationException("unexpected url " + url);
                 };
                 UpdateCheckResult current = UpdateService.CheckLatest();
@@ -200,7 +294,7 @@ namespace CapsLockLite
                 UpdateService.TestFetcher = delegate(string url)
                 {
                     if (url == giteeUrl) return "{\"version\":\"1.35.0\"}";
-                    if (url == githubUrl) return githubManifest;
+                    if (url == githubRawUrl) return githubManifest;
                     throw new InvalidOperationException("unexpected url " + url);
                 };
                 UpdateCheckResult invalidOne = UpdateService.CheckLatest();
@@ -533,9 +627,9 @@ namespace CapsLockLite
                     info != null && info.Entry != null && info.Entry.AddedAtUnix == DateTimeOffset.Parse("2026-12-29T12:00:00Z").ToUnixTimeSeconds(),
                     info == null || info.Entry == null ? "null" : info.Entry.AddedAtUnix.ToString());
                 Check("market: first load uses exactly one plugins.json request", calls == 1, calls.ToString());
-                Check("market: registry is fetched through the GitHub Contents API",
+                Check("market: registry is fetched from the raw direct URL first",
                     requestedUrls.Count == 1
-                    && requestedUrls[0] == "https://api.github.com/repos/jiekemt/CapsLockLite-Plugins/contents/plugins.json?ref=main",
+                    && requestedUrls[0] == PluginMarketService.RegistryUrl,
                     requestedUrls.Count == 0 ? "no request" : requestedUrls[0]);
                 Check("market: inline vector icon is available without another request",
                     info != null && info.Entry != null && info.Entry.Icon != null
@@ -563,9 +657,9 @@ namespace CapsLockLite
                     downloaded != null && File.Exists(downloaded) && Path.GetFileName(downloaded) == "plugin.cs"
                     && PluginMarketService.HashBytes(File.ReadAllBytes(downloaded)) == sourceHash && calls == 2,
                     downloadError ?? ("calls=" + calls));
-                Check("market: plugin source is fetched through the GitHub Contents API",
+                Check("market: plugin source is fetched from the raw direct URL first",
                     requestedUrls.Count == 2
-                    && requestedUrls[1] == "https://api.github.com/repos/acme/capslocklite-plugin-demo/contents/plugin.cs?ref=v1.2.3",
+                    && requestedUrls[1] == sourceUrl,
                     requestedUrls.Count < 2 ? "no request" : requestedUrls[1]);
                 if (downloaded != null)
                 {
@@ -662,41 +756,42 @@ namespace CapsLockLite
                 Check("market: untrusted update is again downgraded to explicit reinstall",
                     stateInfo.State == MarketInstallState.Reinstall, stateInfo.State.ToString());
 
-                // If the Contents API fails, the raw CDN remains as a secondary path.
+                // If the raw direct URL fails, the Contents API is the fresh fallback.
                 string fallbackRoot = Path.Combine(root, "svc-raw-fallback");
                 int fallbackCalls = 0;
-                bool rawTried = false;
+                bool apiTried = false;
                 string registryApiUrl = PluginMarketService.ContentsApiUrl(PluginMarketService.RegistryUrl);
                 GitHubHttp.TestFetcher = delegate(string url, Dictionary<string, string> headers)
                 {
                     fallbackCalls++;
-                    if (url == registryApiUrl) throw new GitHubHttpException(500, "Contents API unavailable");
-                    if (url == PluginMarketService.RegistryUrl)
+                    if (url == PluginMarketService.RegistryUrl) throw new GitHubHttpException(500, "raw direct unavailable");
+                    if (url == registryApiUrl)
                     {
-                        rawTried = true;
+                        apiTried = true;
                         return MarketTestText(registryJson);
                     }
                     throw new GitHubHttpException(404, "unexpected request " + url);
                 };
                 MarketCatalogResult rawFallback = new PluginMarketService(fallbackRoot).LoadCatalog(false);
-                Check("market: raw registry stays as fallback when the Contents API fails",
-                    rawFallback.Success && rawFallback.Plugins.Count == 1 && rawTried && fallbackCalls == 4,
+                Check("market: Contents API takes over when the raw direct URL fails",
+                    rawFallback.Success && rawFallback.Plugins.Count == 1 && apiTried && fallbackCalls == 2,
                     rawFallback.Error + " calls=" + fallbackCalls);
 
-                // Rate-limited Contents API (shared anonymous quota) falls back to jsDelivr.
+                // If both raw direct and the Contents API fail, use the jsDelivr mirror last.
                 string registryCdnUrl = PluginMarketService.JsDelivrUrls(PluginMarketService.RegistryUrl)[0];
                 long cdnReset = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 3600;
                 int cdnCalls = 0;
                 GitHubHttp.TestFetcher = delegate(string url, Dictionary<string, string> headers)
                 {
                     cdnCalls++;
+                    if (url == PluginMarketService.RegistryUrl) throw new GitHubHttpException(500, "raw direct unavailable");
                     if (url == registryApiUrl) return MarketTestStatus(403, cdnReset);
                     if (url == registryCdnUrl) return MarketTestText(registryJson);
                     throw new GitHubHttpException(404, "unexpected request " + url);
                 };
                 MarketCatalogResult cdnCatalog = new PluginMarketService(Path.Combine(root, "svc-cdn-fallback")).LoadCatalog(false);
-                Check("market: rate-limited Contents API falls back to jsDelivr",
-                    cdnCatalog.Success && cdnCatalog.Plugins.Count == 1 && cdnCalls == 2
+                Check("market: jsDelivr is the final fallback after raw and rate-limited Contents API",
+                    cdnCatalog.Success && cdnCatalog.Plugins.Count == 1 && cdnCalls == 3
                     && (cdnCatalog.Warning == null || !cdnCatalog.Warning.Contains("速率")),
                     cdnCatalog.Error + " calls=" + cdnCalls + " warning=" + (cdnCatalog.Warning ?? ""));
 
@@ -706,14 +801,15 @@ namespace CapsLockLite
                 GitHubHttp.TestFetcher = delegate(string url, Dictionary<string, string> headers)
                 {
                     sourceCdnCalls++;
+                    if (url == sourceUrl) throw new GitHubHttpException(500, "raw direct unavailable");
                     if (url == sourceApiUrl) return MarketTestStatus(403, cdnReset);
                     if (url == sourceCdnUrl) return MarketTestText(source);
                     throw new GitHubHttpException(404, "unexpected request " + url);
                 };
                 string sourceCdnError = null;
                 string cdnSourceFile = info == null ? null : service.DownloadSource(info, out sourceCdnError);
-                Check("market: plugin source falls back to jsDelivr when API is rate-limited",
-                    cdnSourceFile != null && File.Exists(cdnSourceFile) && sourceCdnCalls == 2
+                Check("market: plugin source uses jsDelivr after raw and rate-limited API fail",
+                    cdnSourceFile != null && File.Exists(cdnSourceFile) && sourceCdnCalls == 3
                     && string.IsNullOrEmpty(sourceCdnError),
                     sourceCdnError ?? ("calls=" + sourceCdnCalls));
                 if (cdnSourceFile != null) service.DiscardDownload(cdnSourceFile);

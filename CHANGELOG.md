@@ -2,6 +2,24 @@
 
 本项目的版本号遵循 `主版本.次版本.修订号`。1.21.4 是第一个公开版本，此前版本只在本地迭代，没有公开发布。
 
+## 1.34.11 — 2027-01-02
+
+### 插件市场与更新清单：直链优先，jsDelivr 兜底
+
+- 插件市场 `plugins.json` 与插件源码的请求顺序调整为 raw 直连 → GitHub Contents API → jsDelivr CDN（`gcore` / `testingcf`）；直连最快且内容最新，同时避免消耗共享的匿名 API 配额，jsDelivr 仅作最后兜底。
+- 软件更新的 `update.json` 读取接入同样策略：Gitee 保持 raw 直连；GitHub 依次尝试 raw 直连 → Contents API → jsDelivr 镜像。两边版本较高者胜出的逻辑不变。
+- README、PACKAGING 与隐私说明同步标注新的读取顺序与 jsDelivr 回退。
+
+### 关于页：补全并重排快捷操作
+
+- “快捷操作”从 10 项扩充到 20 项，新增 `Ctrl+X`、`Ctrl+C`、`Ctrl+V`、`Ctrl+D`、`Ctrl+R`、`Ctrl+E`、`Ctrl+Z`、`Ctrl+Y`（重做，另支持 `Ctrl+Shift+Z`）、左键双击与 `Alt+点击` 收藏。
+- 按编辑、撤销/重做、剪贴板、宏、选择、拖动、窗口等用途分组排版，并收紧行距，使全部条目在一屏内完整显示。
+
+### 验证
+
+- `--selftest`：**249 PASS / 0 FAIL / 0 FATAL**，覆盖清单直链优先、API 回退、jsDelivr 兜底顺序及原有功能。
+- 真实网络探针成功发现当前版本且无部分错误；关于页 20 项快捷操作已用实际窗口渲染确认。
+
 ## 1.34.10 — 2027-01-02
 
 ### 全局窗口关闭与快捷键焦点修复

@@ -496,8 +496,9 @@ namespace CapsLockLite
 
         /// <summary>
         /// jsDelivr mirrors public GitHub repositories without an API quota. These
-        /// URLs are tried when the Contents API is rate-limited (the anonymous
-        /// 60/hour quota is shared by every app behind the same public IP).
+        /// URLs are the final fallback after the raw direct URL and the Contents
+        /// API both fail (the anonymous 60/hour quota is shared by every app
+        /// behind the same public IP).
         /// </summary>
         internal static string[] JsDelivrUrls(string rawUrl)
         {
@@ -511,16 +512,32 @@ namespace CapsLockLite
         private static GitHubHttpResponse FetchMarketFile(string url, string accept, string ifNoneMatch,
             int timeoutMs, int maxBytes)
         {
-            string apiUrl = ContentsApiUrl(url);
             GitHubRateLimitException rateLimit = null;
+            GitHubHttpException firstError = null;
+            try
+            {
+                // Direct raw is normally the fastest and always the freshest copy.
+                // It also avoids spending the shared anonymous GitHub API quota.
+                return GitHubHttp.Get(url, accept, ifNoneMatch, timeoutMs, maxBytes);
+            }
+            catch (GitHubRateLimitException ex) { rateLimit = ex; }
+            catch (GitHubHttpException ex) { firstError = ex; }
+
+            string apiUrl = ContentsApiUrl(url);
             if (!string.IsNullOrEmpty(apiUrl))
             {
                 try
                 {
                     return GitHubHttp.Get(apiUrl, "application/vnd.github.raw+json", ifNoneMatch, timeoutMs, maxBytes);
                 }
-                catch (GitHubRateLimitException ex) { rateLimit = ex; }
-                catch (GitHubHttpException) { }
+                catch (GitHubRateLimitException ex)
+                {
+                    if (rateLimit == null) rateLimit = ex;
+                }
+                catch (GitHubHttpException ex)
+                {
+                    if (firstError == null) firstError = ex;
+                }
             }
             string[] cdnUrls = JsDelivrUrls(url);
             for (int i = 0; i < cdnUrls.Length; i++)
@@ -533,17 +550,14 @@ namespace CapsLockLite
                 {
                     if (rateLimit == null) rateLimit = ex;
                 }
-                catch (GitHubHttpException) { }
+                catch (GitHubHttpException ex)
+                {
+                    if (firstError == null) firstError = ex;
+                }
             }
-            try
-            {
-                return GitHubHttp.Get(url, accept, ifNoneMatch, timeoutMs, maxBytes);
-            }
-            catch (GitHubHttpException)
-            {
-                if (rateLimit != null) throw rateLimit;
-                throw;
-            }
+            if (rateLimit != null) throw rateLimit;
+            if (firstError != null) throw firstError;
+            throw new GitHubHttpException(0, "读取插件市场文件失败。");
         }
 
         private string FetchCachedText(string url, string accept, int maxBytes, int ttlSeconds,
