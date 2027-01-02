@@ -1034,12 +1034,14 @@ namespace CapsLockLite
                 TextRenderer.DrawText(g, "鼠标", Theme.BodyStrong,
                     new Rectangle(pad, pad - Theme.S(2), Theme.S(80), _headerH),
                     Theme.Blend(Theme.Surface, Theme.TextPrimary, headerStrength),
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding |
+                    TextFormatFlags.NoPrefix);
                 TextRenderer.DrawText(g, _mouseCount + " 条", Theme.Caption,
                     new Rectangle(pad, pad - Theme.S(2),
                         Math.Max(Theme.S(20), Width - pad * 2 - Theme.S(26)), _headerH),
                     Theme.Blend(Theme.Surface, Theme.TextTertiary, headerStrength),
-                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding |
+                    TextFormatFlags.NoPrefix);
             }
             float railStrength = 1f - Smooth01(openness / 0.16f);
             if (railStrength > 0.002f) DrawRailTitle(g, railStrength);

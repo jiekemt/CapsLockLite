@@ -895,7 +895,8 @@ namespace CapsLockLite
 
             TextRenderer.DrawText(g, TitleText, Theme.BodyStrong,
                 new Rectangle(Theme.S(2), 0, Theme.S(60), Height), Theme.TextPrimary,
-                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding);
+                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding |
+                TextFormatFlags.NoPrefix);
 
             int titleWidth = Theme.Measure(TitleText, Theme.BodyStrong).Width;
             if (_summary.Length > 0)
@@ -905,7 +906,7 @@ namespace CapsLockLite
                 TextRenderer.DrawText(g, _summary, Theme.Caption,
                     new Rectangle(left, 0, width, Height), Theme.TextTertiary,
                     TextFormatFlags.VerticalCenter | TextFormatFlags.Left |
-                    TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+                    TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             }
 
             DrawChevron(g);

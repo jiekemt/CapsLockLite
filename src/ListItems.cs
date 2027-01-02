@@ -71,7 +71,7 @@ namespace CapsLockLite
 
         private const TextFormatFlags ChipTextFlags =
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
-            TextFormatFlags.NoPadding | TextFormatFlags.PreserveGraphicsClipping;
+            TextFormatFlags.NoPadding | TextFormatFlags.PreserveGraphicsClipping | TextFormatFlags.NoPrefix;
 
         /// <summary>
         /// Drawn chip with explicit text flags. Left-aligned text (used when the
@@ -93,7 +93,7 @@ namespace CapsLockLite
                 textRect = new Rectangle(bounds.X + Theme.S(8), bounds.Y,
                     Math.Max(1, bounds.Width - Theme.S(16)), bounds.Height);
             }
-            TextRenderer.DrawText(g, text, font, textRect, fore, textFlags);
+            TextRenderer.DrawText(g, text, font, textRect, fore, textFlags | TextFormatFlags.NoPrefix);
         }
 
         /// <summary>Single-line ellipsis that can sit in front of a compact type bubble.</summary>
@@ -132,14 +132,14 @@ namespace CapsLockLite
 
         private const TextFormatFlags ChipTextFlags =
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
-            TextFormatFlags.NoPadding | TextFormatFlags.PreserveGraphicsClipping;
+            TextFormatFlags.NoPadding | TextFormatFlags.PreserveGraphicsClipping | TextFormatFlags.NoPrefix;
 
         // A combination too long for the row keeps its beginning and loses the tail:
         // centred text would be cut on both sides and read as a different chord.
         private const TextFormatFlags ChipTextFlagsTrimmed =
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
             TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis |
-            TextFormatFlags.PreserveGraphicsClipping;
+            TextFormatFlags.PreserveGraphicsClipping | TextFormatFlags.NoPrefix;
 
         /// <summary>Width a trigger needs to be drawn without trimming.</summary>
         internal static int ChipNeededWidth(string trigger)
@@ -253,7 +253,7 @@ namespace CapsLockLite
                 on ? Theme.TextPrimary : Theme.TextDisabled,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.Left |
                 TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis |
-                TextFormatFlags.PreserveGraphicsClipping);
+                TextFormatFlags.PreserveGraphicsClipping | TextFormatFlags.NoPrefix);
 
             RowPaint.Toggle(g, toggle, on, true);
         }
@@ -314,7 +314,8 @@ namespace CapsLockLite
                     new Rectangle(x, titleY, categoryWidth, bounds.Height),
                     Theme.TextTertiary,
                     TextFormatFlags.VerticalCenter | TextFormatFlags.Left |
-                    TextFormatFlags.NoPadding | TextFormatFlags.PreserveGraphicsClipping);
+                    TextFormatFlags.NoPadding | TextFormatFlags.PreserveGraphicsClipping |
+                    TextFormatFlags.NoPrefix);
             }
 
             int titleX = x + categoryWidth + (categoryWidth > 0 ? Theme.S(10) : 0);
@@ -325,7 +326,7 @@ namespace CapsLockLite
                 Theme.TextPrimary,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.Left |
                 TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis |
-                TextFormatFlags.PreserveGraphicsClipping);
+                TextFormatFlags.PreserveGraphicsClipping | TextFormatFlags.NoPrefix);
 
             if (!string.IsNullOrEmpty(_hint))
             {
@@ -334,7 +335,7 @@ namespace CapsLockLite
                     Theme.TextTertiary,
                     TextFormatFlags.VerticalCenter | TextFormatFlags.Left |
                     TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis |
-                TextFormatFlags.PreserveGraphicsClipping);
+                    TextFormatFlags.PreserveGraphicsClipping | TextFormatFlags.NoPrefix);
             }
         }
     }

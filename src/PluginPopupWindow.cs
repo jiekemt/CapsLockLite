@@ -15,6 +15,8 @@ namespace CapsLockLite
         private readonly Label _title;
         private readonly Label _subtitle;
         private readonly MScrollPanel _scroll;
+        private readonly MInfoBar _toastBar;
+        private readonly System.Windows.Forms.Timer _toastTimer;
         private Size _normalClientSize;
         private Rectangle _gripBounds;
 
@@ -58,7 +60,60 @@ namespace CapsLockLite
             _scroll = new MScrollPanel();
             Controls.Add(_scroll);
 
+            // Transient in-popup status toast. It lives above the scroll host so a
+            // refresh confirmation stays visible regardless of the page scroll offset.
+            _toastBar = new MInfoBar();
+            _toastBar.Visible = false;
+            Controls.Add(_toastBar);
+            _toastTimer = new System.Windows.Forms.Timer();
+            _toastTimer.Interval = 2600;
+            _toastTimer.Tick += delegate
+            {
+                _toastTimer.Stop();
+                if (_toastBar != null) _toastBar.Dismiss();
+            };
+
             _normalClientSize = ClientSize;
+        }
+
+        /// <summary>Shows a transient status message near the bottom of the popup.</summary>
+        public void ShowToast(string message, MInfoSeverity severity)
+        {
+            if (IsDisposed || _toastBar == null || _toastTimer == null || string.IsNullOrEmpty(message)) return;
+            _toastTimer.Stop();
+            _toastBar.Message = message;
+            _toastBar.Severity = severity;
+            LayoutToast();
+            _toastBar.ShowToast(message, severity);
+            _toastBar.BringToFront();
+            _toastTimer.Start();
+        }
+
+        private void LayoutToast()
+        {
+            if (_toastBar == null) return;
+            int w = ClientSize.Width;
+            int h = ClientSize.Height;
+            if (w <= 0 || h <= 0) return;
+            int pad = Theme.S(24);
+            int maxWidth = Math.Max(Theme.S(120), w - pad * 2);
+            int textWidth = string.IsNullOrEmpty(_toastBar.Message)
+                ? Theme.S(180) : Theme.Measure(_toastBar.Message, Theme.Caption).Width;
+            int width = Math.Min(maxWidth, Math.Max(Theme.S(160), textWidth + Theme.S(48)));
+            int height = Theme.S(40);
+            int x = Math.Max(pad, (w - width) / 2);
+            int y = Math.Max(pad, h - pad - height);
+            _toastBar.SetBounds(x, y, width, height);
+            _toastBar.BringToFront();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && _toastTimer != null)
+            {
+                try { _toastTimer.Stop(); _toastTimer.Dispose(); } catch { }
+            }
+            base.Dispose(disposing);
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -161,6 +216,7 @@ namespace CapsLockLite
             _scroll.SetBounds(pad, scrollTop,
                 Math.Max(Theme.S(80), w - pad * 2),
                 Math.Max(Theme.S(80), h - scrollTop - pad));
+            LayoutToast();
         }
     }
 }

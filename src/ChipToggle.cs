@@ -81,7 +81,7 @@ namespace CapsLockLite
                 new Rectangle(Theme.S(28), 0, Width - Theme.S(32), Height),
                 _checked ? Theme.TextPrimary : Theme.TextSecondary,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.Left |
-                TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+                TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
 
             if (Focused)
                 Theme.StrokeRound(g, new RectangleF(1.5f, 1.5f, Width - 3f, Height - 3f),

@@ -660,13 +660,16 @@ namespace CapsLockLite
                     g.FillRectangle(b, r);
                 TextRenderer.DrawText(g, "快捷键", Theme.CaptionStrong,
                     new Rectangle(Theme.S(18), r.Y, Theme.S(200), r.Height), Theme.TextSecondary,
-                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding);
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding |
+                    TextFormatFlags.NoPrefix);
                 TextRenderer.DrawText(g, "功能", Theme.CaptionStrong,
                     new Rectangle(Theme.S(248), r.Y, Theme.S(240), r.Height), Theme.TextSecondary,
-                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding);
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding |
+                    TextFormatFlags.NoPrefix);
                 TextRenderer.DrawText(g, "类型", Theme.CaptionStrong,
                     new Rectangle(r.Right - Theme.S(150), r.Y, Theme.S(60), r.Height), Theme.TextSecondary,
-                    TextFormatFlags.VerticalCenter | TextFormatFlags.Right | TextFormatFlags.NoPadding);
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.Right | TextFormatFlags.NoPadding |
+                    TextFormatFlags.NoPrefix);
             };
             _list.SelectionChanged += delegate
             {
@@ -3152,7 +3155,8 @@ namespace CapsLockLite
             {
                 using (Font f = new Font("Segoe UI", 13f, FontStyle.Bold, GraphicsUnit.Point))
                     TextRenderer.DrawText(g, "C+", f, Rectangle.Round(tile), Theme.Background,
-                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
+                        TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
             }
         }
 

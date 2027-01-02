@@ -20,7 +20,7 @@ namespace CapsLockLite
         private readonly Label _infoTitle;
         private readonly Label _infoDesc;
         private readonly MButton _repoButton;
-        private readonly MButton _refreshButton;
+        private readonly MButton _updateAllButton;
         private readonly MButton _filterButton;
         private readonly MSearchBox _searchBox;
         private readonly Label _banner;
@@ -50,7 +50,7 @@ namespace CapsLockLite
         private bool _catalogFailed;
         private bool _layingOut;
 
-        public event EventHandler RefreshRequested;
+        public event EventHandler UpdateAllRequested;
         public event EventHandler<MarketPluginEventArgs> InstallRequested;
         public event Action<string> OpenUrlRequested;
         public event EventHandler FilterChanged;
@@ -136,12 +136,13 @@ namespace CapsLockLite
             };
             Controls.Add(_searchBox);
 
-            _refreshButton = new MButton();
-            _refreshButton.Text = "刷新";
-            _refreshButton.Kind = MButtonKind.Primary;
-            _refreshButton.Font = Theme.BodyStrong;
-            _refreshButton.Click += delegate { RaiseRefreshRequested(); };
-            Controls.Add(_refreshButton);
+            _updateAllButton = new MButton();
+            _updateAllButton.Text = "更新全部";
+            _updateAllButton.Kind = MButtonKind.Primary;
+            _updateAllButton.Font = Theme.BodyStrong;
+            _updateAllButton.AccessibleName = "更新并信任所有可更新的插件";
+            _updateAllButton.Click += delegate { RaiseUpdateAllRequested(); };
+            Controls.Add(_updateAllButton);
 
             _filterButton = new MButton();
             _filterButton.Text = "筛选 ▾";
@@ -209,12 +210,12 @@ namespace CapsLockLite
             _pagerSummary.Visible = false;
             Controls.Add(_pagerSummary);
 
-            RefreshButtonState();
+            RefreshActionState();
         }
 
-        private void RaiseRefreshRequested()
+        private void RaiseUpdateAllRequested()
         {
-            EventHandler handler = RefreshRequested;
+            EventHandler handler = UpdateAllRequested;
             if (handler != null) handler(this, EventArgs.Empty);
         }
 
@@ -274,7 +275,7 @@ namespace CapsLockLite
         public void SetLoading(bool loading)
         {
             _loading = loading;
-            RefreshButtonState();
+            RefreshActionState();
             UpdateEmptyState();
             LayoutNow();
             CommitViewFrame();
@@ -287,18 +288,17 @@ namespace CapsLockLite
             if (IsHandleCreated) Native.RedrawWindowNow(Handle);
         }
 
-        private void RefreshButtonState()
+        private void RefreshActionState()
         {
-            if (_refreshButton == null) return;
-            _refreshButton.Enabled = !_loading && !_busy;
-            _refreshButton.Text = _loading ? "刷新中…" : "刷新";
-            _refreshButton.Invalidate();
+            if (_updateAllButton == null) return;
+            _updateAllButton.Enabled = !_loading && !_busy && HasPendingUpdates(_plugins);
+            _updateAllButton.Invalidate();
         }
 
         public void SetBusy(bool busy)
         {
             _busy = busy;
-            RefreshButtonState();
+            RefreshActionState();
             for (int i = 0; i < _rows.Count; i++) _rows[i].SetInteractionEnabled(!_busy);
         }
 
@@ -341,7 +341,25 @@ namespace CapsLockLite
             // Preserve the current page across cache-first refreshes, clamped to the
             // new result count; filters/sort/search explicitly reset it to page one.
             ApplyFilter(false);
-            RefreshButtonState();
+            RefreshActionState();
+        }
+
+        internal static bool HasPendingUpdates(IList<MarketPluginInfo> plugins)
+        {
+            return CollectPendingUpdates(plugins).Count > 0;
+        }
+
+        internal static List<MarketPluginInfo> CollectPendingUpdates(IList<MarketPluginInfo> plugins)
+        {
+            List<MarketPluginInfo> updates = new List<MarketPluginInfo>();
+            if (plugins == null) return updates;
+            for (int i = 0; i < plugins.Count; i++)
+            {
+                MarketPluginInfo info = plugins[i];
+                if (info != null && info.Manifest != null && info.State == MarketInstallState.UpdateAvailable)
+                    updates.Add(info);
+            }
+            return updates;
         }
 
         internal static int PageCount(int itemCount, int pageSize)
@@ -619,6 +637,7 @@ namespace CapsLockLite
             // view; apply the filter over every plugin, then reuse or rebuild the current
             // page's rows as needed. Preserve the current page where possible.
             ApplyFilter(false);
+            RefreshActionState();
             Invalidate(true);
         }
 
@@ -675,13 +694,14 @@ namespace CapsLockLite
                 _infoCard.SetBounds(padX, y, innerW, cardH);
                 y += cardH + Theme.S(12);
 
-                int refreshW = Math.Max(Theme.S(80), Theme.Measure("刷新中…", Theme.BodyStrong).Width + Theme.S(34));
+                int updateAllW = Math.Max(Theme.S(96), Theme.Measure("更新全部", Theme.BodyStrong).Width + Theme.S(34));
                 int filterW = Math.Max(Theme.S(88), Theme.Measure("筛选 ▾", Theme.BodyStrong).Width + Theme.S(34));
                 int rowRight = padX + innerW;
                 _filterButton.SetBounds(rowRight - filterW, y, filterW, ctrlH);
-                _refreshButton.SetBounds(_filterButton.Left - gap - refreshW, y, refreshW, ctrlH);
-                int searchW = Math.Max(Theme.S(120), _refreshButton.Left - gap - padX);
-                _searchBox.SetBounds(padX, y, searchW, ctrlH);
+                _updateAllButton.SetBounds(padX, y, updateAllW, ctrlH);
+                int searchX = _updateAllButton.Right + gap;
+                int searchW = Math.Max(Theme.S(120), _filterButton.Left - gap - searchX);
+                _searchBox.SetBounds(searchX, y, searchW, ctrlH);
                 y += ctrlH + Theme.S(8);
 
                 if (_notice.Length > 0)

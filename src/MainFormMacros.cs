@@ -76,13 +76,16 @@ namespace CapsLockLite
                     g.FillRectangle(b, r);
                 TextRenderer.DrawText(g, "宏名称", Theme.CaptionStrong,
                     new Rectangle(Theme.S(18), r.Y, Theme.S(200), r.Height), Theme.TextSecondary,
-                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding);
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding |
+                    TextFormatFlags.NoPrefix);
                 TextRenderer.DrawText(g, "动作数", Theme.CaptionStrong,
                     new Rectangle(r.Right - Theme.S(208), r.Y, Theme.S(58), r.Height), Theme.TextSecondary,
-                    TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding);
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter |
+                    TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
                 TextRenderer.DrawText(g, "使用", Theme.CaptionStrong,
                     new Rectangle(r.Right - Theme.S(150), r.Y, Theme.S(134), r.Height), Theme.TextSecondary,
-                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding);
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding |
+                    TextFormatFlags.NoPrefix);
             };
             _macroList.SelectionChanged += delegate { UpdateMacroButtons(); UpdateMacroCount(); };
             _macroList.ItemActivated += delegate { EditSelectedMacro(); };

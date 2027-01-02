@@ -117,6 +117,8 @@ namespace CapsLockLite
     {
         public bool Success { get; set; }
         public bool FromCache { get; set; }
+        /// <summary>True when this load confirmed the registry with the network (200 or 304).</summary>
+        public bool Refreshed { get; set; }
         public string Error { get; set; }
         public string Warning { get; set; }
         public List<MarketPluginInfo> Plugins { get; set; }
@@ -545,10 +547,11 @@ namespace CapsLockLite
         }
 
         private string FetchCachedText(string url, string accept, int maxBytes, int ttlSeconds,
-            bool forceRefresh, out bool fromCache, out string notice, bool cacheOnly = false)
+            bool forceRefresh, out bool fromCache, out string notice, out bool refreshed, bool cacheOnly = false)
         {
             fromCache = false;
             notice = "";
+            refreshed = false;
             MarketCacheEntry entry = null;
             lock (_sync)
             {
@@ -595,6 +598,7 @@ namespace CapsLockLite
                     lock (_sync) entry.FetchedAtUnix = now;
                     SaveCache();
                     fromCache = true;
+                    refreshed = true;
                     return entry.Body;
                 }
                 string body = response.Text ?? "";
@@ -609,6 +613,7 @@ namespace CapsLockLite
                     TrimCacheLocked();
                 }
                 SaveCache();
+                refreshed = true;
                 return body;
             }
             catch (GitHubRateLimitException ex)
@@ -704,10 +709,12 @@ namespace CapsLockLite
             HashSet<string> seenWarnings, MarketCatalogResult result, bool cacheOnly = false)
         {
             bool fromCache;
+            bool refreshed;
             string notice;
             string json = FetchCachedText(RegistryUrl, "application/json", MaxRegistryBytes,
-                RegistryTtlSeconds, forceRefresh, out fromCache, out notice, cacheOnly);
+                RegistryTtlSeconds, forceRefresh, out fromCache, out notice, out refreshed, cacheOnly);
             result.FromCache = fromCache;
+            result.Refreshed = refreshed;
             RememberWarning(warnings, seenWarnings, notice);
             Dictionary<string, object> root = ParseObject(json, "plugins.json");
             if ((root == null || ReadInt(root, "schema_version") != 2) && fromCache && !cacheOnly && !forceRefresh)
@@ -716,8 +723,9 @@ namespace CapsLockLite
                 // right after upgrading. Bypass it once so the schema upgrade takes
                 // effect immediately instead of showing an error for five minutes.
                 json = FetchCachedText(RegistryUrl, "application/json", MaxRegistryBytes,
-                    RegistryTtlSeconds, true, out fromCache, out notice, false);
+                    RegistryTtlSeconds, true, out fromCache, out notice, out refreshed, false);
                 result.FromCache = fromCache;
+                result.Refreshed = refreshed;
                 RememberWarning(warnings, seenWarnings, notice);
                 root = ParseObject(json, "plugins.json");
             }

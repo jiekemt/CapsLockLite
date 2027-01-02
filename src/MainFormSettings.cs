@@ -619,7 +619,7 @@ namespace CapsLockLite
                     }
                 }
                 _settings.AutoUpdateMarketPlugins = requested;
-                if (!requested) _marketAutoUpdateQueue = null;
+                if (!requested && _marketBatchMode == MarketBatchMode.Automatic) _marketBatchQueue = null;
                 SaveQuiet();
                 if (requested)
                 {

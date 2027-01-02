@@ -97,14 +97,17 @@ namespace CapsLockLite
             TextRenderer.DrawText(g, _number, Theme.CaptionStrong,
                 new Rectangle(left, top, Theme.S(28), rowHeight),
                 _selected ? Theme.Accent : Theme.TextTertiary,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding |
+                TextFormatFlags.NoPrefix);
             TextRenderer.DrawText(g, _title, Theme.Title,
                 new Rectangle(left + Theme.S(34), top, Theme.S(180), rowHeight),
-                Theme.TextPrimary, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                Theme.TextPrimary, TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
+                TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
             TextRenderer.DrawText(g, _stepCount + " 个步骤", Theme.CaptionStrong,
                 new Rectangle(right - Theme.S(110), top, Theme.S(110), rowHeight),
                 _selected ? Theme.Accent : Theme.TextTertiary,
-                TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding |
+                TextFormatFlags.NoPrefix);
 
             int lineY = Theme.S(53);
             using (Pen line = new Pen(_selected ? Theme.AccentBorder : Theme.Stroke))
@@ -116,7 +119,7 @@ namespace CapsLockLite
                     Math.Max(1, Height - descTop - Theme.S(8))),
                 _selected ? Theme.TextSecondary : Theme.TextTertiary,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak |
-                TextFormatFlags.TextBoxControl | TextFormatFlags.NoPadding);
+                TextFormatFlags.TextBoxControl | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
             if (_selected) using (SolidBrush dot = new SolidBrush(Theme.Accent))
                 g.FillEllipse(dot, right - Theme.S(6), Theme.S(68), Theme.S(6), Theme.S(6));
         }
@@ -368,15 +371,20 @@ namespace CapsLockLite
             Theme.Prepare(g);
             using (SolidBrush b = new SolidBrush(Theme.Surface)) g.FillRectangle(b, r);
             TextRenderer.DrawText(g, "#", Theme.CaptionStrong, new Rectangle(Theme.S(18), r.Y, Theme.S(40), r.Height),
-                Theme.TextSecondary, TextFormatFlags.VerticalCenter | TextFormatFlags.Right | TextFormatFlags.NoPadding);
+                Theme.TextSecondary, TextFormatFlags.VerticalCenter | TextFormatFlags.Right |
+                TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
             TextRenderer.DrawText(g, "动作", Theme.CaptionStrong, new Rectangle(Theme.S(74), r.Y, Theme.S(220), r.Height),
-                Theme.TextSecondary, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding);
+                Theme.TextSecondary, TextFormatFlags.VerticalCenter | TextFormatFlags.Left |
+                TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
             TextRenderer.DrawText(g, "参数", Theme.CaptionStrong, new Rectangle(r.Right - Theme.S(266), r.Y, Theme.S(120), r.Height),
-                Theme.TextSecondary, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding);
+                Theme.TextSecondary, TextFormatFlags.VerticalCenter | TextFormatFlags.Left |
+                TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
             TextRenderer.DrawText(g, "延迟", Theme.CaptionStrong, new Rectangle(r.Right - Theme.S(134), r.Y, Theme.S(60), r.Height),
-                Theme.TextSecondary, TextFormatFlags.VerticalCenter | TextFormatFlags.Right | TextFormatFlags.NoPadding);
+                Theme.TextSecondary, TextFormatFlags.VerticalCenter | TextFormatFlags.Right |
+                TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
             TextRenderer.DrawText(g, "次数", Theme.CaptionStrong, new Rectangle(r.Right - Theme.S(60), r.Y, Theme.S(44), r.Height),
-                Theme.TextSecondary, TextFormatFlags.VerticalCenter | TextFormatFlags.Right | TextFormatFlags.NoPadding);
+                Theme.TextSecondary, TextFormatFlags.VerticalCenter | TextFormatFlags.Right |
+                TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
         }
 
         private List<MacroStep> PhaseSteps(int phase)

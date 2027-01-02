@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.Collections.Generic;
+using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -29,12 +30,15 @@ namespace CapsLockLite
         private bool _pluginMarketOpen;
         private bool _pluginMarketLoading;
         private bool _pluginMarketBusy;
+        private bool _pluginMarketRefreshPending;
         private System.Windows.Forms.Timer _marketAutoUpdateTimer;
         private bool _marketAutoUpdateAttempted;
-        private bool _marketAutoUpdateRunning;
-        private Queue<MarketPluginInfo> _marketAutoUpdateQueue;
-        private int _marketAutoUpdateSuccess;
-        private int _marketAutoUpdateFailed;
+        private enum MarketBatchMode { None, Automatic, ManualAll }
+        private MarketBatchMode _marketBatchMode;
+        private Queue<MarketPluginInfo> _marketBatchQueue;
+        private int _marketBatchSuccess;
+        private int _marketBatchFailed;
+        private List<string> _marketBatchErrors;
 
         private PluginMarketService MarketService
         {
@@ -53,8 +57,9 @@ namespace CapsLockLite
                 try { _marketAutoUpdateTimer.Stop(); _marketAutoUpdateTimer.Dispose(); } catch { }
                 _marketAutoUpdateTimer = null;
             }
-            _marketAutoUpdateQueue = null;
-            _marketAutoUpdateRunning = false;
+            _marketBatchQueue = null;
+            _marketBatchMode = MarketBatchMode.None;
+            _marketBatchErrors = null;
             _pluginMarketService = null;
         }
 
@@ -70,15 +75,20 @@ namespace CapsLockLite
             ApplyPluginPopupSize(window, _settings.MarketWindowWidth, _settings.MarketWindowHeight);
             _pluginMarketWindow = window;
             _pluginMarketOpen = true;
+            _pluginMarketRefreshPending = false;
             try
             {
                 AttachPluginMarketView(window.ScrollHost);
-                if (!_pluginMarketLoading && !_pluginMarketBusy && !_marketAutoUpdateRunning)
-                    RequestMarketCatalog(false);
+                if (!_pluginMarketLoading)
+                {
+                    if (!_pluginMarketBusy && _marketBatchMode == MarketBatchMode.None) RequestMarketCatalog();
+                    else _pluginMarketRefreshPending = true;
+                }
                 window.ShowDialog(this);
             }
             finally
             {
+                _pluginMarketRefreshPending = false;
                 RememberPluginPopupSize(window, true);
                 _pluginMarketOpen = false;
                 _pluginMarketWindow = null;
@@ -134,7 +144,7 @@ namespace CapsLockLite
                 if (_pluginMarketWindow != null && !_pluginMarketWindow.IsDisposed)
                     _pluginMarketWindow.ScrollHost.ScrollToTop();
             };
-            view.RefreshRequested += delegate { RequestMarketCatalog(true); };
+            view.UpdateAllRequested += delegate { OnMarketUpdateAllRequested(); };
             view.InstallRequested += delegate(object sender, MarketPluginEventArgs args)
             {
                 if (args != null) OnMarketInstallRequested(args.Info);
@@ -150,16 +160,16 @@ namespace CapsLockLite
             scroll.SetView(view);
         }
 
-        private void RequestMarketCatalog(bool forceRefresh)
+        private void RequestMarketCatalog()
         {
-            if (_pluginMarketLoading || _pluginMarketBusy || _marketAutoUpdateRunning) return;
+            if (_pluginMarketLoading || _pluginMarketBusy || _marketBatchMode != MarketBatchMode.None) return;
             _pluginMarketLoading = true;
             if (_pluginMarketView != null) _pluginMarketView.SetLoading(true);
             PluginMarketService service = MarketService;
-            // Stale-while-revalidate: on first open show the last saved catalog at once,
-            // then let the worker refresh it in the background. The rows stay visible and
-            // the refresh button shows 刷新中… until the fresh result arrives.
-            if (!forceRefresh && _pluginMarketCatalog == null)
+            // Stale-while-revalidate: show the last saved catalog at once, then let the
+            // worker confirm the registry against the network in the background. Every
+            // time the market opens it performs this refresh; there is no manual button.
+            if (_pluginMarketCatalog == null)
             {
                 MarketCatalogResult cached = service.LoadCatalogCached();
                 if (cached != null && cached.Success && _pluginMarketView != null)
@@ -173,7 +183,7 @@ namespace CapsLockLite
             {
                 MarketCatalogResult result = null;
                 string error = null;
-                try { result = service.LoadCatalog(forceRefresh); }
+                try { result = service.LoadCatalog(true); }
                 catch (Exception ex) { error = ex.Message; }
                 PostToUi(delegate { OnMarketCatalogLoaded(result, error); });
             });
@@ -211,6 +221,9 @@ namespace CapsLockLite
             }
             if (result.Success)
             {
+                if (result.Refreshed && _pluginMarketOpen && _pluginMarketWindow != null
+                    && !_pluginMarketWindow.IsDisposed)
+                    _pluginMarketWindow.ShowToast("市场清单已刷新", MInfoSeverity.Success);
                 if (!string.IsNullOrEmpty(result.Warning) && _pluginMarketOpen)
                     ShowStatus(result.Warning, MInfoSeverity.Warning);
                 QueueAutoUpdatesFromCatalog(result.Plugins);
@@ -230,7 +243,7 @@ namespace CapsLockLite
         private void OnMarketInstallRequested(MarketPluginInfo info)
         {
             if (info == null || info.Manifest == null || _pluginMarketBusy || _pluginMarketLoading
-                || _marketAutoUpdateRunning || !CanMarketInstall(info.State)) return;
+                || _marketBatchMode != MarketBatchMode.None || !CanMarketInstall(info.State)) return;
             bool isUpdate = info.State == MarketInstallState.UpdateAvailable || info.State == MarketInstallState.Reinstall;
             string title = info.State == MarketInstallState.LocalConflict ? "替换安装插件"
                 : (isUpdate ? "更新市场插件" : "安装市场插件");
@@ -258,21 +271,24 @@ namespace CapsLockLite
             question += "插件会与 CapsLock Lite 同进程、以当前用户权限运行，没有沙箱。"
                 + "只应安装你信任的插件。是否" + (isUpdate ? "更新" : "安装") + "并信任此版本？";
             if (!MDialog.Confirm(MarketDialogOwner, title, question, confirmText, "取消", MDialogKind.Warning)) return;
-            StartMarketInstall(info, false);
+            StartMarketInstall(info, MarketBatchMode.None);
         }
 
-        private void StartMarketInstall(MarketPluginInfo info, bool autoUpdate)
+        private void StartMarketInstall(MarketPluginInfo info, MarketBatchMode mode)
         {
             if (_pluginMarketBusy || info == null || info.Manifest == null) return;
+            bool batch = mode != MarketBatchMode.None;
+            bool autoUpdate = mode == MarketBatchMode.Automatic;
             _pluginMarketBusy = true;
             info.State = MarketInstallState.Downloading;
-            info.ActionNote = autoUpdate ? "自动更新中…" : "";
+            info.ActionNote = autoUpdate ? "自动更新中…" : (batch ? "更新中…" : "");
             if (_pluginMarketView != null)
             {
                 _pluginMarketView.SetBusy(true);
                 _pluginMarketView.RefreshStates();
             }
-            ShowStatus((autoUpdate ? "正在自动更新插件：" : "正在下载插件：") + info.Entry.Name, MInfoSeverity.Info);
+            ShowStatus((autoUpdate ? "正在自动更新插件：" : (batch ? "正在更新插件：" : "正在下载插件："))
+                + info.Entry.Name, MInfoSeverity.Info);
             PluginMarketService service = MarketService;
             Thread worker = new Thread(delegate()
             {
@@ -291,10 +307,10 @@ namespace CapsLockLite
                     }
                     if (downloaded == null)
                     {
-                        FinishMarketInstall(info, autoUpdate, false, failure ?? "下载失败。");
+                        FinishMarketInstall(info, mode, false, failure ?? "下载失败。");
                         return;
                     }
-                    ApplyMarketSource(info, downloaded, autoUpdate);
+                    ApplyMarketSource(info, downloaded, mode);
                 });
             });
             worker.IsBackground = true;
@@ -302,10 +318,11 @@ namespace CapsLockLite
             worker.Start();
         }
 
-        private void ApplyMarketSource(MarketPluginInfo info, string sourcePath, bool autoUpdate)
+        private void ApplyMarketSource(MarketPluginInfo info, string sourcePath, MarketBatchMode mode)
         {
             info.State = MarketInstallState.Installing;
-            info.ActionNote = autoUpdate ? "自动更新中…" : "";
+            info.ActionNote = mode == MarketBatchMode.Automatic ? "自动更新中…"
+                : (mode == MarketBatchMode.ManualAll ? "更新中…" : "");
             if (_pluginMarketView != null) _pluginMarketView.RefreshStates();
             PluginImportResult prepared = null;
             string error = null;
@@ -337,34 +354,47 @@ namespace CapsLockLite
                 try { MarketService.DiscardDownload(sourcePath); } catch { }
                 ResumeEngine();
             }
-            FinishMarketInstall(info, autoUpdate, installed, error);
+            FinishMarketInstall(info, mode, installed, error);
         }
 
-        private void FinishMarketInstall(MarketPluginInfo info, bool autoUpdate, bool installed, string error)
+        private void FinishMarketInstall(MarketPluginInfo info, MarketBatchMode mode, bool installed, string error)
         {
+            bool autoUpdate = mode == MarketBatchMode.Automatic;
+            bool manualBatch = mode == MarketBatchMode.ManualAll;
+            bool batch = mode != MarketBatchMode.None;
             _pluginMarketBusy = false;
             if (installed)
             {
-                if (autoUpdate) _marketAutoUpdateSuccess++;
+                if (batch) _marketBatchSuccess++;
                 RefreshPlugins();
                 RefreshList();
                 RefreshMarketStates();
                 if (_pluginMarketView != null) _pluginMarketView.SetBusy(false);
-                string verb = autoUpdate ? "已自动更新市场插件：" : "插件已安装或更新：";
+                string verb = autoUpdate ? "已自动更新市场插件："
+                    : (manualBatch ? "已更新市场插件：" : "插件已安装或更新：");
                 ShowStatus(verb + info.Entry.Name, MInfoSeverity.Success);
                 ConfigStore.Log(verb + info.Entry.Name + " (" + info.Entry.FullName + " @ " + info.ReleaseTag + ")");
-                if (autoUpdate) ContinueAutoUpdateQueue();
+                if (batch) ContinueMarketBatch();
+                else RequestDeferredMarketRefresh();
                 return;
             }
             RefreshMarketStates();
             if (_pluginMarketView != null) _pluginMarketView.SetBusy(false);
             ConfigStore.Log("市场插件操作失败：" + info.Entry.Name + " - " + (error ?? "未知错误"));
-            if (autoUpdate)
+            if (batch)
             {
-                _marketAutoUpdateFailed++;
-                ContinueAutoUpdateQueue();
+                _marketBatchFailed++;
+                if (manualBatch)
+                {
+                    string name = info.Entry != null ? info.Entry.Name
+                        : (info.Manifest != null ? info.Manifest.Id : "插件");
+                    if (_marketBatchErrors != null)
+                        _marketBatchErrors.Add(name + "：" + (string.IsNullOrEmpty(error) ? "未知错误" : error));
+                }
+                ContinueMarketBatch();
                 return;
             }
+            RequestDeferredMarketRefresh();
             ShowStatus("插件市场操作失败：" + info.Entry.Name, MInfoSeverity.Error);
             MDialog.Tell(MarketDialogOwner, "插件市场",
                 "未能安装或更新“" + info.Entry.Name + "”。\r\n\r\n"
@@ -381,6 +411,142 @@ namespace CapsLockLite
             if (_pluginMarketView != null) _pluginMarketView.RefreshStates();
         }
 
+        /// <summary>One confirmation for the whole batch, then sequential update-and-trust.</summary>
+        private void OnMarketUpdateAllRequested()
+        {
+            if (_pluginMarketBusy || _pluginMarketLoading || _marketBatchMode != MarketBatchMode.None
+                || _pluginMarketCatalog == null || _pluginMarketCatalog.Plugins == null) return;
+            MarketService.RefreshStates(_pluginMarketCatalog.Plugins, PluginRuntime.SnapshotPlugins());
+            if (_pluginMarketView != null) _pluginMarketView.RefreshStates();
+            List<MarketPluginInfo> updates = PluginMarketView.CollectPendingUpdates(_pluginMarketCatalog.Plugins);
+            if (updates.Count == 0) return;
+
+            StringBuilder list = new StringBuilder();
+            int shown = Math.Min(updates.Count, 10);
+            for (int i = 0; i < shown; i++)
+            {
+                MarketPluginInfo info = updates[i];
+                MarketInstallRecord record = MarketService.GetInstallRecord(info.Manifest.Id);
+                string current = record != null && !string.IsNullOrEmpty(record.Version) ? record.Version : "?";
+                string name = info.Entry != null ? info.Entry.Name
+                    : (!string.IsNullOrEmpty(info.Manifest.Name) ? info.Manifest.Name : info.Manifest.Id);
+                list.Append("· ").Append(name).Append("  v").Append(current)
+                    .Append(" → v").Append(info.Manifest.Version).Append("\r\n");
+            }
+            if (updates.Count > shown)
+                list.Append("……另有 ").Append(updates.Count - shown).Append(" 个插件\r\n");
+
+            string question = "将更新并信任以下 " + updates.Count + " 个插件：\r\n\r\n"
+                + list.ToString() + "\r\n"
+                + "更新会替换现有插件源文件并重新加载，插件数据目录和设置会保留。\r\n\r\n"
+                + "插件会与 CapsLock Lite 同进程、以当前用户权限运行，没有沙箱。只应安装你信任的插件。"
+                + "是否更新并信任这 " + updates.Count + " 个插件？";
+            if (!MDialog.Confirm(MarketDialogOwner, "更新全部插件", question,
+                "全部更新并信任", "取消", MDialogKind.Warning)) return;
+            StartMarketBatch(updates, MarketBatchMode.ManualAll);
+        }
+
+        private void StartMarketBatch(List<MarketPluginInfo> updates, MarketBatchMode mode)
+        {
+            if (mode == MarketBatchMode.None || updates == null || updates.Count == 0) return;
+            if (_marketBatchMode != MarketBatchMode.None || _pluginMarketBusy || _pluginMarketLoading) return;
+            _marketBatchMode = mode;
+            _marketBatchQueue = new Queue<MarketPluginInfo>(updates);
+            _marketBatchSuccess = 0;
+            _marketBatchFailed = 0;
+            _marketBatchErrors = mode == MarketBatchMode.ManualAll ? new List<string>() : null;
+            ShowStatus((mode == MarketBatchMode.Automatic ? "正在自动更新 " : "正在更新 ")
+                + updates.Count + " 个市场插件…", MInfoSeverity.Info);
+            ContinueMarketBatch();
+        }
+
+        private void ContinueMarketBatch()
+        {
+            if (_marketBatchMode == MarketBatchMode.None)
+            {
+                if (_pluginMarketView != null) _pluginMarketView.SetBusy(_pluginMarketBusy);
+                return;
+            }
+            if (_marketBatchMode == MarketBatchMode.Automatic && !_settings.AutoUpdateMarketPlugins)
+            {
+                CancelMarketBatch();
+                return;
+            }
+            if (_marketBatchQueue == null)
+            {
+                FinishMarketBatch();
+                return;
+            }
+            if (_pluginMarketBusy || _pluginMarketLoading) return;
+            while (_marketBatchQueue.Count > 0)
+            {
+                MarketPluginInfo info = _marketBatchQueue.Dequeue();
+                MarketService.RefreshStates(new List<MarketPluginInfo> { info }, PluginRuntime.SnapshotPlugins());
+                if (info.State != MarketInstallState.UpdateAvailable) continue;
+                StartMarketInstall(info, _marketBatchMode);
+                return;
+            }
+            FinishMarketBatch();
+        }
+
+        private void CancelMarketBatch()
+        {
+            _marketBatchMode = MarketBatchMode.None;
+            _marketBatchQueue = null;
+            _marketBatchErrors = null;
+            if (_pluginMarketView != null) _pluginMarketView.SetBusy(false);
+            RefreshMarketStates();
+            RequestDeferredMarketRefresh();
+        }
+
+        private void FinishMarketBatch()
+        {
+            MarketBatchMode mode = _marketBatchMode;
+            List<string> errors = _marketBatchErrors;
+            _marketBatchMode = MarketBatchMode.None;
+            _marketBatchQueue = null;
+            _marketBatchErrors = null;
+            if (_pluginMarketView != null) _pluginMarketView.SetBusy(false);
+            RefreshMarketStates();
+
+            if (mode == MarketBatchMode.Automatic)
+            {
+                if (_marketBatchSuccess > 0 || _marketBatchFailed > 0)
+                {
+                    string message = "市场插件自动更新完成：成功 " + _marketBatchSuccess
+                        + " 个，失败 " + _marketBatchFailed + " 个";
+                    if (_marketBatchFailed > 0) message += "（详见错误日志）";
+                    ShowStatus(message, _marketBatchFailed == 0 ? MInfoSeverity.Success : MInfoSeverity.Warning);
+                }
+                RequestDeferredMarketRefresh();
+                return;
+            }
+            if (mode != MarketBatchMode.ManualAll) return;
+
+            string result = _marketBatchFailed == 0
+                ? "已更新并信任 " + _marketBatchSuccess + " 个插件"
+                : "已更新 " + _marketBatchSuccess + " 个插件，" + _marketBatchFailed + " 个失败";
+            ShowStatus(result, _marketBatchFailed == 0 ? MInfoSeverity.Success : MInfoSeverity.Warning);
+            if (_pluginMarketWindow != null && !_pluginMarketWindow.IsDisposed)
+                _pluginMarketWindow.ShowToast(result, _marketBatchFailed == 0 ? MInfoSeverity.Success : MInfoSeverity.Warning);
+            if (_marketBatchFailed > 0)
+            {
+                string detail = "以下插件未能更新：\r\n\r\n";
+                if (errors != null && errors.Count > 0) detail += string.Join("\r\n", errors.ToArray()) + "\r\n\r\n";
+                detail += "已保留原有插件（如果存在）。";
+                MDialog.Tell(MarketDialogOwner, "更新全部插件", detail, MDialogKind.Warning);
+            }
+            RequestDeferredMarketRefresh();
+        }
+
+        private void RequestDeferredMarketRefresh()
+        {
+            if (!_pluginMarketRefreshPending || !_pluginMarketOpen) return;
+            if (_pluginMarketLoading || _pluginMarketBusy || _marketBatchMode != MarketBatchMode.None) return;
+            _pluginMarketRefreshPending = false;
+            RequestMarketCatalog();
+        }
+
         /// <summary>Called from MainFormShown after startup work completes.</summary>
         private void ScheduleMarketAutoUpdateCheck()
         {
@@ -393,7 +559,7 @@ namespace CapsLockLite
                 {
                     _marketAutoUpdateTimer.Stop();
                     if (!_settings.AutoUpdateMarketPlugins) return;
-                    if (_pluginMarketLoading || _pluginMarketBusy || _marketAutoUpdateRunning)
+                    if (_pluginMarketLoading || _pluginMarketBusy || _marketBatchMode != MarketBatchMode.None)
                     {
                         _marketAutoUpdateTimer.Start();
                         return;
@@ -434,23 +600,18 @@ namespace CapsLockLite
             if (!_settings.AutoUpdateMarketPlugins) return;
             if (!string.IsNullOrEmpty(result.Warning)) ConfigStore.Log("市场插件自动更新检查提示：" + result.Warning);
             if (result.Plugins == null || result.Plugins.Count == 0) return;
-            if (_pluginMarketLoading || _pluginMarketBusy)
+            if (_pluginMarketLoading || _pluginMarketBusy || _marketBatchMode != MarketBatchMode.None)
             {
                 _marketAutoUpdateAttempted = false;
                 ScheduleMarketAutoUpdateCheck();
                 return;
             }
-            _marketAutoUpdateQueue = new Queue<MarketPluginInfo>(result.Plugins);
-            _marketAutoUpdateRunning = true;
-            _marketAutoUpdateSuccess = 0;
-            _marketAutoUpdateFailed = 0;
-            ShowStatus("正在自动更新 " + result.Plugins.Count + " 个市场插件…", MInfoSeverity.Info);
-            ContinueAutoUpdateQueue();
+            StartMarketBatch(result.Plugins, MarketBatchMode.Automatic);
         }
 
         private void QueueAutoUpdatesFromCatalog(List<MarketPluginInfo> plugins)
         {
-            if (!_settings.AutoUpdateMarketPlugins || plugins == null || _marketAutoUpdateRunning
+            if (!_settings.AutoUpdateMarketPlugins || plugins == null || _marketBatchMode != MarketBatchMode.None
                 || _pluginMarketBusy || _pluginMarketLoading) return;
             List<MarketPluginInfo> updates = new List<MarketPluginInfo>();
             for (int i = 0; i < plugins.Count; i++)
@@ -462,47 +623,7 @@ namespace CapsLockLite
                 updates.Add(info);
             }
             if (updates.Count == 0) return;
-            _marketAutoUpdateQueue = new Queue<MarketPluginInfo>(updates);
-            _marketAutoUpdateRunning = true;
-            _marketAutoUpdateSuccess = 0;
-            _marketAutoUpdateFailed = 0;
-            ShowStatus("正在自动更新 " + updates.Count + " 个市场插件…", MInfoSeverity.Info);
-            ContinueAutoUpdateQueue();
-        }
-
-        private void ContinueAutoUpdateQueue()
-        {
-            if (!_settings.AutoUpdateMarketPlugins)
-            {
-                _marketAutoUpdateQueue = null;
-                _marketAutoUpdateRunning = false;
-                if (_pluginMarketView != null) _pluginMarketView.SetBusy(_pluginMarketBusy);
-                return;
-            }
-            if (_marketAutoUpdateQueue == null)
-            {
-                _marketAutoUpdateRunning = false;
-                return;
-            }
-            if (_pluginMarketBusy || _pluginMarketLoading) return;
-            while (_marketAutoUpdateQueue.Count > 0)
-            {
-                MarketPluginInfo info = _marketAutoUpdateQueue.Dequeue();
-                MarketService.RefreshStates(new List<MarketPluginInfo> { info }, PluginRuntime.SnapshotPlugins());
-                if (info.State != MarketInstallState.UpdateAvailable) continue;
-                StartMarketInstall(info, true);
-                return;
-            }
-            _marketAutoUpdateRunning = false;
-            if (_pluginMarketView != null) _pluginMarketView.SetBusy(false);
-            RefreshMarketStates();
-            if (_marketAutoUpdateSuccess > 0 || _marketAutoUpdateFailed > 0)
-            {
-                string message = "市场插件自动更新完成：成功 " + _marketAutoUpdateSuccess
-                    + " 个，失败 " + _marketAutoUpdateFailed + " 个";
-                if (_marketAutoUpdateFailed > 0) message += "（详见错误日志）";
-                ShowStatus(message, _marketAutoUpdateFailed == 0 ? MInfoSeverity.Success : MInfoSeverity.Warning);
-            }
+            StartMarketBatch(updates, MarketBatchMode.Automatic);
         }
         // ---- shared plugin popup sizing -------------------------------------
         private const int PluginPopupDefaultWidth = 1080;

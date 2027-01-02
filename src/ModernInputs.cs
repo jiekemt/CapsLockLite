@@ -606,7 +606,8 @@ namespace CapsLockLite
                     g.FillRectangle(backdrop, x0, area.Y + Theme.S(4), Math.Max(1, x1 - x0), area.Height - Theme.S(8));
             }
             TextRenderer.DrawText(g, text, Font, area, Theme.TextPrimary,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding |
+                TextFormatFlags.NoPrefix);
             if (_focused && !HasSelection)
             {
                 int caretX = area.X + PrefixWidth(g, text, _caret);
@@ -1047,7 +1048,7 @@ namespace CapsLockLite
             if (index <= 0) return 0;
             if (index > text.Length) index = text.Length;
             return TextRenderer.MeasureText(g, text.Substring(0, index), Font, Size.Empty,
-                TextFormatFlags.NoPadding).Width;
+                TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width;
         }
 
         private int CaretIndexAt(Graphics g, string text, int x)

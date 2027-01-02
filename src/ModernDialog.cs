@@ -286,7 +286,7 @@ namespace CapsLockLite
             {
                 TextRenderer.DrawText(g, symbol, bold, circle, glyph,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
-                    TextFormatFlags.NoPadding);
+                    TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
             }
 
             Rectangle viewport = new Rectangle(_textLeft, _viewportTop, _messageWidth, _viewportHeight);
@@ -296,7 +296,8 @@ namespace CapsLockLite
             {
                 TextRenderer.DrawText(g, _lines[i], Theme.Body,
                     new Point(_textLeft, _viewportTop + (i - _firstLine) * _lineHeight), Theme.TextPrimary,
-                    TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.NoPadding);
+                    TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.NoPadding |
+                    TextFormatFlags.NoPrefix);
             }
             g.Restore(state);
 

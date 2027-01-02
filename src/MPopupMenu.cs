@@ -499,7 +499,7 @@ namespace CapsLockLite
                         new Rectangle(textRight - shortcutWidth, bounds.Y, shortcutWidth, bounds.Height),
                         Theme.TextTertiary,
                         TextFormatFlags.VerticalCenter | TextFormatFlags.Right |
-                        TextFormatFlags.NoPadding);
+                        TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
                 }
 
                 int width = Math.Max(1, textRight - shortcutWidth - textLeft);
@@ -507,7 +507,7 @@ namespace CapsLockLite
                     new Rectangle(textLeft, bounds.Y, width, bounds.Height),
                     item.Enabled ? Theme.TextPrimary : Theme.TextDisabled,
                     TextFormatFlags.VerticalCenter | TextFormatFlags.Left |
-                    TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+                    TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             }
             }
             finally { g.Restore(paintState); }

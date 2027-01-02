@@ -553,6 +553,9 @@ namespace CapsLockLite
                 Check("market: cached-only catalog also needs no request",
                     cachedOnly.Success && cachedOnly.FromCache && cachedOnly.Plugins.Count == 1 && calls == 1,
                     "calls=" + calls + " count=" + cachedOnly.Plugins.Count + " " + cachedOnly.Error);
+                Check("market: network refresh is distinguished from cached catalog reads",
+                    first.Refreshed && !second.Refreshed && !cachedOnly.Refreshed,
+                    "first=" + first.Refreshed + " second=" + second.Refreshed + " cached=" + cachedOnly.Refreshed);
 
                 string downloadError = null;
                 string downloaded = info == null ? null : service.DownloadSource(info, out downloadError);
@@ -1124,6 +1127,57 @@ namespace CapsLockLite
                     "width=" + firstWidth + " height=" + firstHeight);
             }
 
+            MarketPluginInfo available = MarketTestInfo(entry, "com.selftest.updateall.available", "1.0.0", TestShaA, "1.0.0", null);
+            available.State = MarketInstallState.Available;
+            MarketPluginInfo installed = MarketTestInfo(entry, "com.selftest.updateall.installed", "1.0.0", TestShaA, "1.0.0", null);
+            installed.State = MarketInstallState.Installed;
+            MarketPluginInfo pending = MarketTestInfo(entry, "com.selftest.updateall.pending", "2.0.0", TestShaA, "1.0.0", null);
+            pending.State = MarketInstallState.UpdateAvailable;
+            MarketPluginInfo reinstall = MarketTestInfo(entry, "com.selftest.updateall.reinstall", "1.0.0", TestShaA, "1.0.0", null);
+            reinstall.State = MarketInstallState.Reinstall;
+            List<MarketPluginInfo> states = new List<MarketPluginInfo> { available, installed, pending, reinstall };
+            List<MarketPluginInfo> pendingUpdates = PluginMarketView.CollectPendingUpdates(states);
+            Check("market: update-all selects only plugins with a pending update",
+                pendingUpdates.Count == 1 && object.ReferenceEquals(pendingUpdates[0], pending)
+                && !PluginMarketView.HasPendingUpdates(new List<MarketPluginInfo> { available, installed, reinstall }),
+                "count=" + pendingUpdates.Count);
+
+            using (PluginMarketView view = new PluginMarketView())
+            {
+                view.SetBounds(0, 0, Theme.S(760), Theme.S(520));
+                FieldInfo buttonField = typeof(PluginMarketView).GetField("_updateAllButton",
+                    BindingFlags.Instance | BindingFlags.NonPublic);
+                MButton updateAll = buttonField == null ? null : buttonField.GetValue(view) as MButton;
+                MarketCatalogResult noUpdates = new MarketCatalogResult();
+                noUpdates.Success = true;
+                noUpdates.Plugins.Add(available);
+                noUpdates.Plugins.Add(installed);
+                view.SetCatalog(noUpdates);
+                bool disabledWithoutUpdates = updateAll != null && !updateAll.Enabled;
+                MarketCatalogResult withUpdate = new MarketCatalogResult();
+                withUpdate.Success = true;
+                withUpdate.Plugins.Add(available);
+                withUpdate.Plugins.Add(pending);
+                view.SetCatalog(withUpdate);
+                bool enabledWithUpdate = updateAll != null && updateAll.Enabled
+                    && updateAll.Kind == MButtonKind.Primary && updateAll.Text == "更新全部";
+                view.SetBusy(true);
+                bool disabledWhileBusy = updateAll != null && !updateAll.Enabled;
+                view.SetBusy(false);
+                bool enabledAfterBusy = updateAll != null && updateAll.Enabled;
+                view.SetLoading(true);
+                bool disabledWhileLoading = updateAll != null && !updateAll.Enabled;
+                view.SetLoading(false);
+                bool enabledAfterLoading = updateAll != null && updateAll.Enabled;
+                Check("market: update-all button is primary blue and only lit while updates are pending",
+                    disabledWithoutUpdates && enabledWithUpdate && disabledWhileBusy && enabledAfterBusy
+                    && disabledWhileLoading && enabledAfterLoading && updateAll != null,
+                    "button=" + (updateAll == null ? "null" : updateAll.Text + "/" + updateAll.Kind)
+                    + " noUpdates=" + disabledWithoutUpdates + " withUpdate=" + enabledWithUpdate
+                    + " busy=" + disabledWhileBusy + "/" + enabledAfterBusy
+                    + " loading=" + disabledWhileLoading + "/" + enabledAfterLoading);
+            }
+
             Check("plugin name: full-width and half-width names collide",
                 PluginNameRules.SameName("ＡＢＣ", "ABC"), "");
             Check("plugin name: case and extra spaces collide",
@@ -1159,6 +1213,51 @@ namespace CapsLockLite
             TestMarketPagination();
             TestMarketIconData();
             TestMarketActionButtonsAndNameRules();
+            TestTextRendering();
+        }
+
+        private static int RightmostPaintedColumn(string text, Font font, int width, int height)
+        {
+            using (Bitmap bitmap = new Bitmap(width, height, PixelFormat.Format24bppRgb))
+            using (Graphics g = Graphics.FromImage(bitmap))
+            {
+                g.Clear(Color.Black);
+                Theme.DrawText(g, text, font, new Rectangle(0, 0, width, height),
+                    Color.White, TextFormatFlags.Left);
+                for (int x = width - 1; x >= 0; x--)
+                {
+                    for (int y = 0; y < height; y++)
+                    {
+                        Color c = bitmap.GetPixel(x, y);
+                        if (c.R > 80 || c.G > 80 || c.B > 80) return x;
+                    }
+                }
+            }
+            return -1;
+        }
+
+        private static void TestTextRendering()
+        {
+            using (Font font = new Font("Segoe UI", 11f, FontStyle.Regular, GraphicsUnit.Point))
+            {
+                int withAmp = Theme.Measure("A&B", font).Width;
+                int withoutAmp = Theme.Measure("AB", font).Width;
+                Check("text: ampersand contributes to measured width",
+                    withAmp > withoutAmp, "A&B=" + withAmp + " AB=" + withoutAmp);
+
+                int paintedWithAmp = RightmostPaintedColumn("A&B", font, 240, 60);
+                int paintedWithoutAmp = RightmostPaintedColumn("AB", font, 240, 60);
+                Check("text: Theme.DrawText paints the ampersand instead of treating it as a mnemonic",
+                    paintedWithAmp >= paintedWithoutAmp + 2,
+                    "A&B right=" + paintedWithAmp + " AB right=" + paintedWithoutAmp);
+            }
+
+            Label label = Theme.MakeLabel("A&B", Theme.Body, Theme.TextPrimary, 0, 0, 200, 40);
+            try
+            {
+                Check("text: standard labels disable mnemonic parsing", !label.UseMnemonic, "");
+            }
+            finally { label.Dispose(); }
         }
 
         private static void TestUpdateManifest()

@@ -70,7 +70,7 @@ namespace CapsLockLite
             using (SolidBrush b = new SolidBrush(Enabled ? Theme.TextPrimary : Theme.TextDisabled)) g.FillEllipse(b, c.X - kr + Theme.SF(4.5f), c.Y - kr + Theme.SF(4.5f), kr * 2 - Theme.SF(9f), kr * 2 - Theme.SF(9f));
             float textLeft = t.Right + kr + Theme.SF(4f);
             Rectangle tr = new Rectangle((int)Math.Round(textLeft), 0, Math.Max(1, Width - (int)Math.Round(textLeft)), Height);
-            TextRenderer.DrawText(g, ValueText(), Theme.CaptionStrong, tr, Enabled ? Theme.TextPrimary : Theme.TextDisabled, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, ValueText(), Theme.CaptionStrong, tr, Enabled ? Theme.TextPrimary : Theme.TextDisabled, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
             if (Focused && _focusVisible) Theme.StrokeRound(g, new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), Theme.SF(Theme.RadiusControl), Theme.Alpha(Theme.Accent, 150), 1.3f);
         }
         private void FromMouse(int x) { RectangleF t = TrackRect(); double p = Math.Max(0, Math.Min(1, (x - t.X) / Math.Max(1f, t.Width))); SetValue((long)Math.Round(_minimum + p * ((long)_maximum - _minimum)), true); }
@@ -124,7 +124,7 @@ namespace CapsLockLite
             using (SolidBrush b = new SolidBrush(_value)) g.FillEllipse(b, currentSwatch);
             using (Pen p = new Pen(Theme.StrokeStrong, Theme.SF(1f))) g.DrawEllipse(p, currentSwatch);
             string hex = HexValue; int tx = (int)(currentX + d + Theme.SF(6f));
-            if (tx + Theme.S(46) <= Width) TextRenderer.DrawText(g, hex, Theme.Mono, new Rectangle(tx, 0, Width - tx - Theme.S(5), Height), Theme.TextSecondary, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            if (tx + Theme.S(46) <= Width) TextRenderer.DrawText(g, hex, Theme.Mono, new Rectangle(tx, 0, Width - tx - Theme.S(5), Height), Theme.TextSecondary, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
         }
         protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
         protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }

@@ -637,7 +637,7 @@ namespace CapsLockLite
         {
             if (string.IsNullOrEmpty(text) || bounds.Width <= 0) return;
             TextRenderer.DrawText(g, text, font, bounds, color,
-                TextFormatFlags.NoPadding | TextFormatFlags.VerticalCenter |
+                TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.VerticalCenter |
                 TextFormatFlags.EndEllipsis | extra);
         }
 
@@ -646,7 +646,7 @@ namespace CapsLockLite
         {
             if (string.IsNullOrEmpty(text)) return Size.Empty;
             return TextRenderer.MeasureText(text, font, new Size(int.MaxValue, int.MaxValue),
-                TextFormatFlags.NoPadding);
+                TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
         }
 
         /// <summary>
@@ -668,7 +668,7 @@ namespace CapsLockLite
         {
             if (string.IsNullOrEmpty(text)) return LineHeight(font);
             Size size = TextRenderer.MeasureText(text, font, new Size(Math.Max(1, width), int.MaxValue),
-                TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl);
+                TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix);
             return Math.Max(LineHeight(font), size.Height + 4);
         }
 

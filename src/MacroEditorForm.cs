@@ -133,19 +133,24 @@ namespace CapsLockLite
                     g.FillRectangle(b, r);
                 TextRenderer.DrawText(g, "步数", Theme.CaptionStrong,
                     new Rectangle(Theme.S(18), r.Y, Theme.S(40), r.Height), Theme.TextSecondary,
-                    TextFormatFlags.VerticalCenter | TextFormatFlags.Right | TextFormatFlags.NoPadding);
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.Right | TextFormatFlags.NoPadding |
+                    TextFormatFlags.NoPrefix);
                 TextRenderer.DrawText(g, "动作", Theme.CaptionStrong,
                     new Rectangle(Theme.S(74), r.Y, Theme.S(220), r.Height), Theme.TextSecondary,
-                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding);
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding |
+                    TextFormatFlags.NoPrefix);
                 TextRenderer.DrawText(g, "参数", Theme.CaptionStrong,
                     new Rectangle(r.Right - Theme.S(266), r.Y, Theme.S(120), r.Height), Theme.TextSecondary,
-                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding);
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding |
+                    TextFormatFlags.NoPrefix);
                 TextRenderer.DrawText(g, "延迟", Theme.CaptionStrong,
                     new Rectangle(r.Right - Theme.S(134), r.Y, Theme.S(60), r.Height), Theme.TextSecondary,
-                    TextFormatFlags.VerticalCenter | TextFormatFlags.Right | TextFormatFlags.NoPadding);
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.Right | TextFormatFlags.NoPadding |
+                    TextFormatFlags.NoPrefix);
                 TextRenderer.DrawText(g, "次数", Theme.CaptionStrong,
                     new Rectangle(r.Right - Theme.S(60), r.Y, Theme.S(44), r.Height), Theme.TextSecondary,
-                    TextFormatFlags.VerticalCenter | TextFormatFlags.Right | TextFormatFlags.NoPadding);
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.Right | TextFormatFlags.NoPadding |
+                    TextFormatFlags.NoPrefix);
             };
             _steps.ItemActivated += delegate { EditSelectedStep(); };
             _steps.ItemDeleteRequested += delegate { RemoveSteps(); };

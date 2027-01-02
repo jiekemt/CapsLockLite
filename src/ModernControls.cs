@@ -238,7 +238,8 @@ namespace CapsLockLite
             using (Font f = new Font("Segoe MDL2 Assets", 10f, FontStyle.Regular, GraphicsUnit.Point))
             {
                 TextRenderer.DrawText(g, Glyph, f, ClientRectangle, Theme.TextSecondary,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
+                    TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
             }
             if (Focused)
                 Theme.StrokeRound(g, new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f),
@@ -504,7 +505,8 @@ namespace CapsLockLite
                     TextRenderer.DrawText(g, Glyph, f,
                         new Rectangle(glyphX, 0, Theme.S(20), Height),
                         Theme.Blend(Theme.TextSecondary, Theme.NavActiveIcon, _selectedT),
-                        TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding);
+                        TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding |
+                        TextFormatFlags.NoPrefix);
                 }
                 textX = Theme.S(44);
             }
@@ -513,7 +515,7 @@ namespace CapsLockLite
                 new Rectangle(textX, 0, Width - textX - Theme.S(10), Height),
                 Theme.Blend(Theme.TextSecondary, Theme.NavActiveText, _selectedT),
                 TextFormatFlags.VerticalCenter | TextFormatFlags.Left |
-                TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+                TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         }
 
         protected override void OnMouseEnter(EventArgs e) { AnimateHover(1f); base.OnMouseEnter(e); }
@@ -633,7 +635,8 @@ namespace CapsLockLite
                 TextRenderer.DrawText(g, "\uE721", f,
                     new Rectangle(Theme.S(9), 0, Theme.S(18), Height),
                     _focused ? Theme.TextSecondary : Theme.TextTertiary,
-                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding);
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding |
+                    TextFormatFlags.NoPrefix);
             }
         }
 
@@ -717,7 +720,7 @@ namespace CapsLockLite
                 new Rectangle(Theme.S(10), 0, Width - Theme.S(34), Height),
                 Enabled ? Theme.TextPrimary : Theme.TextDisabled,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.Left |
-                TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+                TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
 
             using (Pen pen = new Pen(Theme.TextSecondary, Theme.SF(1.3f)))
             {
@@ -911,7 +914,8 @@ namespace CapsLockLite
                 TextRenderer.DrawText(g, _items[i], enabled && selected ? Theme.BodyStrong : Theme.Body, bounds,
                     !enabled ? Theme.TextDisabled
                         : selected ? Theme.TextPrimary : Theme.TextSecondary,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
+                    TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
             }
 
             if (Focused && !_hideFocusRing)
@@ -1062,7 +1066,8 @@ namespace CapsLockLite
             if (!active) Cursor = Cursors.Default;
             TextRenderer.DrawText(g, text, _key == Keys.None ? Theme.Body : Theme.BodyStrong,
                 ClientRectangle, !active || _key == Keys.None ? Theme.TextTertiary : Theme.TextPrimary,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
+                TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
         }
 
         protected override void OnEnter(EventArgs e)
@@ -1481,7 +1486,7 @@ namespace CapsLockLite
             TextRenderer.DrawText(g, _message, Font,
                 new Rectangle(Theme.S(26), (int)Math.Round(barTop), Width - Theme.S(34), (int)Math.Round(barHeight)), fore,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.Left |
-                TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+                TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         }
     }
 
@@ -1635,11 +1640,14 @@ namespace CapsLockLite
                 int nameH = Theme.LineHeight(Theme.BodyStrong);
                 Color nameColor = (hovered || selected) ? o.Ink : Theme.Blend(o.Ink, o.Card, 0.10f);
                 TextRenderer.DrawText(g, o.Name, Theme.BodyStrong, new Rectangle(textX, nameY, textW, nameH), nameColor,
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding |
+                    TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
                 int codeY = nameY + nameH - Theme.S(1);
                 using (Font codeFont = new Font("Segoe UI", 7.5f, FontStyle.Regular, GraphicsUnit.Point))
                     TextRenderer.DrawText(g, o.Code, codeFont, new Rectangle(textX, codeY, textW, Theme.LineHeight(codeFont)),
-                        Theme.Blend(o.Ink, o.Card, selected ? 0.22f : 0.30f), TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+                        Theme.Blend(o.Ink, o.Card, selected ? 0.22f : 0.30f), TextFormatFlags.Left |
+                        TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis |
+                        TextFormatFlags.NoPrefix);
 
                 if (selected)
                 {

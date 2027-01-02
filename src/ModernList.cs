@@ -414,7 +414,7 @@ namespace CapsLockLite
                         Theme.TextTertiary,
                         TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
                         TextFormatFlags.WordBreak | TextFormatFlags.NoPadding |
-                        TextFormatFlags.PreserveGraphicsClipping);
+                        TextFormatFlags.PreserveGraphicsClipping | TextFormatFlags.NoPrefix);
                 PaintChrome(g, clip);
                 return;
             }

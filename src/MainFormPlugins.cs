@@ -94,13 +94,16 @@ namespace CapsLockLite
                     g.FillRectangle(b, r);
                 TextRenderer.DrawText(g, "插件", Theme.CaptionStrong,
                     new Rectangle(Theme.S(18), r.Y, Theme.S(200), r.Height), Theme.TextSecondary,
-                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding);
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding |
+                    TextFormatFlags.NoPrefix);
                 TextRenderer.DrawText(g, "动作", Theme.CaptionStrong,
                     new Rectangle(r.Right - Theme.S(168), r.Y, Theme.S(70), r.Height), Theme.TextSecondary,
-                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding);
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding |
+                    TextFormatFlags.NoPrefix);
                 TextRenderer.DrawText(g, "状态", Theme.CaptionStrong,
                     new Rectangle(r.Right - Theme.S(80), r.Y, Theme.S(60), r.Height), Theme.TextSecondary,
-                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding);
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding |
+                    TextFormatFlags.NoPrefix);
             };
             _pluginList.ItemActivated += delegate { OpenPluginSettings(); };
             _pluginList.SelectionChanged += delegate { UpdatePluginButtons(); UpdatePluginCount(); };
